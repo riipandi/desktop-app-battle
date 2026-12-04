@@ -364,8 +364,8 @@ fn app_update_closes_children_when_main_closes() {}
 fn tray_and_menu_clicks_reach_the_app() {}
 
 #[test]
-#[ignore = "Edit menu items send responder-chain selectors to the first responder; cpui's view \
-            does not implement them and a headless host has no responder chain"]
+#[ignore = "Edit menu items send responder-chain selectors to the first responder; a headless \
+            host has no NSView or responder chain. Checked by hand through System Events (KI-012)"]
 fn edit_menu_actions_reach_the_search_box() {}
 
 // ---- fonts -------------------------------------------------------------------------------

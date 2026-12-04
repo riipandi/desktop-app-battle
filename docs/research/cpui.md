@@ -715,13 +715,23 @@ Windows and Linux rows come from reading source only.
   AppKit.
 - Accelerators come from the effective cpui keymap (`cmd::accelerator`), so `--keymap` changes them.
   Verified by unit test, not by looking at the menu.
-- **Edit actions in the search box**: not solved. The predefined items send `cut:`, `copy:`,
-  `paste:`, `selectAll:`, `undo:` to the first responder. cpui's view does not implement them
-  (it handles Cmd+C/X/A/V itself as key events, `input.rs:556-560`, `editor.rs:503-523`). Expected
-  outcome: the items are inert, and a menu key equivalent may take the key before cpui sees it;
-  not tested because no key press can be synthesized here. A fix would add the selectors to
-  winit's view class with `class_addMethod`, as cpui does for `mouseDownCanMoveWindow`
-  (`apple/title_bar.rs:28-48`).
+- **Edit actions in the search box** (KI-012, solved except Undo/Redo): the predefined items send
+  `cut:`, `copy:`, `paste:`, `selectAll:` to the first responder, which is winit's view
+  (`AccessKitSubclassOfWinitView`). cpui's view implements none of them and cpui handles the
+  same operations as key events (`input.rs:556-560`, `editor.rs:503-523`). Before the fix, a menu
+  click did nothing (a beep) while the keyboard shortcut worked. The app now adds the four
+  selectors to the view class with `class_addMethod` (`platform::install_edit_actions`, the same
+  trick cpui uses for `mouseDownCanMoveWindow`, `apple/title_bar.rs:28-48`). Each implementation
+  builds an `NSEvent` Cmd+X/C/V/A (key down and up) and calls `keyDown:` and `keyUp:` on the view,
+  so winit emits the same `KeyboardInput` as a real key press and cpui decides: the focused text
+  input cuts or copies its selection, otherwise the app action runs (Cmd+C copies the selected
+  row). A thread-local flag stops recursion. Checked through System Events on the running app
+  (clipboard set to `zzz` first): Edit > Select All highlighted the text, Copy put `alpha` on the
+  clipboard, Cut put `alpha` on the clipboard and emptied the box (the list went back to 100,000
+  rows), Paste restored it and re-filtered. The Cmd+X key through the menu's key equivalent also
+  reaches the new method. **Undo and Redo do not work**: cpui's `TextInput` has no undo stack
+  (`grep -i undo` over `crates/cpui/src` finds only docs), so there is nothing to call. The items
+  stay in the menu, unanswered.
 - System-added Edit items (AutoFill, Emoji, Dictation), the Windows list and the Help search field
   come from AppKit when the menus are registered; not inspected.
 - Per-window menus: macOS has one app-wide menu; the in-window `menu_bar` is per window.

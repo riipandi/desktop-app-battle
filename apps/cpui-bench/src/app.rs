@@ -526,6 +526,10 @@ impl Bench {
             Ok(menu) => self.menu = Some(menu),
             Err(error) => eprintln!("native menu unavailable: {error}"),
         }
+        let edit_actions = platform::install_edit_actions(MAIN_TITLE);
+        if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
+            eprintln!("edit actions answered by the content view: {edit_actions} of 4");
+        }
         match Hotkey::register(commands, waker.clone()) {
             Ok(hotkey) => self.hotkey = Some(hotkey),
             Err(error) => eprintln!("global hotkey unavailable: {error}"),

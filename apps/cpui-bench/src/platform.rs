@@ -9,11 +9,12 @@ pub const TITLE_BAR_HEIGHT: f64 = 40.0;
 
 #[cfg(target_os = "macos")]
 mod mac {
+    use std::cell::Cell;
     use std::ffi::{CStr, c_char};
 
     use objc2::encode::{Encode, Encoding};
-    use objc2::runtime::{AnyObject, Bool};
-    use objc2::{class, msg_send};
+    use objc2::runtime::{AnyObject, Bool, Imp, Sel};
+    use objc2::{class, ffi, msg_send, sel};
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -113,6 +114,120 @@ mod mac {
         }
     }
 
+    thread_local! {
+        /// Set while a synthesized key is being delivered, so a responder action that the
+        /// key itself triggers cannot recurse.
+        static SENDING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// `NSEventTypeKeyDown`, `NSEventTypeKeyUp` and `NSEventModifierFlagCommand`.
+    const KEY_DOWN: usize = 10;
+    const KEY_UP: usize = 11;
+    const COMMAND: usize = 1 << 20;
+
+    /// Delivers Cmd+`character` to the view as a real key press (down and up), so cpui handles
+    /// it exactly like the keyboard shortcut: in the focused text input or as an app action.
+    fn send_command_key(view: *mut AnyObject, character: &CStr, key_code: u16) {
+        if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
+            eprintln!("edit action: Cmd+{character:?}");
+        }
+        if view.is_null() || SENDING.replace(true) {
+            return;
+        }
+        // SAFETY: `view` is the receiver of the responder action, a live NSView on the main
+        // thread. The event and the string are autoreleased; every message matches AppKit's
+        // signature (`keyEventWithType:...:keyCode:`, `keyDown:`, `keyUp:`).
+        unsafe {
+            let window: *mut AnyObject = msg_send![view, window];
+            let number: isize = if window.is_null() {
+                0
+            } else {
+                msg_send![window, windowNumber]
+            };
+            let text: *mut AnyObject =
+                msg_send![class!(NSString), stringWithUTF8String: character.as_ptr()];
+            let null: *mut AnyObject = std::ptr::null_mut();
+            for kind in [KEY_DOWN, KEY_UP] {
+                let event: *mut AnyObject = msg_send![
+                    class!(NSEvent),
+                    keyEventWithType: kind,
+                    location: Point { x: 0.0, y: 0.0 },
+                    modifierFlags: COMMAND,
+                    timestamp: 0.0f64,
+                    windowNumber: number,
+                    context: null,
+                    characters: text,
+                    charactersIgnoringModifiers: text,
+                    isARepeat: Bool::NO,
+                    keyCode: key_code
+                ];
+                if event.is_null() {
+                    break;
+                }
+                if kind == KEY_DOWN {
+                    let _: () = msg_send![view, keyDown: event];
+                } else {
+                    let _: () = msg_send![view, keyUp: event];
+                }
+            }
+        }
+        SENDING.set(false);
+    }
+
+    extern "C-unwind" fn edit_cut(view: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+        send_command_key(view, c"x", 7);
+    }
+    extern "C-unwind" fn edit_copy(view: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+        send_command_key(view, c"c", 8);
+    }
+    extern "C-unwind" fn edit_paste(view: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+        send_command_key(view, c"v", 9);
+    }
+    extern "C-unwind" fn edit_select_all(view: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+        send_command_key(view, c"a", 0);
+    }
+
+    /// KI-012: makes the window's content view answer `cut:`, `copy:`, `paste:` and `selectAll:`,
+    /// the responder actions of the Edit menu (and of the system's Edit items), by sending the
+    /// matching Cmd+key press to cpui. cpui's view implements none of them, so without this the
+    /// items are greyed out and do nothing. `undo:` and `redo:` stay unanswered: cpui's text
+    /// input has no undo. Returns how many selectors the class now answers.
+    pub fn install_edit_actions(title: &str) -> usize {
+        type Action = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
+        // SAFETY: documented AppKit and objc runtime calls on the main thread. `class_addMethod`
+        // adds a method only where the class has none of its own, and the four functions have the
+        // signature `void (id self, SEL _cmd, id sender)` that the type string "v@:@" describes.
+        unsafe {
+            let Some(window) = window_titled(title) else {
+                return 0;
+            };
+            let content: *mut AnyObject = msg_send![window, contentView];
+            let Some(content) = content.as_ref() else {
+                return 0;
+            };
+            let class = content.class();
+            let actions: [(Sel, Action); 4] = [
+                (sel!(cut:), edit_cut),
+                (sel!(copy:), edit_copy),
+                (sel!(paste:), edit_paste),
+                (sel!(selectAll:), edit_select_all),
+            ];
+            let mut answered = 0;
+            for (selector, action) in actions {
+                let imp = std::mem::transmute::<Action, Imp>(action);
+                let _ = ffi::class_addMethod(
+                    std::ptr::from_ref(class).cast_mut(),
+                    selector,
+                    imp,
+                    c"v@:@".as_ptr(),
+                );
+                let responds: Bool = msg_send![content, respondsToSelector: selector];
+                answered += usize::from(responds.as_bool());
+            }
+            answered
+        }
+    }
+
     pub fn window_number(title: &str) -> Option<i64> {
         // SAFETY: as above.
         unsafe {
@@ -185,6 +300,18 @@ pub fn fit_traffic_lights(title: &str, bar_height: f64) -> bool {
     {
         let _ = (title, bar_height);
         false
+    }
+}
+
+/// Makes the window's view answer the Edit menu's cut, copy, paste and select-all actions (see
+/// `mac::install_edit_actions`). Returns how many it answers; 0 off macOS or without the window.
+pub fn install_edit_actions(title: &str) -> usize {
+    #[cfg(target_os = "macos")]
+    return mac::install_edit_actions(title);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = title;
+        0
     }
 }
 
