@@ -6,7 +6,7 @@ use std::sync::mpsc::Sender;
 use cpui::Waker;
 
 use crate::cmd::Cmd;
-use tray_icon::menu::{Menu, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 pub struct Tray {
@@ -14,6 +14,7 @@ pub struct Tray {
     show: MenuItem,
     hide: MenuItem,
     open_child: MenuItem,
+    hide_dock: CheckMenuItem,
     busy: std::cell::Cell<bool>,
 }
 
@@ -53,6 +54,13 @@ impl Tray {
         let show = MenuItem::with_id(MenuId::new("show"), "Show", false, None);
         let hide = MenuItem::with_id(MenuId::new("hide"), "Hide", true, None);
         let open_child = MenuItem::with_id(MenuId::new("child"), "Open child", true, None);
+        let hide_dock = CheckMenuItem::with_id(
+            MenuId::new("hide_dock"),
+            "Hide from Dock",
+            true,
+            false,
+            None,
+        );
         let update = MenuItem::with_id(MenuId::new("update"), "Check for updates", true, None);
         let quit = MenuItem::with_id(MenuId::new("quit"), "Quit", true, None);
         let menu = Menu::new();
@@ -61,6 +69,7 @@ impl Tray {
             &hide,
             &open_child,
             &PredefinedMenuItem::separator(),
+            &hide_dock,
             &update,
             &PredefinedMenuItem::separator(),
             &quit,
@@ -90,6 +99,7 @@ impl Tray {
             show,
             hide,
             open_child,
+            hide_dock,
             busy: std::cell::Cell::new(false),
         })
     }
@@ -104,6 +114,13 @@ impl Tray {
         } else {
             "cpui-bench: window hidden"
         }));
+    }
+
+    /// The "Hide from Dock" checkmark follows the app state.
+    pub fn set_dock_hidden(&self, hidden: bool) {
+        if self.hide_dock.is_checked() != hidden {
+            self.hide_dock.set_checked(hidden);
+        }
     }
 
     /// Dynamic icon update: the busy variant (status badge) while a write or fetch runs.

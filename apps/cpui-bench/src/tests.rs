@@ -241,6 +241,43 @@ fn closing_main_quits_unless_the_tray_hid_it() {
 }
 
 #[test]
+fn show_from_the_tray_reopens_main_without_quitting() {
+    let mut app = bench(None);
+    let waker = Waker::new(|| {});
+    app.cmd_tx.send(Cmd::Hide).unwrap();
+    let hidden = app.update_core(&[Window::MAIN], &waker, false);
+    assert_eq!(hidden.close, vec![Window::MAIN]);
+    assert!(!hidden.quit, "hiding keeps the app running");
+    // The window list handed to `update` still lacks the main window when Show arrives.
+    app.cmd_tx.send(Cmd::Show).unwrap();
+    let shown = app.update_core(&[], &waker, false);
+    assert!(shown.open.iter().any(|(window, _)| *window == Window::MAIN));
+    assert!(!shown.quit, "Show must not quit the app");
+}
+
+#[test]
+fn hide_from_dock_toggles_and_tray_only_starts_hidden() {
+    let mut app = bench(None);
+    let waker = Waker::new(|| {});
+    assert!(!app.dock_hidden);
+    app.cmd_tx.send(Cmd::ToggleDock).unwrap();
+    app.update_core(&[Window::MAIN], &waker, false);
+    assert!(app.dock_hidden);
+    app.cmd_tx.send(Cmd::ToggleDock).unwrap();
+    app.update_core(&[Window::MAIN], &waker, false);
+    assert!(!app.dock_hidden);
+
+    let config = Config {
+        tray: false,
+        tray_only: true,
+        ..Config::default()
+    };
+    let mut app = Bench::new(config, default_keymap());
+    app.update_core(&[Window::MAIN], &waker, false);
+    assert!(app.dock_hidden);
+}
+
+#[test]
 fn commands_open_at_most_five_children_and_track_recent_actions() {
     let mut app = bench(None);
     let waker = Waker::new(|| {});

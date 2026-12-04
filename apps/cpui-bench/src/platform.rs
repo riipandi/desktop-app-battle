@@ -228,6 +228,28 @@ mod mac {
         }
     }
 
+    /// Switches the app between a regular app (Dock icon, Cmd+Tab, menu bar: activation policy
+    /// 0) and an accessory app (none of those: policy 1). Returns whether AppKit accepted it.
+    pub fn set_dock_hidden(hidden: bool) -> bool {
+        // SAFETY: documented AppKit calls on the main thread.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let policy: isize = if hidden { 1 } else { 0 };
+            let accepted: Bool = msg_send![app, setActivationPolicy: policy];
+            accepted.as_bool()
+        }
+    }
+
+    /// Brings the app to the front. An accessory app is not active by itself, so a window that is
+    /// opened from the tray or the hotkey needs this to take focus.
+    pub fn activate() {
+        // SAFETY: documented AppKit call on the main thread.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+        }
+    }
+
     pub fn window_number(title: &str) -> Option<i64> {
         // SAFETY: as above.
         unsafe {
@@ -313,6 +335,25 @@ pub fn install_edit_actions(title: &str) -> usize {
         let _ = title;
         0
     }
+}
+
+/// Hides the app from the Dock and the app switcher (`true`) or shows it again (`false`) by
+/// changing the macOS activation policy at runtime. Returns whether the system accepted it; off
+/// macOS there is nothing to change and it returns `false`.
+pub fn set_dock_hidden(hidden: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::set_dock_hidden(hidden);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = hidden;
+        false
+    }
+}
+
+/// Brings the app to the front (macOS).
+pub fn activate() {
+    #[cfg(target_os = "macos")]
+    mac::activate();
 }
 
 /// Minimizes the window with this title (cpui has no minimize call).

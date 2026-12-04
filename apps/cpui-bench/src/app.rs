@@ -240,6 +240,9 @@ pub struct Bench {
     pub tray_error: Option<String>,
     pub tray_clicks: u32,
     pub hidden_by_tray: bool,
+    /// Hidden from the Dock and the app switcher (accessory activation policy).
+    pub dock_hidden: bool,
+    applied_dock_hidden: bool,
 
     pub frames: FrameRecorder,
     /// Start time of the frame the latest main-window `ui` pass belongs to (`Ui::elapsed`).
@@ -310,6 +313,8 @@ impl Bench {
             tray_error: None,
             tray_clicks: 0,
             hidden_by_tray: false,
+            dock_hidden: false,
+            applied_dock_hidden: false,
             frames: FrameRecorder::default(),
             frame_stamp: std::time::Duration::ZERO,
             counted_stamp: None,
@@ -349,6 +354,7 @@ impl Bench {
             if self.cfg.tray {
                 self.create_desktop_integration(waker);
             }
+            self.dock_hidden = self.cfg.tray_only;
             self.refresh_ms = metrics::refresh_interval_ms();
             self.begin_scenario();
             self.begin_state();
@@ -378,25 +384,56 @@ impl Bench {
         if reopened && !main_open {
             self.show_main(main_open, &mut outcome);
         }
+        if self.cfg.tray && self.dock_hidden != self.applied_dock_hidden {
+            self.apply_dock_policy();
+        }
         let children_left = next_free_child(|window| windows.contains(&window)).is_some();
         if let Some(tray) = &self.tray {
             tray.set_window_state(!self.hidden_by_tray, children_left);
+            tray.set_dock_hidden(self.dock_hidden);
             tray.set_busy(self.busy());
         }
         if let Some(menu) = &self.menu {
             menu.sync(&MenuState {
                 insert_enabled: !self.insert_busy(),
                 dark: self.is_dark,
+                dock_hidden: self.dock_hidden,
                 recent: self.recent.iter().map(|(label, _)| label.clone()).collect(),
             });
         }
-        if should_quit(windows, self.hidden_by_tray) || self.want_quit {
+        // `windows` is the list from before this update: count what the commands just opened or
+        // closed, or "Show" from the tray would quit the app (it sees no main window, not hidden).
+        let main_after = (main_open && !outcome.close.contains(&Window::MAIN))
+            || outcome
+                .open
+                .iter()
+                .any(|(window, _)| *window == Window::MAIN);
+        let after: &[Window] = if main_after { &[Window::MAIN] } else { &[] };
+        if should_quit(after, self.hidden_by_tray) || self.want_quit {
             outcome.quit = true;
         }
         outcome
     }
 
+    /// Applies `dock_hidden` to the activation policy. Windows, the tray icon and the global
+    /// hotkey are untouched by the change; going back to a regular app also brings it forward.
+    fn apply_dock_policy(&mut self) {
+        let hidden = self.dock_hidden;
+        if platform::set_dock_hidden(hidden) {
+            self.applied_dock_hidden = hidden;
+            if !hidden || self.cfg.tray_only {
+                platform::activate();
+            }
+        } else {
+            eprintln!("cpui-bench: the system refused the activation policy change");
+            self.dock_hidden = self.applied_dock_hidden;
+        }
+    }
+
     fn show_main(&mut self, main_open: bool, outcome: &mut Outcome) {
+        if self.cfg.tray {
+            platform::activate();
+        }
         if !main_open {
             outcome
                 .open
@@ -482,6 +519,7 @@ impl Bench {
                 self.pending_appearance = Some(wanted);
             }
             Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
+            Cmd::ToggleDock => self.dock_hidden = !self.dock_hidden,
             Cmd::ZoomIn => self.zoom = (self.zoom + 0.1).min(2.0),
             Cmd::ZoomOut => self.zoom = (self.zoom - 0.1).max(0.6),
             Cmd::ZoomReset => self.zoom = 1.0,

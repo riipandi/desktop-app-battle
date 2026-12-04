@@ -62,6 +62,7 @@ pub enum State {
     MenuApp,
     MenuFile,
     Tray,
+    TrayOnly,
     Context,
 }
 
@@ -75,6 +76,7 @@ impl State {
             "menu-app" => State::MenuApp,
             "menu-file" => State::MenuFile,
             "tray" => State::Tray,
+            "tray-only" => State::TrayOnly,
             "context" => State::Context,
             _ => return None,
         })
@@ -103,6 +105,8 @@ pub struct Config {
     pub duration: f64,
     /// Create the tray icon (off in unit tests).
     pub tray: bool,
+    /// Start hidden from the Dock and the app switcher (`--tray-only`).
+    pub tray_only: bool,
 }
 
 impl Default for Config {
@@ -121,6 +125,7 @@ impl Default for Config {
             update_pubkey: None,
             duration: 10.0,
             tray: true,
+            tray_only: false,
         }
     }
 }
@@ -137,6 +142,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--exit-after-first-frame" => config.exit_after_first_frame = true,
             "--no-embedded-fonts" => config.no_embedded_fonts = true,
             "--native-titlebar" => config.native_titlebar = true,
+            "--tray-only" => config.tray_only = true,
             "--keymap" => config.keymap = Some(PathBuf::from(need(value)?)),
             "--scenario" => {
                 let name = need(value)?;
@@ -174,6 +180,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
     if config.state == Some(State::MainNative) {
         config.native_titlebar = true;
     }
+    if config.state == Some(State::TrayOnly) {
+        config.tray_only = true;
+    }
     Ok(config)
 }
 
@@ -194,8 +203,10 @@ mod tests {
             "--http-base=http://127.0.0.1:8788/",
             "--no-embedded-fonts",
             "--update-url=http://x/latest.json",
+            "--tray-only",
         ]))
         .unwrap();
+        assert!(config.tray_only);
         assert_eq!(config.scenario, Some(Scenario::DbSearch));
         assert_eq!(config.db, Some(PathBuf::from("/tmp/x.db")));
         assert_eq!(config.duration, 2.5);

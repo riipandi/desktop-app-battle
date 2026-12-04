@@ -10,6 +10,7 @@ use cpui::Keymap;
 pub struct MenuState {
     pub insert_enabled: bool,
     pub dark: bool,
+    pub dock_hidden: bool,
     pub recent: Vec<String>,
 }
 
@@ -43,6 +44,7 @@ mod mac {
         menu: Menu,
         insert: MenuItem,
         dark: CheckMenuItem,
+        hide_dock: CheckMenuItem,
         recent: [MenuItem; 3],
         shown: std::cell::RefCell<MenuState>,
     }
@@ -136,6 +138,13 @@ mod mac {
 
             let dark = CheckMenuItem::with_id(MenuId::new("dark"), "Dark Mode", true, false, None);
             let fonts = item("fonts", "Show Fonts Window", keymap, None);
+            let hide_dock = CheckMenuItem::with_id(
+                MenuId::new("hide_dock"),
+                "Hide from Dock",
+                true,
+                false,
+                None,
+            );
             let zoom_in = item("zoom_in", "Zoom In", keymap, Some(Command::ZoomIn));
             let zoom_out = item("zoom_out", "Zoom Out", keymap, Some(Command::ZoomOut));
             let zoom_reset = item(
@@ -149,6 +158,7 @@ mod mac {
                 &[
                     &dark,
                     &fonts,
+                    &hide_dock,
                     &separator(),
                     &zoom_in,
                     &zoom_out,
@@ -180,6 +190,7 @@ mod mac {
                 menu,
                 insert,
                 dark,
+                hide_dock,
                 recent,
                 shown: std::cell::RefCell::new(MenuState::default()),
             })
@@ -192,6 +203,7 @@ mod mac {
             }
             self.insert.set_enabled(state.insert_enabled);
             self.dark.set_checked(state.dark);
+            self.hide_dock.set_checked(state.dock_hidden);
             for (n, entry) in self.recent.iter().enumerate() {
                 match state.recent.get(n) {
                     Some(label) => {

@@ -29,6 +29,8 @@ pub enum Cmd {
     ZoomOut,
     ZoomReset,
     Docs,
+    /// "Hide from Dock": switch between a regular app and a tray-only (accessory) app.
+    ToggleDock,
     /// The n-th entry of the File > Recent submenu.
     Recent(usize),
 }
@@ -52,6 +54,7 @@ impl Cmd {
             "zoom_out" => Cmd::ZoomOut,
             "zoom_reset" => Cmd::ZoomReset,
             "docs" => Cmd::Docs,
+            "hide_dock" => Cmd::ToggleDock,
             other => Cmd::Recent(other.strip_prefix("recent")?.parse().ok()?),
         })
     }
