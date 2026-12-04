@@ -337,3 +337,46 @@ fn menu_reflects_state() {
     // Building the menu twice (as the runtime rebuild does) must be valid.
     let _ = app::menu_items(false, false, &[]);
 }
+
+// ---- scenario output schema ---------------------------------------------------------------
+
+/// Every field of the common table in docs/scenario-schema.md.
+const COMMON_FIELDS: [&str; 16] = [
+    "key",
+    "scenario",
+    "schema",
+    "first_frame_ms",
+    "rss_bytes",
+    "cpu_percent",
+    "window_ms",
+    "frames",
+    "frame_ms_p50",
+    "frame_ms_p95",
+    "frame_ms_p99",
+    "frame_ms_max",
+    "dropped_frames",
+    "refresh_hz",
+    "notes",
+    "frames_drawn",
+];
+
+#[test]
+fn scenario_json_has_every_common_field() {
+    crate::bench::set_first_frame(123.456);
+    for scenario in crate::bench::Scenario::ALL {
+        let value = crate::bench::finalize(scenario, crate::bench::stopped_window());
+        let object = value.as_object().expect("one JSON object");
+        for field in COMMON_FIELDS {
+            assert!(
+                object.contains_key(field),
+                "{} lacks {field}",
+                scenario.name()
+            );
+        }
+        assert_eq!(object["key"], "rune");
+        assert_eq!(object["scenario"], scenario.name());
+        assert_eq!(object["schema"], 1);
+        assert_eq!(object["first_frame_ms"], 123.46);
+        assert!(object["notes"].is_string(), "notes explain every deviation");
+    }
+}

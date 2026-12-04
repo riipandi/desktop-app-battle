@@ -244,8 +244,10 @@ impl State {
         };
         self.writing = true;
         self.status = "Inserting 10,000 rows...".into();
+        let trigger = Instant::now();
         let result = rune::task::spawn("db-write", move || {
             let result = db::insert_rows(&path);
+            let done_ms = trigger.elapsed().as_secs_f64() * 1000.0;
             handle.update(move |s, tx| {
                 tx.instant();
                 s.writing = false;
@@ -257,7 +259,7 @@ impl State {
                             done.rows, done.write_ms, done.total
                         );
                         if let Some(b) = s.bench.as_mut() {
-                            b.write_ms = Some(done.write_ms);
+                            b.write_ms = Some(done_ms);
                             b.write_total = Some(done.total);
                             b.write_finished = Some(Instant::now());
                         }
@@ -397,7 +399,9 @@ impl State {
         self.fetching = true;
         self.http_done = 0;
         self.http_status = format!("Fetching 0/{}", http::MANY);
+        let trigger = Instant::now();
         let progress: Arc<dyn Fn(http::Progress) + Send + Sync> = Arc::new(move |p| {
+            let done_ms = trigger.elapsed().as_secs_f64() * 1000.0;
             handle.update(move |s, tx| {
                 tx.instant();
                 s.http_done = p.done;
@@ -410,6 +414,7 @@ impl State {
                     };
                     if let Some(b) = s.bench.as_mut() {
                         b.many = Some((p.ok, p.errors));
+                        b.http_ms = Some(done_ms);
                         b.http_finished = Some(Instant::now());
                     }
                 } else {
@@ -424,12 +429,16 @@ impl State {
 
     /// "Check for updates": fetch the manifest on a task thread.
     pub fn start_update_check(&mut self) {
+        self.start_update_check_with(self.bench.is_some());
+    }
+
+    /// `verify_payload`: also download the payload and verify its signature (scenario only).
+    pub fn start_update_check_with(&mut self, verify_payload: bool) {
         let (Some(url), Some(handle)) = (self.cfg.update_url.clone(), self.handle.clone()) else {
             self.update_status = "Check needs --update-url=<url>".into();
             return;
         };
         let pubkey = self.cfg.update_pubkey.clone();
-        let verify_payload = self.bench.is_some();
         self.update_status = "Checking for updates...".into();
         let result = rune::task::spawn("update-check", move || {
             let outcome = update::check(&url, &pubkey, verify_payload);
@@ -500,10 +509,16 @@ impl State {
         .titlebar(Titlebar::new(CHILD_BAR_H).controls(false))
         .on_key(window_on_key)
         .on_close(on_child_close);
+        bench::child_presented_reset(&key);
+        let presented_key = key.clone();
+        spec = spec.on_frame_presented(move |p| {
+            if let Some(at) = p.presented_at() {
+                bench::child_presented(&presented_key, at);
+            }
+        });
         if let Some(handle) = self.handle.clone() {
             spec = spec.on_ready(move |window| {
                 bench::announce_window(window);
-                bench::child_ready();
                 handle.wake();
             });
         }

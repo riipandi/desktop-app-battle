@@ -125,6 +125,7 @@ fn report_first_frame(ms: f64) -> bool {
     if REPORTED.swap(true, Ordering::SeqCst) {
         return false;
     }
+    bench::set_first_frame(ms);
     println!("FIRST_FRAME_MS={ms:.1}");
     let _ = std::io::stdout().flush();
     true

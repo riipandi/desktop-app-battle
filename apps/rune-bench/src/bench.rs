@@ -1,21 +1,26 @@
 //! Measurement helpers and the scenario state machines.
 //!
-//! Definitions (documented in docs/research/rune.md, "Bench app implementation"):
+//! Output format and field definitions: docs/scenario-schema.md (`schema: 1`). Rune-specific
+//! choices (documented in docs/research/rune.md, "Bench app implementation"):
 //!
 //! * frame time: interval between the `presented_at()` timestamps of two consecutive presented
-//!   frames of the main window (`App::on_frame_presented`) inside a recorded window;
+//!   frames of the main window (`App::on_frame_presented`, which fires from Metal's presented
+//!   handler on macOS) inside the measured window;
 //! * dropped frame: interval greater than 2x the display refresh interval (refresh rate from
-//!   `FrameEncoded::refresh_hz`, 60 Hz when the platform does not report one);
-//! * percentiles: nearest rank.
+//!   `FrameEncoded::refresh_hz`, the display link's, 60 Hz when the platform does not report one);
+//! * percentiles: nearest rank;
+//! * `*_visible_ms`: trigger to the presented timestamp of the first frame drawn after the state
+//!   that shows the result changed; `*_done_ms`: trigger to the end of the work on its thread.
 //!
-//! Rune draws only when something changes, so every scenario except `idle` keeps the window
-//! drawing with a per-frame heartbeat (`Tx::wake_after(Duration::ZERO)` plus a visible tick
-//! counter). `idle` requests no frames at all.
+//! Rune draws only when something changes, so the scenarios that report frame times keep the
+//! window drawing with a per-frame heartbeat (`Tx::wake_after(Duration::ZERO)` plus a visible
+//! tick counter). `idle` and `db-search` are event driven instead (no heartbeat), so their frame
+//! intervals are reported as `null`.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rune::{FrameEncoded, FrameOutcome, FramePresented, Key, KeyEvent, Mods, Tx};
@@ -23,6 +28,9 @@ use serde_json::{Map, Value, json};
 
 use crate::app::{MAX_CHILDREN, ROW_H, State};
 use crate::update;
+
+/// Version of `docs/scenario-schema.md` this output follows.
+pub const SCHEMA: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
@@ -39,20 +47,21 @@ pub enum Scenario {
 }
 
 impl Scenario {
+    pub const ALL: [Scenario; 10] = [
+        Scenario::Idle,
+        Scenario::Scroll,
+        Scenario::Multiwindow,
+        Scenario::DbLoad,
+        Scenario::DbSearch,
+        Scenario::DbWrite,
+        Scenario::HttpLoad,
+        Scenario::HttpConcurrent,
+        Scenario::HttpSlow,
+        Scenario::UpdateCheck,
+    ];
+
     pub fn parse(name: &str) -> Option<Scenario> {
-        Some(match name {
-            "idle" => Scenario::Idle,
-            "scroll" => Scenario::Scroll,
-            "multiwindow" => Scenario::Multiwindow,
-            "db-load" => Scenario::DbLoad,
-            "db-search" => Scenario::DbSearch,
-            "db-write" => Scenario::DbWrite,
-            "http-load" => Scenario::HttpLoad,
-            "http-concurrent" => Scenario::HttpConcurrent,
-            "http-slow" => Scenario::HttpSlow,
-            "update-check" => Scenario::UpdateCheck,
-            _ => return None,
-        })
+        Scenario::ALL.into_iter().find(|s| s.name() == name)
     }
 
     pub fn name(self) -> &'static str {
@@ -69,6 +78,56 @@ impl Scenario {
             Scenario::UpdateCheck => "update-check",
         }
     }
+
+    /// No heartbeat: the window draws only when state changes, so frame intervals are input
+    /// gaps, not frame times.
+    fn event_driven(self) -> bool {
+        matches!(self, Scenario::Idle | Scenario::DbSearch)
+    }
+
+    /// What differs from the schema for this scenario, for the `notes` field.
+    fn note(self) -> &'static str {
+        match self {
+            Scenario::Idle => {
+                "event driven: Rune requests no frames while idle, frame_ms_* are null"
+            }
+            Scenario::DbSearch => {
+                "event driven, no debounce (Latest debounce is zero): the window draws only on \
+                 change, so frame_ms_* and dropped_frames are null; the first query is cold"
+            }
+            Scenario::Scroll => {
+                "per-frame heartbeat; the sweep goes down and back up at rows_per_s over the \
+                 synthetic rows (the list is not loaded from SQLite)"
+            }
+            Scenario::Multiwindow => {
+                "per-frame heartbeat (adds about one frame to open_ms_each, KI-004); window_ms ends at the last child's first presented frame, \
+                 rss_after_bytes is read 1.5 s later; open_ms_total is first request to last \
+                 presented frame"
+            }
+            Scenario::DbLoad => {
+                "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); rows_visible_ms is the first chunk (200 rows) presented, \
+                 query_done_ms is all rows read"
+            }
+            Scenario::DbWrite => {
+                "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); the result shown is the status line with the new row count \
+                 (the list is not reloaded)"
+            }
+            Scenario::HttpLoad => {
+                "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); fetch_done_ms includes JSON parsing"
+            }
+            Scenario::HttpConcurrent => {
+                "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); 8 task threads, one ureq agent"
+            }
+            Scenario::HttpSlow => {
+                "per-frame heartbeat (adds about one frame to rows_visible_ms, KI-004); the frame fields cover the 2,000 ms wait"
+            }
+            Scenario::UpdateCheck => {
+                "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
+                 the payload download plus minisign verification (the updater does not verify \
+                 the manifest itself, KI-032); both are null when no update is available"
+            }
+        }
+    }
 }
 
 // ---- frame recorder ---------------------------------------------------------------------
@@ -76,9 +135,13 @@ impl Scenario {
 #[derive(Default)]
 struct Recorder {
     active: bool,
+    /// Frame intervals are frame times (the heartbeat keeps the window drawing).
+    continuous: bool,
     started: Option<Instant>,
+    cpu_start: f64,
     last_presented: Option<Instant>,
     intervals_ms: Vec<f64>,
+    presented: u64,
     drawn: u64,
     refresh_hz: Option<f64>,
 }
@@ -96,26 +159,60 @@ thread_local! {
     static REC: RefCell<Recorder> = RefCell::new(Recorder::default());
     static MARK: RefCell<Mark> = RefCell::new(Mark::default());
     static ENCODED: Cell<u64> = const { Cell::new(0) };
+    static NOTES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-static CHILD_READY: AtomicUsize = AtomicUsize::new(0);
-static CHILD_READY_AT: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+/// First presented frame of each child window (key -> presented timestamp), written from the
+/// window's `on_frame_presented` hook.
+static CHILD_PRESENTED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+static FIRST_FRAME_MS: Mutex<Option<f64>> = Mutex::new(None);
 
-pub fn child_ready() {
-    CHILD_READY_AT
+/// Records the first-frame time that goes into every scenario's JSON.
+pub fn set_first_frame(ms: f64) {
+    *FIRST_FRAME_MS.lock().unwrap_or_else(|e| e.into_inner()) = Some(ms);
+}
+
+pub fn child_presented(key: &str, at: Instant) {
+    CHILD_PRESENTED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(Instant::now());
-    CHILD_READY.fetch_add(1, Ordering::SeqCst);
+        .get_or_insert_with(HashMap::new)
+        .entry(key.to_string())
+        .or_insert(at);
 }
 
-fn rec_start() {
+/// Forgets a child's first presented frame (called when its window is requested).
+pub fn child_presented_reset(key: &str) {
+    if let Some(map) = CHILD_PRESENTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        map.remove(key);
+    }
+}
+
+fn child_presented_at(key: &str) -> Option<Instant> {
+    CHILD_PRESENTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(key).copied())
+}
+
+fn note(text: impl Into<String>) {
+    NOTES.with(|n| n.borrow_mut().push(text.into()));
+}
+
+fn rec_start(continuous: bool) {
     REC.with(|r| {
         let mut r = r.borrow_mut();
         let refresh = r.refresh_hz;
         *r = Recorder {
             active: true,
+            continuous,
             started: Some(Instant::now()),
+            cpu_start: cpu_seconds(),
             refresh_hz: refresh,
             ..Recorder::default()
         };
@@ -152,12 +249,15 @@ pub fn on_presented(p: &FramePresented) -> bool {
     let at = p.presented_at();
     REC.with(|r| {
         let mut r = r.borrow_mut();
-        if let (true, Some(at)) = (r.active, at) {
+        if let (true, Some(at)) = (r.active, at)
+            && r.last_presented != Some(at)
+        {
             if let Some(last) = r.last_presented {
                 r.intervals_ms
                     .push(at.saturating_duration_since(last).as_secs_f64() * 1000.0);
             }
             r.last_presented = Some(at);
+            r.presented += 1;
         }
     });
     MARK.with(|m| {
@@ -209,43 +309,61 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// Stops the recorder and returns its statistics as JSON fields.
+/// Stops the recorder and returns the window's fields of the schema's common table.
 fn rec_stop() -> Map<String, Value> {
     REC.with(|r| {
         let mut r = r.borrow_mut();
         r.active = false;
-        let refresh_reported = r.refresh_hz.is_some();
-        let hz = r.refresh_hz.filter(|h| *h > 1.0).unwrap_or(60.0);
+        let reported = r.refresh_hz.filter(|h| *h > 1.0);
+        if reported.is_none() {
+            note("refresh_hz not reported by the display link, 60 assumed");
+        }
+        let hz = reported.unwrap_or(60.0);
         let threshold = 2.0 * 1000.0 / hz;
         let iv = &r.intervals_ms;
-        let mean = if iv.is_empty() {
-            0.0
-        } else {
-            iv.iter().sum::<f64>() / iv.len() as f64
+        let have_times = r.continuous && r.presented >= 2;
+        let times = |v: f64| {
+            if have_times {
+                json!(round2(v))
+            } else {
+                Value::Null
+            }
         };
-        let dropped = iv.iter().filter(|x| **x > threshold).count();
+        let mean = iv.iter().sum::<f64>() / iv.len().max(1) as f64;
         let window_ms = r
             .started
             .map_or(0.0, |s| s.elapsed().as_secs_f64() * 1000.0);
+        let cpu = cpu_seconds() - r.cpu_start;
         let mut m = Map::new();
+        m.insert("window_ms".into(), json!(round2(window_ms)));
         m.insert(
-            "frames".into(),
-            json!(iv.len() + usize::from(!iv.is_empty())),
+            "cpu_percent".into(),
+            json!(round2(if window_ms > 0.0 {
+                100.0 * cpu / (window_ms / 1000.0)
+            } else {
+                0.0
+            })),
         );
-        m.insert("frames_drawn".into(), json!(r.drawn));
-        m.insert("frame_window_ms".into(), json!(round2(window_ms)));
-        m.insert("frame_ms_mean".into(), json!(round2(mean)));
-        m.insert("frame_ms_p50".into(), json!(round2(percentile(iv, 50.0))));
-        m.insert("frame_ms_p95".into(), json!(round2(percentile(iv, 95.0))));
-        m.insert("frame_ms_p99".into(), json!(round2(percentile(iv, 99.0))));
+        m.insert("frames".into(), json!(r.presented));
+        m.insert("frame_ms_p50".into(), times(percentile(iv, 50.0)));
+        m.insert("frame_ms_p95".into(), times(percentile(iv, 95.0)));
+        m.insert("frame_ms_p99".into(), times(percentile(iv, 99.0)));
         m.insert(
             "frame_ms_max".into(),
-            json!(round2(iv.iter().copied().fold(0.0, f64::max))),
+            times(iv.iter().copied().fold(0.0, f64::max)),
         );
-        m.insert("dropped_frames".into(), json!(dropped));
+        m.insert(
+            "dropped_frames".into(),
+            if have_times {
+                json!(iv.iter().filter(|x| **x > threshold).count())
+            } else {
+                Value::Null
+            },
+        );
+        m.insert("refresh_hz".into(), json!(round2(hz)));
+        m.insert("frames_drawn".into(), json!(r.drawn));
+        m.insert("frame_ms_mean".into(), times(mean));
         m.insert("dropped_threshold_ms".into(), json!(round2(threshold)));
-        m.insert("refresh_hz".into(), json!(hz));
-        m.insert("refresh_hz_reported".into(), json!(refresh_reported));
         m
     })
 }
@@ -285,6 +403,8 @@ fn ms(d: Duration) -> f64 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
+    /// Waiting out the settle time after the first frame.
+    Settle,
     /// Scenario work is running and is being recorded.
     Running,
     /// db-search: loading the table before typing starts.
@@ -302,7 +422,6 @@ pub struct Run {
     phase: Phase,
     started: Instant,
     duration: Duration,
-    cpu_start: f64,
     rss_before: Option<u64>,
     first_visible: Option<Instant>,
     pause_until: Option<Instant>,
@@ -311,7 +430,13 @@ pub struct Run {
     sent_at: Option<Instant>,
     latencies_ms: Vec<f64>,
     done_ms: Vec<f64>,
-    search_started: Option<Instant>,
+    // multiwindow
+    child_idx: usize,
+    child_requested: Option<Instant>,
+    first_request: Option<Instant>,
+    last_presented: Option<Instant>,
+    open_each_ms: Vec<f64>,
+    window_stats: Option<Map<String, Value>>,
     // results set by async work (app.rs)
     pub load_finished: Option<Instant>,
     pub load_db_ms: Option<f64>,
@@ -330,25 +455,34 @@ pub struct Run {
 const QUERY: &str = "alpha-00";
 const PAUSE: Duration = Duration::from_millis(120);
 const FOCUS_SETTLE: Duration = Duration::from_millis(300);
+/// Settle after the first frame before a scenario starts (schema: 1 s, `idle` 5 s).
+const SETTLE: Duration = Duration::from_secs(1);
+const IDLE_SETTLE: Duration = Duration::from_secs(5);
 const MULTI_SETTLE: Duration = Duration::from_millis(1500);
 const SCENARIO_TIMEOUT: Duration = Duration::from_secs(90);
+/// `scroll`: rows scrolled per second (schema).
+const SCROLL_ROWS_PER_S: f64 = 2000.0;
 
 impl Run {
     fn new(scenario: Scenario, duration: Duration) -> Run {
         Run {
             scenario,
-            phase: Phase::Running,
+            phase: Phase::Settle,
             started: Instant::now(),
             duration,
-            cpu_start: cpu_seconds(),
-            rss_before: rss_bytes(),
+            rss_before: None,
             first_visible: None,
             pause_until: None,
             typed: 0,
             sent_at: None,
             latencies_ms: Vec::new(),
             done_ms: Vec::new(),
-            search_started: None,
+            child_idx: 0,
+            child_requested: None,
+            first_request: None,
+            last_presented: None,
+            open_each_ms: Vec::new(),
+            window_stats: None,
             load_finished: None,
             load_db_ms: None,
             write_ms: None,
@@ -366,56 +500,64 @@ impl Run {
 }
 
 /// Starts the scenario once the first frame is up (called from the `on_ready` hook, on the UI
-/// thread, through `AppHandle::update`).
+/// thread, through `AppHandle::update`). The work itself starts after the settle time.
 pub fn begin(s: &mut State, tx: &mut Tx, scenario: Scenario) {
     let duration = Duration::from_secs_f64(s.cfg.duration_s.max(0.1));
     // The run exists before the work starts, so the async results can find it.
-    s.bench = Some(Run::new(scenario, duration));
+    let mut run = Run::new(scenario, duration);
+    let settle = if scenario == Scenario::Idle {
+        IDLE_SETTLE
+    } else {
+        SETTLE
+    };
+    run.pause_until = Some(Instant::now() + settle);
+    s.bench = Some(run);
     reset_mark();
-    match scenario {
+    tx.wake_after(settle);
+}
+
+/// The trigger: the settle time is over, start recording and start the work.
+fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
+    run.started = Instant::now();
+    run.rss_before = rss_bytes();
+    run.phase = Phase::Running;
+    run.pause_until = None;
+    match run.scenario {
         Scenario::Idle => {
-            rec_start();
-            tx.wake_after(duration);
+            rec_start(false);
+            tx.wake_after(run.duration);
         }
-        Scenario::Scroll => rec_start(),
-        Scenario::Multiwindow => {
-            rec_start();
-            for _ in 0..MAX_CHILDREN {
-                s.open_child(tx);
-            }
-        }
+        Scenario::Scroll => rec_start(true),
+        Scenario::Multiwindow => rec_start(true),
         Scenario::DbLoad => {
-            rec_start();
+            rec_start(true);
             s.start_load();
         }
         Scenario::DbSearch => {
-            if let Some(run) = s.bench.as_mut() {
-                run.phase = Phase::Loading;
-            }
+            run.phase = Phase::Loading;
             s.start_load();
         }
         Scenario::DbWrite => {
-            rec_start();
+            rec_start(true);
             s.start_insert();
         }
         Scenario::HttpLoad => {
-            rec_start();
+            rec_start(true);
             s.start_fetch(None);
         }
         Scenario::HttpConcurrent => {
-            rec_start();
+            rec_start(true);
             s.start_fetch_many();
         }
         Scenario::HttpSlow => {
-            rec_start();
+            rec_start(true);
             s.start_fetch(Some(2000));
         }
         Scenario::UpdateCheck => {
-            rec_start();
-            s.start_update_check();
+            rec_start(true);
+            s.start_update_check_with(true);
         }
     }
-    tx.wake_after(Duration::ZERO);
 }
 
 /// Per-frame scenario driver, called from `poll`. True when state the view reads changed.
@@ -426,22 +568,53 @@ pub fn step(s: &mut State, tx: &mut Tx) -> bool {
     if run_step(s, tx, &mut run) {
         return true;
     }
-    // db-search is event driven: a heartbeat keeps a frame in flight behind the one that shows
-    // the answer, which adds about one refresh interval to every keystroke (KI-004).
-    let event_driven = run.scenario == Scenario::DbSearch;
-    if run.scenario != Scenario::Idle && !event_driven {
+    // Event-driven scenarios (idle, db-search) draw only when state changes: a heartbeat would
+    // keep a frame in flight behind the one that shows the answer, which adds about one refresh
+    // interval to every keystroke (KI-004) and is not idle.
+    let quiet = run.scenario.event_driven();
+    if !quiet {
         // Keep drawing: one frame per display refresh, with a visible tick.
         s.beat += 1;
         tx.wake_after(Duration::ZERO);
     }
     s.bench = Some(run);
-    !event_driven
+    !quiet
 }
 
-fn emit(scenario: Scenario, mut fields: Map<String, Value>, tx: &mut Tx) {
-    fields.insert("scenario".into(), json!(scenario.name()));
+/// A recorded and stopped window with no frames (used by the schema test).
+#[cfg(test)]
+pub fn stopped_window() -> Map<String, Value> {
+    rec_start(true);
+    rec_stop()
+}
+
+/// Builds the one JSON object of a finished scenario: the scenario's fields plus the common ones
+/// of the schema.
+pub fn finalize(scenario: Scenario, mut fields: Map<String, Value>) -> Value {
+    let notes: Vec<String> = NOTES.with(|n| n.borrow_mut().drain(..).collect());
+    let notes = std::iter::once(scenario.note().to_string())
+        .chain(notes)
+        .collect::<Vec<_>>()
+        .join("; ");
     fields.insert("key".into(), json!("rune"));
-    println!("{}", Value::Object(fields));
+    fields.insert("scenario".into(), json!(scenario.name()));
+    fields.insert("schema".into(), json!(SCHEMA));
+    fields.insert(
+        "first_frame_ms".into(),
+        json!(
+            FIRST_FRAME_MS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .map(round2)
+        ),
+    );
+    fields.insert("rss_bytes".into(), json!(rss_bytes()));
+    fields.insert("notes".into(), json!(notes));
+    Value::Object(fields)
+}
+
+fn emit(scenario: Scenario, fields: Map<String, Value>, tx: &mut Tx) {
+    println!("{}", finalize(scenario, fields));
     use std::io::Write;
     let _ = std::io::stdout().flush();
     tx.quit();
@@ -450,11 +623,17 @@ fn emit(scenario: Scenario, mut fields: Map<String, Value>, tx: &mut Tx) {
 fn fail(run: &Run, message: &str) -> ! {
     println!(
         "{}",
-        json!({"scenario": run.scenario.name(), "key": "rune", "error": message})
+        json!({"scenario": run.scenario.name(), "key": "rune", "schema": SCHEMA, "error": message})
     );
     use std::io::Write;
     let _ = std::io::stdout().flush();
     std::process::exit(1);
+}
+
+fn since(run: &Run, at: Option<Instant>) -> Value {
+    at.map_or(Value::Null, |t| {
+        json!(ms(t.saturating_duration_since(run.started)))
+    })
 }
 
 fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
@@ -463,6 +642,15 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
     }
     if let Some(e) = run.error.clone() {
         fail(run, &e);
+    }
+    if run.phase == Phase::Settle {
+        let until = run.pause_until.unwrap_or_else(Instant::now);
+        if Instant::now() < until {
+            tx.wake_after(until - Instant::now());
+        } else {
+            start_work(s, tx, run);
+        }
+        return false;
     }
     if run.first_visible.is_none() {
         run.first_visible = take_visible();
@@ -473,81 +661,32 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                 tx.wake_after(run.duration.saturating_sub(run.started.elapsed()));
                 return false;
             }
-            let wall = run.started.elapsed().as_secs_f64();
-            let cpu = cpu_seconds() - run.cpu_start;
-            let mut f = rec_stop();
-            f.insert("duration_s".into(), json!(round2(wall)));
-            f.insert("cpu_seconds".into(), json!(round2(cpu)));
-            f.insert("cpu_percent".into(), json!(round2(100.0 * cpu / wall)));
-            f.insert("rss_bytes".into(), json!(rss_bytes()));
-            emit(run.scenario, f, tx);
+            emit(run.scenario, rec_stop(), tx);
             true
         }
         Scenario::Scroll => {
             let elapsed = run.started.elapsed();
             if elapsed >= run.duration {
                 let mut f = rec_stop();
-                f.insert("duration_s".into(), json!(round2(elapsed.as_secs_f64())));
                 f.insert("rows".into(), json!(s.visible().len()));
-                f.insert("rss_bytes".into(), json!(rss_bytes()));
+                f.insert("rows_per_s".into(), json!(SCROLL_ROWS_PER_S as u32));
                 emit(run.scenario, f, tx);
                 return true;
             }
-            // Linear sweep from the first row to the last over the duration.
-            let fraction = (elapsed.as_secs_f64() / run.duration.as_secs_f64()) as f32;
-            let total = s.visible().len() as f32 * ROW_H;
-            tx.scroll_to_y("list", fraction * total);
+            // Triangle wave over the list: down at a fixed rate, then back up.
+            let rows = s.visible().len().max(1) as f64;
+            let at = (elapsed.as_secs_f64() * SCROLL_ROWS_PER_S) % (2.0 * rows);
+            let row = if at <= rows { at } else { 2.0 * rows - at };
+            tx.scroll_to_y("list", row as f32 * ROW_H);
             false
         }
-        Scenario::Multiwindow => {
-            let ready = CHILD_READY.load(Ordering::SeqCst);
-            match run.phase {
-                Phase::Running if ready >= MAX_CHILDREN => {
-                    run.phase = Phase::Pause;
-                    run.pause_until = Some(Instant::now() + MULTI_SETTLE);
-                }
-                Phase::Pause if Instant::now() >= run.pause_until.unwrap_or(Instant::now()) => {
-                    let times = CHILD_READY_AT
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone();
-                    let each: Vec<f64> = times
-                        .iter()
-                        .map(|t| ms(t.saturating_duration_since(run.started)))
-                        .collect();
-                    let mut f = rec_stop();
-                    f.insert("children".into(), json!(ready));
-                    f.insert("open_ms_each".into(), json!(each));
-                    f.insert(
-                        "open_ms_total".into(),
-                        json!(each.iter().copied().fold(0.0, f64::max)),
-                    );
-                    f.insert("rss_before_bytes".into(), json!(run.rss_before));
-                    f.insert("rss_after_bytes".into(), json!(rss_bytes()));
-                    emit(run.scenario, f, tx);
-                    return true;
-                }
-                _ => {}
-            }
-            false
-        }
+        Scenario::Multiwindow => multiwindow_step(s, tx, run),
         Scenario::DbLoad => {
-            if let Some(done) = run.load_finished
-                && run.first_visible.is_some()
-            {
+            if run.load_finished.is_some() && run.first_visible.is_some() {
                 let mut f = rec_stop();
                 f.insert("rows".into(), json!(s.source.len()));
-                f.insert(
-                    "first_rows_ms".into(),
-                    json!(ms(run.first_visible.map_or(Duration::ZERO, |t| t
-                        .saturating_duration_since(run.started)))),
-                );
-                f.insert(
-                    "total_ms".into(),
-                    json!(ms(done.saturating_duration_since(run.started))),
-                );
-                f.insert("db_read_ms".into(), json!(run.load_db_ms.map(round2)));
-                f.insert("rss_bytes".into(), json!(rss_bytes()));
+                f.insert("query_done_ms".into(), json!(run.load_db_ms.map(round2)));
+                f.insert("rows_visible_ms".into(), since(run, run.first_visible));
                 emit(run.scenario, f, tx);
                 return true;
             }
@@ -555,83 +694,118 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         }
         Scenario::DbSearch => search_step(s, tx, run),
         Scenario::DbWrite => {
-            if let (Some(done), Some(_)) = (run.write_finished, run.first_visible) {
+            if run.write_finished.is_some() && run.first_visible.is_some() {
                 let mut f = rec_stop();
                 f.insert("rows_inserted".into(), json!(crate::db::INSERT_ROWS));
-                f.insert("write_ms".into(), json!(run.write_ms.map(round2)));
-                f.insert(
-                    "total_ms".into(),
-                    json!(ms(done.saturating_duration_since(run.started))),
-                );
+                f.insert("write_done_ms".into(), json!(run.write_ms.map(round2)));
+                f.insert("rows_visible_ms".into(), since(run, run.first_visible));
                 f.insert("table_rows".into(), json!(run.write_total));
-                f.insert("rss_bytes".into(), json!(rss_bytes()));
                 emit(run.scenario, f, tx);
                 return true;
             }
             false
         }
         Scenario::HttpLoad | Scenario::HttpSlow => {
-            if let (Some(done), Some(_)) = (run.http_finished, run.first_visible) {
+            if run.http_finished.is_some() && run.first_visible.is_some() {
                 let mut f = rec_stop();
                 f.insert("rows".into(), json!(run.http_rows));
-                f.insert("fetch_ms".into(), json!(run.http_ms.map(round2)));
-                f.insert(
-                    "first_rows_ms".into(),
-                    json!(ms(run.first_visible.map_or(Duration::ZERO, |t| t
-                        .saturating_duration_since(run.started)))),
-                );
-                f.insert(
-                    "total_ms".into(),
-                    json!(ms(done.saturating_duration_since(run.started))),
-                );
-                f.insert("rss_bytes".into(), json!(rss_bytes()));
+                f.insert("fetch_done_ms".into(), json!(run.http_ms.map(round2)));
+                f.insert("rows_visible_ms".into(), since(run, run.first_visible));
+                if run.scenario == Scenario::HttpSlow {
+                    f.insert("delay_ms".into(), json!(2000));
+                } else {
+                    f.insert("client".into(), json!("ureq"));
+                }
                 emit(run.scenario, f, tx);
                 return true;
             }
             false
         }
         Scenario::HttpConcurrent => {
-            if let (Some(done), Some((ok, errors))) = (run.http_finished, run.many) {
+            if let (Some(_), Some((ok, errors))) = (run.http_finished, run.many) {
                 let mut f = rec_stop();
                 f.insert("requests".into(), json!(crate::http::MANY));
-                f.insert("workers".into(), json!(crate::http::WORKERS));
+                f.insert("concurrency".into(), json!(crate::http::WORKERS));
+                f.insert("all_done_ms".into(), json!(run.http_ms.map(round2)));
+                f.insert("client".into(), json!("ureq"));
                 f.insert("ok".into(), json!(ok));
                 f.insert("errors".into(), json!(errors));
-                f.insert(
-                    "total_ms".into(),
-                    json!(ms(done.saturating_duration_since(run.started))),
-                );
-                f.insert("rss_bytes".into(), json!(rss_bytes()));
                 emit(run.scenario, f, tx);
                 return true;
             }
             false
         }
         Scenario::UpdateCheck => {
-            if let (Some(done), Some(outcome)) = (run.update_finished, run.update.clone()) {
+            if let (Some(_), Some(outcome)) = (run.update_finished, run.update.clone()) {
                 if let Some(e) = &outcome.error {
                     fail(run, e);
                 }
                 let mut f = rec_stop();
-                f.insert("update_available".into(), json!(outcome.available));
-                f.insert("latest_version".into(), json!(outcome.version));
                 f.insert("check_ms".into(), json!(round2(outcome.check_ms)));
+                f.insert("verify_ms".into(), json!(outcome.verify_ms.map(round2)));
                 f.insert(
-                    "payload_verify_ms".into(),
-                    json!(outcome.verify_ms.map(round2)),
+                    "result".into(),
+                    json!(if outcome.available {
+                        "update_available"
+                    } else {
+                        "up_to_date"
+                    }),
                 );
-                f.insert("payload_signature_ok".into(), json!(outcome.verify_ok));
-                f.insert(
-                    "total_ms".into(),
-                    json!(ms(done.saturating_duration_since(run.started))),
-                );
-                f.insert("rss_bytes".into(), json!(rss_bytes()));
+                f.insert("signature_valid".into(), json!(outcome.verify_ok));
+                f.insert("latest_version".into(), json!(outcome.version));
                 emit(run.scenario, f, tx);
                 return true;
             }
             false
         }
     }
+}
+
+/// multiwindow: open the children one after another, each timed from its request to its first
+/// presented frame, then let the app settle before reading the memory.
+fn multiwindow_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
+    if run.phase == Phase::Pause {
+        if Instant::now() < run.pause_until.unwrap_or_else(Instant::now) {
+            return false;
+        }
+        let mut f = run.window_stats.take().unwrap_or_default();
+        let total = match (run.first_request, run.last_presented) {
+            (Some(a), Some(b)) => ms(b.saturating_duration_since(a)),
+            _ => 0.0,
+        };
+        f.insert("children".into(), json!(run.child_idx));
+        f.insert("open_ms_each".into(), json!(run.open_each_ms));
+        f.insert("open_ms_total".into(), json!(total));
+        f.insert("rss_before_bytes".into(), json!(run.rss_before));
+        f.insert("rss_after_bytes".into(), json!(rss_bytes()));
+        emit(run.scenario, f, tx);
+        return true;
+    }
+    let key = format!("child-{}", run.child_idx);
+    match run.child_requested {
+        None => {
+            child_presented_reset(&key);
+            let now = Instant::now();
+            run.child_requested = Some(now);
+            run.first_request.get_or_insert(now);
+            s.open_child(tx);
+        }
+        Some(requested) => {
+            if let Some(at) = child_presented_at(&key) {
+                run.open_each_ms
+                    .push(ms(at.saturating_duration_since(requested)));
+                run.last_presented = Some(at);
+                run.child_idx += 1;
+                run.child_requested = None;
+                if run.child_idx >= MAX_CHILDREN {
+                    run.window_stats = Some(rec_stop());
+                    run.phase = Phase::Pause;
+                    run.pause_until = Some(Instant::now() + MULTI_SETTLE);
+                }
+            }
+        }
+    }
+    false
 }
 
 /// db-search: load the table, then type `QUERY` one key at a time through the real text field and
@@ -652,8 +826,7 @@ fn search_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                 run.phase = Phase::Pause;
                 run.pause_until = Some(Instant::now());
                 reset_mark();
-                run.search_started = Some(Instant::now());
-                rec_start();
+                rec_start(false);
                 tx.wake_after(Duration::ZERO);
             } else {
                 tx.wake_after(until - Instant::now());
@@ -689,7 +862,6 @@ fn search_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                     json!(round2(lat.last().copied().unwrap_or(0.0))),
                 );
                 f.insert("table_rows".into(), json!(s.source.len()));
-                f.insert("rss_bytes".into(), json!(rss_bytes()));
                 emit(run.scenario, f, tx);
                 return true;
             }
@@ -719,7 +891,7 @@ fn search_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                 tx.wake_after(PAUSE);
             }
         }
-        Phase::Running => {}
+        Phase::Settle | Phase::Running => {}
     }
     false
 }
