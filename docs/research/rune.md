@@ -891,6 +891,54 @@ the main window and quit the app while About was key. `keys_first()` on the item
 still closes the main window (KI-047). Text does not wrap by default (long credit lines were
 clipped until I added `.wrap()`).
 
+## Table / data grid
+
+Built in, in `rune-kit` (the widget crate in the Rune repo, not re-exported by `rune`): `Table`
+(`vendor/rune/crates/rune-kit/src/containers/table.rs`, 844 lines plus `table/view.rs`, 773). The
+app adds it as a second git dependency at the same rev (`rune-kit`, `default-features = false` to
+skip the 80 syntax lexers). It gives a sticky header, sort arrows and `on_sort`, resizable columns
+(drag the header edge, double click resets), optional column reorder, virtualized rows (and
+columns), zebra rows, single or multi select, keyboard navigation (Up, Down, Home, End, Page keys,
+Return opens), a context hook per row (`Table::row`), column min and max widths, and accessible
+names. State lives in a `TableState` in the app state (sort, widths, selection, cursor); rows are
+named by an id string, so the selection follows a row through a re-sort.
+
+What the bench app wrote: the column list and cell closure (about 85 lines in `ui.rs::grid`), the
+sort worker, the row formatting and the data model. Sorting runs off the UI thread: the rows are
+an `Arc<Vec<Row>>`, a task thread computes a `Vec<u32>` order over a shared reference, and only
+the order comes back (`start_sort`, `resort`); 100,000 rows by price took 14.8 ms. `Table::on_sort`
+fires after the header already shows the new sort, which is what lets the app sort lazily. The
+`table-sort` scenario runs the same handler a header click runs (it does not synthesize a pointer
+click); `table-resize` drives `TableState::set_column_width` every frame for 1 s (not a pointer
+drag). Headless tests do click a header (`header_click_sorts_ascending_then_descending`), press
+keys (`arrow_keys_move_the_grid_selection`) and scroll to the last row.
+
+Caveats: the grid is hand-themed through `TableStyle` (it takes a `Kit`, Rune-kit's token set, so
+colors come from the app's own tokens by filling the style); `--keymap` can no longer rebind list
+navigation (KI-062); the row focus outline is the kit's, not measured against the 2 px spec
+(KI-065). The in-app row generator was removed: every row comes from SQLite, the first 10,000 at
+start (read on a task thread; headless tests read them synchronously because the headless runtime
+does not drain `AppHandle::update`, KI-021).
+
+## Design spec (`docs/design.md`)
+
+Applied in `ui.rs` and `theme.rs`. Tokens: `assets/themes/{light,dark}.json` are embedded with
+`include_str!` and parsed to Rune's linear `Color` with `rune::color::hex` (112 lines); the system
+accent comes from `Cx::accent()` in views. Done: titlebar with product name, centered search field
+and `Rune <rev>` label; one toolbar (six buttons in three groups, `flex_wrap`, disabled states with
+`El::disabled`), data grid, status bar with row count, source, duration and a progress bar while
+work runs; empty state, no-match text, error banners (`Try Again`, `Choose Database…` through
+`Tx::open_file`), update results, child window (`Window n of 5`, open time from the first presented
+frame, `Close`), Fonts rows labeled `Allo Regular` and so on, About labels, tray menu with one
+Show/Hide item that follows the window, `Hide from Dock`, product name in the tooltip, number and
+duration formatting, a 2 px accent focus ring on buttons and the search field
+(`El::focus_ring`), and a label on every control. The scenario heartbeat no longer prints a
+"frame tick" counter: a 1 px dot whose alpha flips gives Rune the change it needs.
+
+Screenshots checked light and dark (`screencapture -o -x -l`, not committed): main, empty state
+with the database banner, child window. Differences caused by the framework are in KNOWN_ISSUES
+(KI-061 to KI-065); the About and Fonts windows were reviewed earlier.
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1004,3 +1052,19 @@ history; the other agents were compiling at the same time on this machine.
     1 wrong assumption (`Tx` in menu actions targets the focused window).
   - Compiler errors: only `E0133` for an `objc2::msg_send!` outside `unsafe`, and a clippy
     `collapsible_if`; no confusing messages.
+- **Data grid and design pass.**
+  - Looking for a table (about 10 min): `rune` has none, `rune-kit` has `Table`; the README of the
+    main crate does not mention it, I found it by listing `vendor/rune/crates`. Adding it was one
+    git dependency line; the lock file grew by 14 lines.
+  - Grid (about 1.5 h, most of it the data model change): `Table` matched the spec almost
+    word for word (sticky header, sort, resize, zebra, keyboard). Mistake of mine: a Python
+    edit script matched `/// The search box` in a doc comment and duplicated about 800 lines of
+    `app.rs`; recovered by hand. A second one: a global search and replace turned `db_path` into
+    a function that called itself, and every UI test hung inside `State::new`; found with a
+    symbolized `sample` of the test binary (a stripped release build shows only addresses).
+  - Design pass (about 2 h): labels, states and banners were plain code. `El::disabled`,
+    `El::focus_ring` and `Cx::accent` made the disabled state and focus ring short. Not possible
+    without hacks: vertical alignment in a single-line `text_input` (KI-064), translucent child
+    panels (KI-020), an app-menu name that is not the process name (KI-061).
+  - AI-assistant fit: 0 invented APIs; 2 self-inflicted edit bugs (above); 1 wrong assumption
+    (that `Tx::open_file` returns a path synchronously: it takes a callback).
