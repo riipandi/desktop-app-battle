@@ -611,6 +611,10 @@ builds or other measurements.
     never edited afterwards.
 - Ledger: `docs/LEDGER.md` tracks the status of every test-app item per framework. Update your
   framework's cells in the same commit as the work, with an exact edit of those cells only.
+- UI automation: when driving apps with System Events (`osascript`), click menu items by path on
+  your own process instead of sending global keystrokes, and before any keystroke confirm your
+  app is frontmost. Never send Cmd+W, Cmd+Q, or Esc unless it is: a misdirected keystroke closes
+  the user's windows. Restore any system setting you change (appearance, focus).
 - Known issues: record any problem you cannot fix in the same change in `KNOWN_ISSUES.md`
   (next free `KI-` number, framework, status, evidence). Mark fixed entries with the commit
   instead of deleting them.
