@@ -322,6 +322,42 @@ mod mac {
         }
     }
 
+    /// The image on the general pasteboard as PNG bytes: `public.png` as is, or `public.tiff`
+    /// (what Preview and many apps put there) converted with `NSBitmapImageRep`. cpui reads and
+    /// writes clipboard text only.
+    pub fn clipboard_png() -> Option<Vec<u8>> {
+        // SAFETY: documented AppKit calls (a pasteboard read needs no NSApplication); every
+        // object is null-checked and the bytes are copied before the autoreleased data goes.
+        unsafe {
+            let board: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            let kind = |name: &CStr| -> *mut AnyObject {
+                msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()]
+            };
+            let mut data: *mut AnyObject = msg_send![board, dataForType: kind(c"public.png")];
+            if data.is_null() {
+                let tiff: *mut AnyObject = msg_send![board, dataForType: kind(c"public.tiff")];
+                if tiff.is_null() {
+                    return None;
+                }
+                let rep: *mut AnyObject =
+                    msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
+                if rep.is_null() {
+                    return None;
+                }
+                let none: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+                // NSBitmapImageFileTypePNG is 4.
+                data = msg_send![rep, representationUsingType: 4usize, properties: none];
+            }
+            if data.is_null() {
+                return None;
+            }
+            let length: usize = msg_send![data, length];
+            let bytes: *const u8 = msg_send![data, bytes];
+            (!bytes.is_null() && length > 0)
+                .then(|| std::slice::from_raw_parts(bytes, length).to_vec())
+        }
+    }
+
     /// Switches the app between a regular app (Dock icon, Cmd+Tab, menu bar: activation policy
     /// 0) and an accessory app (none of those: policy 1). Returns whether AppKit accepted it.
     pub fn set_dock_hidden(hidden: bool) -> bool {
@@ -497,6 +533,14 @@ pub fn set_dock_hidden(hidden: bool) -> bool {
         let _ = hidden;
         false
     }
+}
+
+/// The clipboard's image as PNG bytes (macOS); `None` when it holds none or elsewhere.
+pub fn clipboard_png() -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    return mac::clipboard_png();
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// Whether the Option key is held (macOS; false elsewhere).

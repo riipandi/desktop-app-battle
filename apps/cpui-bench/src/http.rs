@@ -79,7 +79,7 @@ pub fn parse_items(body: &[u8]) -> Result<Vec<Row>, String> {
     Ok(items.into_iter().map(Item::into_row).collect())
 }
 
-fn parse_one(body: &[u8]) -> Result<Row, String> {
+pub fn parse_one(body: &[u8]) -> Result<Row, String> {
     let item: Item = serde_json::from_slice(body).map_err(|error| error.to_string())?;
     Ok(item.into_row())
 }

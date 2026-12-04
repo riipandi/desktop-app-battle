@@ -1259,6 +1259,32 @@ main window next to the sidebar.
 - **Gaps**: none against the spec. Memory is the cost of keeping full-size RGBA (no resize on
   decode); scrolling re-scales 256 px images on the CPU every frame.
 
+## Clipboard and drag and drop
+
+Verdict: **text clipboard and file drop in are built in; image clipboard and drag out are not.**
+Evidence: `ui.rs` (`copy_text`, `clipboard_text`, `dropped_files`, `files_hovering`),
+`platform/apple/clipboard.rs` (string type only), `app/view.rs:948-954` (Cmd+V pushes clipboard
+text, or nothing).
+
+| Item                     | Result                                                                                                                                                                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Copy a row as text       | built in: Cmd+C and the context menu call `ui.copy_text(row.line())`; test checks the `FrameOutput::clipboard` value                                                                                                                                                                                    |
+| Copy a row as JSON       | same call with `row.json()`; test right-clicks a row, clicks "Copy as JSON", parses the clipboard                                                                                                                                                                                                       |
+| Paste an image           | **not in cpui** (text only). The editor window reads `public.png`, or `public.tiff` converted with `NSBitmapImageRep`, from `NSPasteboard` through `objc2` (`platform::clipboard_png`, about 30 lines), decodes it with `Bitmap::from_png`, and shows it under the editor with its size and "not saved" |
+| Drop a `.json` on a list | built in: `ui.dropped_files()` (this frame's paths) and `ui.files_hovering()` (the status bar says "Release to import rows from a JSON file"); the file is read and parsed on a thread (`import.rs`) and the rows are appended to the grid                                                              |
+| Drag a row out as a file | **not implemented**: cpui has no drag source API (`grep -i drag` finds only `drag_window`). It would need an `NSDraggingSource` class and `beginDraggingSessionWithItems:` through `objc2`; left out, not faked                                                                                         |
+
+- **Checked on the running app**: with a 256x256 PNG on the system clipboard (set with
+  `osascript`), Edit > Paste clicked by menu path in the editor window showed the image and its
+  caption (screenshots, light and dark); the clipboard was emptied afterwards. The menu item
+  reaches cpui through the `paste:` method the app adds to the view (KI-012), which sends Cmd+V.
+- **Headless** (`tests.rs`): row copy as text and JSON, dropping a valid array, a single object
+  (what "Copy as JSON" puts out), a `.txt` and a broken `.json` (each with its message in the status
+  bar, rows unchanged), and the pasted-image strip with its Clear button.
+- **Not verified**: a real drag of a file from Finder onto the window. The headless tests set
+  `Input::dropped`; whether winit's drag-and-drop events reach `dropped_files()` on this macOS was
+  not exercised (nothing here can start a drag).
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1388,6 +1414,13 @@ Friction log, in the order it happened. Times are rough.
     docs' doctests showed each. One compile error each for `IconName::Images` (it is `Image`) and
     `theme.radius_md` (it is `radius`). Clippy asked for an iterator instead of an index loop.
     The `png` feature on the cpui dependency is not on by default, which the crate docs do say.
+32. **Clipboard and drop** (1.5 h). Text copy, JSON copy and file drop were one call each. The
+    image paste was the one real gap: a first search for "image clipboard" in the crate found only
+    the string type, so it became 30 lines of `objc2` plus `Bitmap::from_png`. Reading
+    `app/view.rs` showed that Cmd+V always arrives as a shortcut, so the editor can see a paste
+    with no text on the clipboard. A synthetic right click for the row menu needed two frames
+    (press, then the menu), found by trying. The editor strip first sat flush against the window
+    edge: a padding and height budget, fixed after the screenshot.
 
 ## Next steps
 

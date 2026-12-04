@@ -1257,3 +1257,111 @@ fn the_images_window_explains_a_missing_folder() {
     harness.wait_for("the empty state", |app| app.images.state == State::Empty);
     assert!(harness.has_label("No thumbnails"));
 }
+
+// ---- clipboard, drag and drop ---------------------------------------------------------------
+
+#[test]
+fn copy_row_puts_the_selected_row_as_text_on_the_clipboard() {
+    let mut harness = Harness::new(bench(None));
+    harness.app.selected = Some(2);
+    harness
+        .ctx
+        .input
+        .shortcuts
+        .push(cpui::Shortcut::command('c'));
+    let out = harness.frame();
+    let row = harness.app.row_at(2).unwrap();
+    assert_eq!(out.clipboard, Some(row.line()));
+    assert!(row.line().starts_with("3  placeholder item 3  none  0.30"));
+}
+
+#[test]
+fn copy_as_json_from_the_row_menu_puts_the_row_object_on_the_clipboard() {
+    let mut harness = Harness::new(bench(None));
+    let rect = harness.app.table_rect.expect("the grid was drawn");
+    // A right click on the third row (header 28 px, rows 28 px), then the menu item.
+    harness.ctx.input.pointer = Some((rect.x + 300.0, rect.y + 28.0 + 28.0 * 2.5));
+    harness.ctx.input.secondary = true;
+    harness.frame();
+    harness.ctx.input.secondary = false;
+    harness.frame();
+    let out = harness.click(Role::MenuItem, "Copy as JSON");
+    let json: serde_json::Value = serde_json::from_str(&out.clipboard.expect("copied")).unwrap();
+    assert_eq!(json["id"], 3);
+    assert_eq!(json["name"], "placeholder item 3");
+    assert_eq!(json["category"], "none");
+}
+
+fn drop_json(name: &str, content: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("cpui-bench-test-{}-drop", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+#[test]
+fn dropping_a_json_file_imports_its_rows_off_the_ui_thread() {
+    let path = drop_json(
+        "rows.json",
+        r#"[{"id": 7, "name": "dropped-a", "category": "books", "price": 1.5, "created_at": "2024-02-01 10:00:00"},
+            {"id": 8, "name": "dropped-b", "category": "games", "price": 2.25, "created_at": "2024-02-02 11:30:00"}]"#,
+    );
+    let mut harness = Harness::new(bench(None));
+    harness.ctx.input.dropped = vec![path];
+    harness.frame();
+    harness.wait_for("the import", |app| app.source.len() == 2);
+    let row = harness.app.row_at(1).unwrap();
+    assert_eq!(
+        (row.id, row.name(), row.category()),
+        (8, "dropped-b", "games")
+    );
+    assert!(
+        harness
+            .app
+            .last_op
+            .starts_with("Imported 2 rows from rows.json in ")
+    );
+    // A single object (what "Copy as JSON" puts on the clipboard) is one row.
+    let single = drop_json(
+        "one.json",
+        r#"{"id": 9, "name": "solo", "category": "books", "price": 3.0, "created_at": "2024-03-01 00:00:00"}"#,
+    );
+    harness.app.start_import(single);
+    harness.wait_for("the second import", |app| app.source.len() == 3);
+}
+
+#[test]
+fn dropping_the_wrong_kind_of_file_says_why() {
+    let mut harness = Harness::new(bench(None));
+    harness.app.start_import(drop_json("notes.txt", "hello"));
+    assert_eq!(harness.app.last_op, "Only .json files can be imported");
+    harness
+        .app
+        .start_import(drop_json("bad.json", "{ not json"));
+    harness.wait_for("the failure", |app| {
+        app.last_op.starts_with("Could not import bad.json")
+    });
+    assert_eq!(
+        harness.app.source.len(),
+        crate::data::PLACEHOLDER_ROWS,
+        "rows are unchanged"
+    );
+}
+
+#[test]
+fn a_pasted_image_shows_in_the_editor_window_and_clears() {
+    use crate::app::editor_window;
+    let mut harness = Harness::new(bench(None));
+    harness.app.pasted = cpui::Bitmap::from_rgba(40, 20, vec![200u8; 40 * 20 * 4]);
+    harness
+        .ctx
+        .set_windows(editor_window(), &[Window::MAIN, editor_window()]);
+    harness.frame();
+    harness.frame();
+    assert!(harness.has_label("Pasted image"));
+    assert!(harness.has_label("40 \u{d7} 20 px \u{b7} not saved"));
+    harness.click(Role::Button, "Clear");
+    harness.frame();
+    assert!(harness.app.pasted.is_none());
+}

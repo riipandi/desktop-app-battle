@@ -20,6 +20,7 @@ use crate::grid;
 use crate::hotkey::Hotkey;
 use crate::http::{self, HttpHandle};
 use crate::images::{self, ImagesState};
+use crate::import;
 use crate::layout_ui;
 use crate::menu::{AppMenu, MenuState};
 use crate::metrics::{self, FrameRecorder};
@@ -49,6 +50,8 @@ const CHILD_TAG: u32 = 100;
 const SIDEBAR_WIDTH: f32 = 200.0;
 /// Frames the Home grid keeps a stand-in selection while its scroll position is restored.
 const RESTORE_FRAMES: u8 = 4;
+/// Height the pasted-image strip takes under the editor.
+const PASTE_STRIP: f32 = 150.0;
 /// Rows moved by PageUp / PageDown.
 const PAGE_ROWS: usize = 20;
 
@@ -372,6 +375,10 @@ pub struct Bench {
     pub router: Router,
     pub ed: EditorState,
     pub images: ImagesState,
+    import_tx: Sender<import::Msg>,
+    import_rx: Receiver<import::Msg>,
+    /// An image pasted into the editor window (shown, never saved).
+    pub pasted: Option<cpui::Bitmap>,
     pub images_seen: bool,
     pub layout_rtl: bool,
     pub layout_seen: bool,
@@ -466,6 +473,7 @@ impl Bench {
         let (update_tx, update_rx) = channel();
         let (cmd_tx, cmd_rx) = channel();
         let (sort_tx, sort_rx) = channel();
+        let (import_tx, import_rx) = channel();
         let start_route = cfg.route.unwrap_or(Route::Home);
         let editor_dir = cfg.editor_dir.clone();
         let images_dir = cfg.images_dir.clone();
@@ -512,6 +520,9 @@ impl Bench {
             ed: EditorState::new(editor_dir),
             images: ImagesState::new(images_dir),
             images_seen: false,
+            import_tx,
+            import_rx,
+            pasted: None,
             layout_rtl: false,
             layout_seen: false,
             stress: None,
@@ -1159,12 +1170,54 @@ impl Bench {
         for sorted in sorted {
             self.apply_sorted(sorted);
         }
+        let imports: Vec<import::Msg> = self.import_rx.try_iter().collect();
+        for message in imports {
+            self.apply_import(message);
+        }
         let reports: Vec<update::Report> = self.update_rx.try_iter().collect();
         for report in reports {
             self.update_status = report.status.label();
             self.last_op = report.status.message();
             self.update_visible = None;
             self.update_report = Some((now, report));
+        }
+    }
+
+    /// Reads rows from a `.json` file on a thread (dropped on the window).
+    pub fn start_import(&mut self, path: std::path::PathBuf) {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        if !import::is_json(&path) {
+            self.last_op = "Only .json files can be imported".into();
+            return;
+        }
+        self.last_op = "Importing rows…".into();
+        import::spawn(path, self.import_tx.clone(), waker);
+    }
+
+    fn apply_import(&mut self, message: import::Msg) {
+        match message {
+            import::Msg::Done { name, rows, ms } => {
+                let count = rows.len();
+                match &mut self.source {
+                    Source::Rows(existing) => Arc::make_mut(existing).extend(rows),
+                    Source::Placeholder => self.source = Source::rows(rows),
+                }
+                self.order = None;
+                self.source_version += 1;
+                if self.sort.is_some() {
+                    self.start_sort();
+                }
+                self.last_op = format!(
+                    "Imported {} rows from {name} in {}",
+                    thousands(count),
+                    format_duration(ms)
+                );
+            }
+            import::Msg::Failed { name, error } => {
+                self.last_op = format!("Could not import {name}: {error}");
+            }
         }
     }
 
@@ -1647,6 +1700,11 @@ impl Bench {
                 platform::fit_traffic_lights(MAIN_TITLE, platform::TITLE_BAR_HEIGHT);
             }
         }
+        if new_frame && self.router.current() == Route::Home {
+            for path in ui.dropped_files().to_vec() {
+                self.start_import(path);
+            }
+        }
         self.main_actions(ui);
         self.scenario_step(ui);
         self.state_step(ui);
@@ -1667,7 +1725,11 @@ impl Bench {
         let mut commands: Vec<Cmd> = Vec::new();
         let mut retry = false;
         let mut choose_database = false;
-        let status = self.status_text();
+        let status = if ui.files_hovering() && current == Route::Home {
+            "Release to import rows from a JSON file".to_string()
+        } else {
+            self.status_text()
+        };
         let fraction = if busy { self.work_fraction() } else { None };
         let banner = self.banner();
         let empty = self.empty_state();
@@ -2136,13 +2198,63 @@ impl Bench {
     /// Editor route: the same view as the Editor window.
     fn editor_ui(&mut self, ui: &mut Ui<'_>) {
         // Title bar, tab strip, status line and padding take about 150 px of the window.
-        let height = ui.window_size().1 - 150.0;
-        editor_ui::show(ui, &mut self.ed, height);
+        self.editor_with_paste(ui, 150.0);
     }
 
     fn editor_window_ui(&mut self, ui: &mut Ui<'_>) {
-        let height = ui.window_size().1 - 110.0;
+        self.editor_with_paste(ui, 110.0);
+    }
+
+    /// The editor, and under it an image pasted from the clipboard. cpui pastes text itself; when
+    /// the clipboard holds no text, Cmd+V reads an image through `NSPasteboard` (platform code:
+    /// cpui has no image clipboard). The image is shown, not saved.
+    fn editor_with_paste(&mut self, ui: &mut Ui<'_>, chrome: f32) {
+        let paste = ui.input().shortcuts.contains(&cpui::Shortcut::command('v'));
+        if paste
+            && ui.clipboard_text().is_none()
+            && let Some(bitmap) =
+                platform::clipboard_png().and_then(|png| cpui::Bitmap::from_png(&png).ok())
+        {
+            self.pasted = Some(bitmap);
+        }
+        let strip = if self.pasted.is_some() {
+            PASTE_STRIP
+        } else {
+            0.0
+        };
+        let height = ui.window_size().1 - chrome - strip;
         editor_ui::show(ui, &mut self.ed, height);
+        let Some(bitmap) = self.pasted.clone() else {
+            return;
+        };
+        let (width, height) = bitmap.size();
+        // Fit into 280 x 96 logical pixels, never enlarge.
+        let scale = (280.0 / width as f32).min(96.0 / height as f32).min(1.0);
+        let mut clear = false;
+        ui.row()
+            .w_fill()
+            .h(PASTE_STRIP - 30.0)
+            .px(16)
+            .gap(12)
+            .items_center()
+            .children(|ui| {
+                ui.image(&bitmap)
+                    .size(width as f32 * scale, height as f32 * scale)
+                    .alt("Pasted image");
+                ui.column().gap(2).children(|ui| {
+                    ui.text("Pasted image").font_medium();
+                    ui.text(format_args!("{width} \u{d7} {height} px \u{b7} not saved"))
+                        .muted()
+                        .text_sm();
+                });
+                ui.spacer();
+                if ui.button("Clear").clicked() {
+                    clear = true;
+                }
+            });
+        if clear {
+            self.pasted = None;
+        }
     }
 
     /// The row with `id` in the loaded data, if it is there.
