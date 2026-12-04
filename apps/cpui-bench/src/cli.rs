@@ -27,6 +27,8 @@ pub enum Scenario {
     EditorType,
     EditorScroll,
     InputLatency,
+    LayoutStress,
+    Resize,
 }
 
 impl Scenario {
@@ -52,6 +54,8 @@ impl Scenario {
             "editor-type" => Scenario::EditorType,
             "editor-scroll" => Scenario::EditorScroll,
             "input-latency" => Scenario::InputLatency,
+            "layout-stress" => Scenario::LayoutStress,
+            "resize" => Scenario::Resize,
             _ => return None,
         })
     }
@@ -78,6 +82,8 @@ impl Scenario {
             Scenario::EditorType => "editor-type",
             Scenario::EditorScroll => "editor-scroll",
             Scenario::InputLatency => "input-latency",
+            Scenario::LayoutStress => "layout-stress",
+            Scenario::Resize => "resize",
         }
     }
 }
@@ -96,6 +102,8 @@ pub enum State {
     About,
     Context,
     Editor,
+    Layout,
+    LayoutRtl,
 }
 
 impl State {
@@ -112,6 +120,8 @@ impl State {
             "about" => State::About,
             "context" => State::Context,
             "editor" => State::Editor,
+            "layout" => State::Layout,
+            "layout-rtl" => State::LayoutRtl,
             _ => return None,
         })
     }
@@ -305,6 +315,8 @@ mod tests {
             "editor-type",
             "editor-scroll",
             "input-latency",
+            "layout-stress",
+            "resize",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

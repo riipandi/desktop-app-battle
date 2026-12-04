@@ -1134,6 +1134,38 @@ is hand-built (`editor.rs` 816 lines with tests, `editor_ui.rs` 580 lines).
   keyboard and mouse (`platform::send_key`, `send_click`). The key code is a stand-in; the text
   decides.
 
+## Layout system
+
+Verdict: **flexbox-style rows and columns, equal-column grid, stacks and overlays; no margins, no
+absolute positioning inside a container, no RTL mirroring.** Demo: View > Layout Demo
+(`layout_ui.rs`).
+
+- Sizes per axis: fit, fixed, fill, weighted (`Sizing::Grow(2.0)`), fraction (`Sizing::Percent`),
+  plus `min_w`, `max_w`, `min_h`, `max_h` (`docs/layout.md` section 2). The 1 : 2 : 1 columns use
+  weights.
+- Grid: `grid(min_width)` (as many equal columns as fit) and `grid_cols(n)` with `col_span`. There
+  are no tracks of different widths, so "1fr 2fr 1fr" is a 4-column grid with a span of 2 in the
+  middle (shown in the demo).
+- Wrapping: text wraps at its container, `max_w` caps the line length, `flow()` wraps children.
+- Absolutely positioned overlay: `ui.overlay(Place::At(x, y))` floats above the content and takes
+  no space. Positioning inside a layout (anchors, margins) is on the roadmap, not built
+  (`docs/roadmap.md`).
+- RTL: text is shaped and ordered by cpui (the Arabic paragraph in the demo renders right to
+  left), but the layout is not mirrored (roadmap). The demo's switch reverses the child order and
+  alignment of its rows by hand; `flow` rows stay left-aligned.
+- Responsive: `available_width()` returns the width of the container being built and the tree
+  is rebuilt in the same frame when it changes.
+- Debugging: no layout overlay or inspector (roadmap); `CPUI_TRACE=1` only.
+- `layout-stress`: the 5,000-node tree (1,555 nested containers: row, column, 3-column grid; 3,445
+  leaf boxes) lays out in 2.7 ms, 1.9 ms after a resize and 0.9 ms after one leaf changed; the
+  headless frame takes 5.8 ms. cpui rebuilds and lays out the whole tree every frame, so the
+  numbers are the cost of the whole frame (from the first `ui` pass to the presented-frame mark),
+  not of an incremental update. The ui build happens inside the same span; the framework gives
+  no separate layout timer.
+- `resize` (800x600 to 1600x1000 and back, 60 steps each way, one `set_window_size` per frame):
+  132 frames, p50 2.6 ms, p99 16.7 ms, no dropped frames, 78 % of a core. The app does not count
+  blank or stretched frames (`artifacts` is null); the CPU rasteriser draws each size from scratch.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1247,3 +1279,19 @@ Friction log, in the order it happened. Times are rough.
 27. **AI-assistant fit, editor**: guessed `Key::Char` (keys are named; text comes separately),
     `Ime::commit()` (it is `text()`), and a `Response::dragged()` (none; `pressed()` plus
     `ui.pointer()` do it). Three corrections by compile.
+28. **Layout** (1.5 h). `grid_cols` and `Grow` weights covered the fractional columns; no
+    absolute positioning and no RTL mirroring, which the roadmap says. The stress tree needed a
+    budget counter to land on exactly 5,000 nodes. A scenario to measure layout alone is not
+    possible: only the whole frame is observable. The layout code compiled on the first try.
+
+## Next steps
+
+Phase 2 batch B, cpui, not started: item 5 (accessibility audit: the canvas editor already sets a
+role and label; the `Table`, list and focus order need checking with Accessibility Inspector and
+VoiceOver; IME and i18n: the Fonts window needs the mixed-script line, and composition in the
+search box and the editor needs a manual test with a Japanese input source), item 6 (clipboard
+text and JSON exist; images, file drop onto the list and dragging a row out do not), item 7
+(file dialogs: `Ui::show_file_dialog` is used for the database; Export, Import and the confirm
+dialog before Delete Row are missing), item 8 (notifications: `cpui-notify` is documented in
+`vendor/cpui/docs/notifications.md`), item 14 (`panic-bg`: a background thread panic with a
+hook that shows the error). Also open: `images` (item 3).

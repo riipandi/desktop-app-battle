@@ -71,6 +71,13 @@ const EDITOR_LINES_PER_S: f64 = 2_000.0;
 /// `input-latency`: 100 clicks, then 100 keystrokes, 100 ms apart.
 const LATENCY_EVENTS: usize = 100;
 const LATENCY_PAUSE: Duration = Duration::from_millis(100);
+/// `layout-stress`: nodes in the tree.
+pub const STRESS_NODES: usize = 5_000;
+/// `resize`: the window goes from `RESIZE_FROM` to `RESIZE_TO` and back in this many steps each way.
+const RESIZE_STEPS: usize = 60;
+const RESIZE_FROM: (f32, f32) = (800.0, 600.0);
+const RESIZE_TO: (f32, f32) = (1600.0, 1000.0);
+const STRESS_RESIZE: (f32, f32) = (1280.0, 800.0);
 
 /// One measured window: from the scenario's trigger to its end.
 struct Window {
@@ -113,6 +120,11 @@ pub struct Run {
     /// Fields kept while a later stage of the scenario runs, and a time carried over.
     extra_pending: Option<Map<String, Value>>,
     mark_ms: f64,
+    /// `layout-stress`: when the current trigger fired, the frame count then and the fields so far.
+    trigger: Option<Instant>,
+    trigger_frames: u64,
+    stress_fields: Map<String, Value>,
+    start_size: (f32, f32),
 }
 
 impl Run {
@@ -142,6 +154,10 @@ impl Run {
             dy: 0.0,
             extra_pending: None,
             mark_ms: 0.0,
+            trigger: None,
+            trigger_frames: 0,
+            stress_fields: Map::new(),
+            start_size: (0.0, 0.0),
         }
     }
 
@@ -238,6 +254,16 @@ impl Bench {
                             self.apply_cmd(Cmd::OpenEditor, ui);
                         }
                     } else if self.ed.code_drawn {
+                        goto(self, 3);
+                    }
+                }
+                Some(State::Layout | State::LayoutRtl) => {
+                    self.layout_rtl = state == Some(State::LayoutRtl);
+                    if !self.layout_seen {
+                        if age >= Duration::from_millis(50) {
+                            self.apply_cmd(Cmd::ShowLayout, ui);
+                        }
+                    } else {
                         goto(self, 3);
                     }
                 }
@@ -1343,6 +1369,106 @@ impl Bench {
                 }
             }
 
+            // layout-stress: show 5,000 nodes, resize the window once, change one leaf.
+            (Scenario::LayoutStress, 0) if settled => {
+                self.begin_window();
+                let frames = self.frame_count;
+                self.stress = Some(0);
+                let run = self.run();
+                (run.trigger, run.trigger_frames) = (Some(now), frames);
+                run.goto(1);
+            }
+            (Scenario::LayoutStress, 1) => {
+                if let Some(frame) = self.stress_frame(|f| f.stress) {
+                    self.record_stress(frame, "first");
+                    self.run().start_size = frame.size;
+                    self.run().goto(2);
+                }
+            }
+            (Scenario::LayoutStress, 2) if run_stage_age(&self.scenario) >= SETTLE / 2 => {
+                ui.set_window_size(STRESS_RESIZE.0, STRESS_RESIZE.1);
+                let frames = self.frame_count;
+                let run = self.run();
+                (run.trigger, run.trigger_frames) = (Some(now), frames);
+                run.goto(3);
+            }
+            (Scenario::LayoutStress, 3) => {
+                let from = self.run().start_size;
+                if let Some(frame) = self.stress_frame(|f| f.stress && f.size != from) {
+                    self.record_stress(frame, "resize");
+                    self.run().goto(4);
+                }
+            }
+            (Scenario::LayoutStress, 4) if run_stage_age(&self.scenario) >= SETTLE / 2 => {
+                self.stress = Some(1);
+                let frames = self.frame_count;
+                let run = self.run();
+                (run.trigger, run.trigger_frames) = (Some(now), frames);
+                run.goto(5);
+            }
+            (Scenario::LayoutStress, 5) => {
+                if let Some(frame) = self.stress_frame(|f| f.stress && f.leaf == 1) {
+                    self.record_stress(frame, "leaf");
+                    let mut extra = std::mem::take(&mut self.run().stress_fields);
+                    extra.insert("nodes".into(), json!(STRESS_NODES));
+                    self.run().notes.push(
+                        "*_layout_ms is the time from the start of the frame's first ui pass \
+                         to the presented-frame mark of the same frame, so it holds the app's \
+                         tree building and cpui's layout of all passes (cpui rebuilds and \
+                         relays out the whole tree on every frame, so the three cases cost \
+                         about the same); *_visible_ms is the trigger to that mark; the tree \
+                         is 1,555 nested containers (row, column, 3-column grid) and 3,445 \
+                         leaf boxes"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
+            // resize: 800x600 -> 1600x1000 -> 800x600, one step per frame.
+            (Scenario::Resize, 0) if settled => {
+                ui.set_window_size(RESIZE_FROM.0, RESIZE_FROM.1);
+                self.run().goto(1);
+            }
+            (Scenario::Resize, 1) if run_stage_age(&self.scenario) >= SETTLE && self.new_frame => {
+                self.begin_window();
+                self.run().index = 0;
+                self.run().goto(2);
+            }
+            (Scenario::Resize, 2) if self.new_frame => {
+                let n = self.run().index;
+                if n >= 2 * RESIZE_STEPS {
+                    self.run().goto(3);
+                } else {
+                    let t = if n < RESIZE_STEPS {
+                        (n + 1) as f32 / RESIZE_STEPS as f32
+                    } else {
+                        1.0 - (n + 1 - RESIZE_STEPS) as f32 / RESIZE_STEPS as f32
+                    };
+                    let width = RESIZE_FROM.0 + (RESIZE_TO.0 - RESIZE_FROM.0) * t;
+                    let height = RESIZE_FROM.1 + (RESIZE_TO.1 - RESIZE_FROM.1) * t;
+                    ui.set_window_size(width.round(), height.round());
+                    self.run().index += 1;
+                }
+            }
+            (Scenario::Resize, 3)
+                if run_stage_age(&self.scenario) >= Duration::from_millis(150) =>
+            {
+                let mut extra = Map::new();
+                extra.insert("from".into(), json!("800x600"));
+                extra.insert("to".into(), json!("1600x1000"));
+                extra.insert("steps".into(), json!(RESIZE_STEPS));
+                extra.insert("artifacts".into(), Value::Null);
+                self.run().notes.push(
+                    "the window is resized with Ui::set_window_size once per frame; blank or \
+                     stretched frames are not counted by the app (artifacts is null): cpui draws \
+                     each size from scratch with the CPU rasteriser, so a frame is either the \
+                     new size or the old one"
+                        .into(),
+                );
+                self.finish(Some(ui), extra);
+            }
+
             // db-write: click "Insert 10k", measure until the result is painted.
             (Scenario::DbWrite, 0) if settled => {
                 self.begin_window();
@@ -1512,6 +1638,25 @@ impl Bench {
                 .saturating_duration_since(track.requested)))
         };
         Some((last(&track.seen)?, last(&track.started)?))
+    }
+
+    /// The latest presented frame, once it follows the current trigger and satisfies `wanted`.
+    fn stress_frame(
+        &mut self,
+        wanted: impl Fn(&crate::app::FrameInfo) -> bool,
+    ) -> Option<crate::app::FrameInfo> {
+        let after = self.run().trigger_frames;
+        let frame = self.last_frame?;
+        (self.frame_count > after && wanted(&frame)).then_some(frame)
+    }
+
+    fn record_stress(&mut self, frame: crate::app::FrameInfo, name: &str) {
+        let trigger = self.run().trigger.unwrap_or(frame.started);
+        let layout = ms(frame.presented.saturating_duration_since(frame.started));
+        let visible = ms(frame.presented.saturating_duration_since(trigger));
+        let fields = &mut self.run().stress_fields;
+        fields.insert(format!("{name}_layout_ms"), json!(layout));
+        fields.insert(format!("{name}_visible_ms"), json!(visible));
     }
 
     fn focus_search_box(&mut self) {

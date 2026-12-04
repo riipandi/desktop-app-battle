@@ -44,6 +44,8 @@ pub enum Cmd {
     Theme(ThemeChoice),
     /// File > Open Editor.
     OpenEditor,
+    /// View > Layout Demo.
+    ShowLayout,
 }
 
 impl Cmd {
@@ -70,6 +72,7 @@ impl Cmd {
             "hide_dock" => Cmd::ToggleDock,
             "about" => Cmd::About,
             "editor" => Cmd::OpenEditor,
+            "layout" => Cmd::ShowLayout,
             other if ThemeChoice::from_id(other).is_some() => {
                 Cmd::Theme(ThemeChoice::from_id(other)?)
             }

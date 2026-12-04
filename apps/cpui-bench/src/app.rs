@@ -19,6 +19,7 @@ use crate::fonts::{self, HELVETICA_NEUE, MENLO};
 use crate::grid;
 use crate::hotkey::Hotkey;
 use crate::http::{self, HttpHandle};
+use crate::layout_ui;
 use crate::menu::{AppMenu, MenuState};
 use crate::metrics::{self, FrameRecorder};
 use crate::platform;
@@ -80,6 +81,27 @@ pub fn editor_window() -> Window {
 
 pub fn editor_options() -> Options {
     Options::new("Editor").size(900, 640).min_size(480, 320)
+}
+
+pub fn layout_window() -> Window {
+    Window::named("layout")
+}
+
+pub fn layout_options() -> Options {
+    Options::new("Layout Demo")
+        .size(900, 680)
+        .min_size(480, 360)
+}
+
+/// What the latest presented frame of the main window was built from: when its first pass began,
+/// the window size and whether the stress tree was in it.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameInfo {
+    pub started: Instant,
+    pub presented: Instant,
+    pub size: (f32, f32),
+    pub stress: bool,
+    pub leaf: u64,
 }
 
 pub fn about_window() -> Window {
@@ -340,6 +362,15 @@ pub struct Bench {
     cmd_rx: Receiver<Cmd>,
     pub router: Router,
     pub ed: EditorState,
+    pub layout_rtl: bool,
+    pub layout_seen: bool,
+    /// The 5,000-node tree of `layout-stress` while it is shown, with its first leaf's number.
+    pub stress: Option<u64>,
+    pass: Option<(Instant, (f32, f32), bool, u64)>,
+    pub last_frame: Option<FrameInfo>,
+    pub frame_count: u64,
+    /// The latest `main_ui` pass is the first of its frame (set before `scenario_step`).
+    pub new_frame: bool,
     pub input_probes: Vec<InputProbe>,
     /// The grid's rectangle in the latest Home pass, the selection it drew and the search text.
     pub table_rect: Option<Rect>,
@@ -467,6 +498,13 @@ impl Bench {
             cmd_rx,
             router: Router::new(start_route),
             ed: EditorState::new(editor_dir),
+            layout_rtl: false,
+            layout_seen: false,
+            stress: None,
+            pass: None,
+            last_frame: None,
+            frame_count: 0,
+            new_frame: false,
             input_probes: Vec::new(),
             table_rect: None,
             selected_seen: None,
@@ -1014,6 +1052,7 @@ impl Bench {
                 });
             }
             Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
+            Cmd::ShowLayout => host.open(layout_window(), layout_options()),
             Cmd::OpenEditor => {
                 host.open(editor_window(), editor_options());
                 self.note_recent("Open Editor", command);
@@ -1569,7 +1608,14 @@ impl Bench {
     fn main_ui(&mut self, ui: &mut Ui<'_>) {
         let new_frame = self.frame_stamp != ui.elapsed();
         self.frame_stamp = ui.elapsed();
+        self.new_frame = new_frame;
         if new_frame {
+            self.pass = Some((
+                Instant::now(),
+                ui.window_size(),
+                self.stress.is_some(),
+                self.stress.unwrap_or(0),
+            ));
             let dark = ui.theme().is_dark();
             if dark != self.is_dark {
                 // `update` pushes the checkmark state to the menu; nothing else would run it.
@@ -1860,6 +1906,13 @@ impl Bench {
                 });
             });
         });
+        if let Some(leaf) = self.stress {
+            layout_ui::stress(ui, crate::scenario::STRESS_NODES, leaf);
+        }
+        // The scenario may have shown or changed the tree after this pass began.
+        if let Some(pass) = &mut self.pass {
+            (pass.2, pass.3) = (self.stress.is_some(), self.stress.unwrap_or(0));
+        }
         if let Some(route) = go_to {
             self.navigate(route);
         }
@@ -2351,6 +2404,9 @@ impl Bench {
         }
         if window == Window::MAIN {
             self.main_ui(ui);
+        } else if window == layout_window() {
+            self.layout_seen = true;
+            layout_ui::demo(ui, &mut self.layout_rtl);
         } else if window == editor_window() {
             self.editor_seen = true;
             self.editor_window_ui(ui);
@@ -2379,6 +2435,8 @@ impl Bench {
             (about::WINDOW_TITLE.to_string(), "about".to_string())
         } else if window == editor_window() {
             ("Editor".to_string(), "editor".to_string())
+        } else if window == layout_window() {
+            ("Layout Demo".to_string(), "layout".to_string())
         } else if let Some(n) = child_number(window) {
             (child_title(n), format!("child-{n}"))
         } else {
@@ -2408,6 +2466,16 @@ impl Bench {
     /// Marks the first painted frame that shows rows applied for the latest query or fetch.
     fn mark_visible(&mut self, now: Instant) {
         self.theme_seen(0, now);
+        if let Some((started, size, stress, leaf)) = self.pass {
+            self.last_frame = Some(FrameInfo {
+                started,
+                presented: now,
+                size,
+                stress,
+                leaf,
+            });
+            self.frame_count += 1;
+        }
         self.ed.mark_visible(now);
         let (selected, search) = (self.selected_seen, self.search_seen);
         for probe in self.input_probes.iter_mut().filter(|p| p.visible.is_none()) {

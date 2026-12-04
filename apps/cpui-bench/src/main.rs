@@ -12,6 +12,7 @@ mod fonts;
 mod grid;
 mod hotkey;
 mod http;
+mod layout_ui;
 mod menu;
 mod metrics;
 mod platform;
