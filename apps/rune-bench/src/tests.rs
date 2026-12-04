@@ -47,6 +47,10 @@ fn headless(db: Option<PathBuf>) -> Runtime<State> {
 }
 
 fn headless_with(cfg: Config) -> Runtime<State> {
+    headless_sized(cfg, (1024.0, 768.0))
+}
+
+fn headless_sized(cfg: Config, size: (f32, f32)) -> Runtime<State> {
     let cfg = Arc::new(cfg);
     let spec = AppSpec::<State> {
         setup: Some(|s: &mut State, waker| {
@@ -65,7 +69,7 @@ fn headless_with(cfg: Config) -> Runtime<State> {
     let application = rune::App::new(spec)
         .init(move || State::new(cfg, None))
         .on_close(app::on_main_close);
-    let mut rt = application.headless_runtime((1024.0, 768.0), Env::new(true, 1.0));
+    let mut rt = application.headless_runtime(size, Env::new(true, 1.0));
     rt.frame(0.0);
     rt
 }
@@ -1471,4 +1475,71 @@ fn start_collapsed_and_the_menu_item_is_relabeled() {
     // Both labels build into a valid menu.
     let _ = app::menu_items(false, false, false, &[], None, true);
     let _ = app::menu_items(false, false, false, &[], None, false);
+}
+
+// ---- scroll bars --------------------------------------------------------------------------
+
+fn width_of(rt: &Runtime<State>, key: &str) -> f32 {
+    a11y_of(rt)
+        .iter()
+        .find(|n| n["key"] == key)
+        .and_then(|n| n["bounds"][2].as_f64())
+        .map_or(-1.0, |w| w as f32)
+}
+
+#[test]
+fn every_scroll_area_has_a_scroll_bar_wrapper() {
+    // Rune-kit's bar wraps the viewport and keeps its key: `<key>-scroll-area`.
+    let rt = headless(Some(temp_db("bars-home")));
+    for key in ["sidebar-scroll-scroll-area", "viewport-scroll-area"] {
+        assert!(a11y_of(&rt).iter().any(|n| n["key"] == key), "{key}");
+    }
+    let editor = editor_runtime("bars-editor");
+    assert!(
+        a11y_of(&editor)
+            .iter()
+            .any(|n| n["key"].as_str().is_some_and(|k| k.contains("scroll-area"))),
+        "the code editor's viewport"
+    );
+    let images = window_runtime(crate::images::images_view, "bars-images");
+    assert!(
+        a11y_of(&images)
+            .iter()
+            .any(|n| n["key"] == "scroll-scroll-area")
+    );
+    let layout = window_runtime(crate::layout::layout_view, "bars-layout");
+    assert!(
+        a11y_of(&layout)
+            .iter()
+            .any(|n| n["key"] == "layout-scroll-scroll-area")
+    );
+    let about = window_runtime(crate::about::view, "bars-about");
+    assert!(
+        a11y_of(&about)
+            .iter()
+            .any(|n| n["key"] == "credits-scroll-area")
+    );
+}
+
+#[test]
+fn the_grid_scrolls_sideways_only_when_its_columns_do_not_fit() {
+    let cfg = || Config {
+        db: Some(temp_db("bars-wide")),
+        ..Config::default()
+    };
+    // 1024 wide: the date column takes the rest and nothing overflows.
+    let wide = headless_sized(cfg(), (1024.0, 768.0));
+    assert!(
+        width_of(&wide, "header") <= 824.0,
+        "{}",
+        width_of(&wide, "header")
+    );
+    // 700 wide: the columns keep their minimum widths and the table scrolls sideways.
+    let mut narrow = headless_sized(cfg(), (700.0, 600.0));
+    narrow.frame(DT);
+    assert!(
+        width_of(&narrow, "header") > 700.0 - 201.0,
+        "{}",
+        width_of(&narrow, "header")
+    );
 }

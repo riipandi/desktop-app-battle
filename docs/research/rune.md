@@ -1256,6 +1256,41 @@ light and dark screenshots, and the `sidebar-toggle` scenario through `scripts/b
   apart. Heartbeat on (adds up to a frame, KI-004). One run on a 60 Hz display: p50 56.3 ms,
   frame p50 16.67 ms, p99 16.67 ms, no dropped frames. Not a benchmark result.
 
+## Scrollbars
+
+Verdict: **built in (Rune-kit's `ScrollBar`); two places needed work in the app.** Applied to the
+data grid (vertical and horizontal), the sidebar, the editor (both tabs, horizontal on the code
+tab), the images grid, the layout demo (new scroll viewport) and the About credits; Markdown, CSV
+and terminal views do not exist yet. Checked by tests (every viewport has its bar wrapper, the grid
+scrolls sideways only when it does not fit) and by a screenshot with the bar forced visible.
+
+- What the kit does (`rune-kit/src/scroll_bar.rs`, documented there): a bar over the viewport's end
+  edge (or the bottom edge, `scroll_bars_xy` for both axes, leaving the corner clear) that follows
+  the system "Show scroll bars" setting (`rune::system_scroll_bars`: shown always under Always or
+  Automatic with a mouse, an overlay that fades after scrolling otherwise), drags by the thumb,
+  pages toward a press on the track (jumps there under the "Click in the scroll bar to" setting;
+  Option-click does the other), widens the thumb under the pointer (6 to 10 points), glides the
+  thumb when content changes, scrolls with a wheel over the bar and mirrors for right to left.
+  Everything runs through live values, so scrolling never rebuilds the view.
+- What the app sets (`theme::scrollbar`): `ScrollBarStyle::from_kit` with the thumb in `text_muted`
+  at 50% and 80% under the pointer, and `min_thumb(24.0)`; the theme file has no scrollbar keys
+  at this commit, so the colors derive from existing tokens as docs/design.md says.
+- Data grid: `Table::scroll_bar_styled` takes the style; `scroll_wide(true)` adds horizontal
+  scrolling but then every column keeps its minimum width and the flexible one no longer fills the
+  page (a screenshot showed a gap on the right and a truncated date), so the app turns it on only
+  when the page is narrower than the sum of the minimums (746 px, the date column's minimum raised
+  from 140 to 176 so a date fits).
+- Sidebar: `Sidebar::build` has its own scroll viewport and no option for a bar, so the list is
+  built by the app the way the kit builds it (a `focus_group` whose selection follows focus) in a
+  viewport with the bar (KI-103). Tab, Up and Down behave as before (tests).
+- Editor: `CodeEditor::scroll_bar_styled` and `TextArea::scroll_bar_styled`; the code tab shows the
+  horizontal bar for long lines (no wrap). Images and layout demo: the viewport is wrapped with the
+  trait method `scroll_bar_styled`. The credits list is a focusable viewport with padding and a
+  fill; the wrapper keeps them.
+- Not checked (KI-104): the three System Settings states of "Show scroll bars", a real thumb drag
+  and track click, Option-click, and the horizontal bar on screen (the screenshot showed the
+  vertical thumb at its 24 px minimum on 100,000 rows).
+
 ## Themes
 
 Verdict: **partial.** Runtime-swappable tokens, View > Theme, a theme file with reload, the system
@@ -1536,6 +1571,13 @@ history; the other agents were compiling at the same time on this machine.
   - Build (about 1 h): the first screenshot was right. Tab order gained the toggle button as the
     first stop (the accessibility test changed with it).
   - AI-assistant fit: 0 invented APIs.
+- **Scrollbars (item 1d).**
+  - Checking rune-kit first (about 10 min): `ScrollBar` does the whole spec, per its module docs.
+    Two things resisted: `Sidebar::build` has no bar option (rebuilt the list, KI-103) and
+    `Table::scroll_wide` changes how columns fill (a screenshot showed it; now conditional).
+  - Build (about 1 h): five one-line additions and the sidebar and layout wrappers. The bar's thumb
+    is not in the accessibility tree, so the tests check the `-scroll-area` wrappers instead.
+  - AI-assistant fit: 0 invented APIs; 1 visual regression found only by a screenshot.
 
 ## Next steps
 

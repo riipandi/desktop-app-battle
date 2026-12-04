@@ -17,6 +17,7 @@ use crate::bench;
 use crate::editor::fixture_dir;
 use crate::theme::Tokens;
 use crate::ui::{fmt_count, fmt_duration, muted, theme_for, title};
+use rune_kit::ScrollBar;
 
 /// Thumbnail size in points (the files are 256 px squares) and the gap between tiles.
 pub const THUMB: f32 = 96.0;
@@ -213,7 +214,7 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
             .child(title(t, z, "No images found"))
             .child(muted(t, z, "Run scripts/image-fixtures.sh to create them."))
     } else {
-        grid(s, t)
+        grid(s, t, accent)
     };
     col()
         .key("images")
@@ -224,7 +225,7 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
         .child(body)
 }
 
-fn grid(s: &State, t: &Tokens) -> El {
+fn grid(s: &State, t: &Tokens, accent: Color) -> El {
     let (fill, radius) = (t.surface_alt, t.radius_md);
     let tiles = col().key("images-grid").w_full().gap(GAP).virtual_grid(
         s.images.list.len(),
@@ -254,4 +255,5 @@ fn grid(s: &State, t: &Tokens) -> El {
         })
         .padding(t.space_lg)
         .child(tiles)
+        .scroll_bar_styled(crate::theme::scrollbar(t, &crate::theme::kit(t, accent)))
 }

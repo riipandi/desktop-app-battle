@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use rune::{Color, ColorScheme, TextStyle};
-use rune_kit::Kit;
+use rune_kit::{Kit, ScrollBarStyle};
 use serde::Deserialize;
 
 const LIGHT: &str = include_str!("../../../assets/themes/light.json");
@@ -177,6 +177,18 @@ pub fn builtin(choice: ThemeChoice, system_dark: bool) -> Theme {
         ThemeChoice::System => usize::from(system_dark),
     };
     themes[index].clone()
+}
+
+/// The scroll bar of every scrollable area (docs/design.md "Scrollbars"): Rune-kit's bar, which
+/// follows the system "Show scroll bars" setting (overlay that fades after scrolling, always
+/// visible under Always or with a mouse), pages on a track click, jumps on Option-click, drags by
+/// the thumb and widens under the pointer. The theme picks the colors (`text_muted` at 50%, 80%
+/// under the pointer) and the thumb is never shorter than 24 px.
+pub fn scrollbar(t: &Tokens, kit: &Kit) -> ScrollBarStyle {
+    ScrollBarStyle::from_kit(kit)
+        .thumb(t.text_muted.alpha(0.5))
+        .thumb_hover(t.text_muted.alpha(0.8))
+        .min_thumb(24.0)
 }
 
 #[cfg(test)]

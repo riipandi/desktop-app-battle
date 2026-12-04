@@ -306,7 +306,7 @@ fn editor_body(s: &State, t: &Tokens, kit: &rune_kit::Kit, height: f32) -> El {
                 .label("Plain text")
                 .rows(rows)
                 .max_height(height)
-                .scroll_bar(true)
+                .scroll_bar_styled(theme::scrollbar(t, &k))
                 .on_edit(|s: &mut State| &mut s.editor.plain)
                 .build(&k)
         }
@@ -317,7 +317,7 @@ fn editor_body(s: &State, t: &Tokens, kit: &rune_kit::Kit, height: f32) -> El {
                 .language(LANGUAGE)
                 .style(style)
                 .height(height)
-                .scroll_bar(true)
+                .scroll_bar_styled(theme::scrollbar(t, kit))
                 .on_edit(|s: &mut State| &mut s.editor.code)
                 // An image on the clipboard is shown above the editor instead of inserted.
                 .on_input_paste(|s: &mut State, content, _tx| s.paste_image(content))

@@ -3,7 +3,10 @@
 //! `min_w` and `max_w`, absolute pins, wrapping text and a real layout direction (`El::dir`), so
 //! the right-to-left toggle is one call on the root; nothing is mirrored by hand.
 
-use rune::{Color, Cx, Direction, El, GridTrack, SharedWindowSpec, Tx, col, el, row, text};
+use rune::{
+    Color, Cx, Direction, El, GridTrack, ScrollSpec, SharedWindowSpec, Tx, col, el, row, text,
+};
+use rune_kit::ScrollBar;
 
 use crate::app::{State, window_on_key};
 use crate::bench;
@@ -139,14 +142,12 @@ pub fn layout_view(s: &State, cx: &mut Cx<State>) -> El {
         .child(constrained)
         .child(overlay);
 
-    col()
+    // The demo scrolls when the window is too small for it.
+    let content = col()
         .key("layout-demo")
         .w_full()
-        .h_full()
-        .fill(t.background)
         .padding(t.space_lg)
         .gap(t.space_lg)
-        .dir(if rtl { Direction::Rtl } else { Direction::Ltr })
         .child(
             row()
                 .w_full()
@@ -158,7 +159,18 @@ pub fn layout_view(s: &State, cx: &mut Cx<State>) -> El {
         )
         .child(columns)
         .child(grid)
-        .child(bottom)
+        .child(bottom);
+    col()
+        .key("layout-scroll")
+        .w_full()
+        .h_full()
+        .fill(t.background)
+        .dir(if rtl { Direction::Rtl } else { Direction::Ltr })
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(content)
+        .scroll_bar_styled(crate::theme::scrollbar(t, &crate::theme::kit(t, accent)))
 }
 
 /// Exactly `nodes` nested flex and grid elements, the same shape in every app: sections (grids of

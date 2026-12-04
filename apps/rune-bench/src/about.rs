@@ -13,6 +13,7 @@ use crate::bench;
 use crate::platform;
 use crate::theme::Tokens;
 use crate::ui::{button, label, muted, theme_for, title};
+use rune_kit::ScrollBar;
 
 pub const TITLE: &str = "About Battle Rune";
 const SIZE: (f32, f32) = (380.0, 560.0);
@@ -161,6 +162,8 @@ fn body(s: &State, t: &Tokens, accent: rune::Color, z: f32) -> El {
         .radius(t.radius_md)
         .fill(t.surface)
         .child(lines);
+    let credits =
+        credits.scroll_bar_styled(crate::theme::scrollbar(t, &crate::theme::kit(t, accent)));
     let copy_caption = if s.about_copied {
         "Copied"
     } else {

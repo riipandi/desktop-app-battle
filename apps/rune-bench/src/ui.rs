@@ -4,10 +4,10 @@
 use std::borrow::Cow;
 
 use rune::{
-    Align, Color, Cx, El, Family, FileDialogOptions, SystemMaterial, TextStyle, Tx, col, el, row,
-    text, text_input,
+    Align, Color, Cx, El, Family, FileDialogOptions, ScrollSpec, SystemMaterial, TextStyle, Tx,
+    col, el, row, text, text_input,
 };
-use rune_kit::{Cell as GridCell, Sidebar, SidebarRow, SortDir, Table, TableColumn, TableStyle};
+use rune_kit::{Cell as GridCell, ScrollBar, SidebarRow, SortDir, Table, TableColumn, TableStyle};
 
 use crate::app::{CHILD_BAR_H, ErrorKind, MAX_CHILDREN, State, TITLEBAR_H, search_changed};
 use crate::db::Row;
@@ -140,6 +140,10 @@ pub fn sort_order(rows: &[Row], column: &str, dir: SortDir) -> Vec<u32> {
 
 /// The data grid: Rune-kit's `Table` (sticky header, sort, resizable columns, virtualized rows,
 /// keyboard navigation, selection) over the loaded rows; 80 / 240 / 140 / 110 / flexible columns.
+/// The narrowest the grid lays out: 80 + 240 + 140 + 110 and the date column's minimum.
+const GRID_MIN_CREATED: f32 = 176.0;
+const GRID_MIN_WIDTH: f32 = 80.0 + 240.0 + 140.0 + 110.0 + GRID_MIN_CREATED;
+
 fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     let body = TextStyle::new(t.font_md * z, 400.0);
     let style = TableStyle {
@@ -192,7 +196,7 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     .column(
         TableColumn::new("created", "Created")
             .flex(1.0)
-            .min(140.0)
+            .min(GRID_MIN_CREATED)
             .sortable(),
     )
     .cell(|s: &State, i, column| {
@@ -220,6 +224,10 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     })
     .on_sort(|s: &mut State, column, dir, _| s.start_sort(column, dir))
     .on_open(|s: &mut State, id, tx| s.open_row(id, tx))
+    // Wider than the page (the minimum of every column): scroll sideways, with bars on both axes.
+    // Otherwise the flexible column fills the width and only the vertical bar shows.
+    .scroll_wide(s.win_size.get().0 - s.sidebar.shown() - 1.0 < GRID_MIN_WIDTH)
+    .scroll_bar_styled(theme::scrollbar(t, &kit))
     .zebra(true)
     .style(style)
     .name("Items")
@@ -609,20 +617,46 @@ fn swipe_nav(s: &mut State, e: rune::WheelEvent, tx: &mut Tx) -> bool {
 /// The sidebar: Rune-kit's `Sidebar` with one row per route, in the collapsible pane.
 fn sidebar(s: &State, t: &Tokens, accent: Color) -> El {
     let kit = theme::kit(t, accent);
-    let mut list = Sidebar::new()
+    // Rune-kit's `Sidebar::build` has its own scroll viewport and no way to give it a scroll bar,
+    // so the list is built the way it builds it (a focus group whose selection follows focus) in
+    // a viewport of the app's, with the app's bar.
+    let rows = Route::SIDEBAR.map(|route| {
+        SidebarRow::new(route.title())
+            .selected(s.route().section() == route)
+            .on_select(move |s: &mut State, tx: &mut Tx| s.navigate(route, tx))
+            .build(&kit)
+            .key(format!("route{}", route.path()))
+    });
+    let list = col()
+        .key("sidebar-list")
+        .role("list")
         .label("Sections")
-        .inset(8.0)
-        .header_padding(8.0, 4.0);
-    for route in Route::SIDEBAR {
-        list = list.child(
-            SidebarRow::new(route.title())
-                .selected(s.route().section() == route)
-                .on_select(move |s: &mut State, tx: &mut Tx| s.navigate(route, tx))
-                .build(&kit)
-                .key(format!("route{}", route.path())),
-        );
-    }
-    crate::sidebar::pane(s, t, list.build(&kit))
+        .focus_group()
+        .focus_follows()
+        .w_full()
+        .px(8.0)
+        .pb(8.0)
+        .children(rows);
+    let scroller = col()
+        .key("sidebar-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(list)
+        .scroll_bar_styled(theme::scrollbar(t, &kit));
+    crate::sidebar::pane(
+        s,
+        t,
+        col()
+            .key("sidebar")
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .child(scroller),
+    )
 }
 
 /// The content of the current route.
