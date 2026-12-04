@@ -480,11 +480,13 @@ app, gaps recorded instead of faked.
     `wry` window; record which. This test needs internet, unlike the HTTP benchmarks.
 14. **Crash handling**: `--scenario=panic-bg` panics on a background thread; the UI must survive
     and show an error.
-15. **Routing**: the main window has a sidebar with routes Home (list), Data (SQLite + HTTP),
-    Files, Editor, Settings, and About, plus a detail route `/item/<id>` opened from the list.
-    Back/forward with Cmd+[ / Cmd+] and trackpad swipe; `--route=<path>` sets the start route;
-    `battle://route/<path>` navigates there (verified at packaging). Home keeps its scroll
-    position and search text when returning; Settings is rebuilt each visit.
+15. **Routing**: the main window has a sidebar with routes Home (list), Data (SQLite + HTTP), Files,
+    Editor, Settings, and About, plus a detail route `/item/<id>` opened from the list. Back/forward
+    with Cmd+[ / Cmd+] and trackpad swipe; `--route=<path>` sets the start route;
+    `battle://route/<path>` navigates there (verified at packaging). Home keeps its scroll position
+    and search text when returning; Settings is rebuilt each visit. The sidebar expands and
+    collapses (toggle button, View menu, Ctrl+Cmd+S, drag below 120 px) as specified in
+    `docs/design.md`; `--sidebar=collapsed` starts collapsed. Scenario `sidebar-toggle`.
 16. **Files window** (File → Open File…, Opt+Cmd+O; dropping a file on the window also opens it):
     CSV opens in a sortable table (click header to sort, virtualized rows); Markdown renders as rich
     text with syntax-highlighted code blocks (`pulldown-cmark` pinned, unless the framework ships a

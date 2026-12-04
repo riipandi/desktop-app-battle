@@ -55,6 +55,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 14  | Crash handling                        | todo | todo           | done           |
 | 15  | Routing                               | done | partial KI-052 | done KI-058    |
 | 16  | Files window (CSV, Markdown, watch)   | todo | todo           | todo           |
+| 15b | Collapsible sidebar                   | todo | todo           | todo           |
 | 17  | Themes                                | todo | partial KI-059 | partial KI-060 |
 | 18  | Charts window                         | todo | todo           | todo           |
 | 19  | Terminal window                       | todo | todo           | todo           |
@@ -90,6 +91,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 2026-12-04 | Exact pins only for the frameworks (`gpui =0.2.2`, `rune` and `cpui` by git rev); supporting crates use normal requirements and the committed `Cargo.lock` | Requested by the user; same shared-crate versions across apps are kept through the lockfiles              |
 | 2026-12-04 | Data shown as a table (data grid), and all simulated data read from seed tables (`items`, `metrics`, `points`)                                             | Chosen by the user; the same data in every app, no per-app generators                                     |
 | 2026-12-04 | One shared design spec (`docs/design.md`) for layout, labels, formatting, and states                                                                       | Requested by the user: the apps should be professional, and identical design keeps screenshots comparable |
+| 2026-12-04 | The routing sidebar expands and collapses (button, menu, Ctrl+Cmd+S, drag)                                                                                 | Requested by the user; standard macOS sidebar behavior                                                    |
 
 ## Work log
 

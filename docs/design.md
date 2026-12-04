@@ -60,7 +60,12 @@ Main window, 1024×768, minimum 800×560:
   alternating row background (`surface` and `background`); selected row in `selection`.
 - Status bar: row count, source, and last operation time on the left; a progress bar on the right
   only while work runs.
-- Phase 2 adds a left sidebar (200 px) for routing; the layout above becomes the Home route.
+- Phase 2 adds a left sidebar (200 px) for routing; the layout above becomes the Home route. The
+  sidebar collapses and expands: a toggle button in the titlebar right of the traffic lights
+  (tooltip `Hide Sidebar` / `Show Sidebar`), View → `Hide Sidebar` / `Show Sidebar` (Ctrl+Cmd+S),
+  and dragging the divider below 120 px collapses it. Collapsed width is 0; the content fills
+  the window. The width animates over 200 ms (none with Reduce Motion), the selected route stays
+  selected, and the state survives route changes and child windows opening.
 
 Child window, 400×300, frameless, 12 px corner radius: a 32 px drag area with custom close and
 minimize buttons, then the content with 16 px padding.
