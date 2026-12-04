@@ -520,6 +520,14 @@ by `scenario::report_json` and checked with `scripts/check-schema.sh`.
 - **db-load**: Load (100,000 rows). `query_done_ms`: trigger to the end of the query thread;
   `rows_visible_ms`: trigger to the frame that presented the first 200 rows; `all_rows_visible_ms`:
   trigger to the frame after the last chunk was applied.
+- **table-sort**: after the settle, "Load" brings 100,000 rows (outside the window, followed by half
+  a second of settle), then the scenario calls the same code as a click on the `Price` header. The
+  window runs from that click to the presented sorted list. `sort_done_ms`: trigger to the end of
+  the sort on the background thread (it includes copying the keys out on the UI thread);
+  `rows_visible_ms`: trigger to the presented frame with the sorted rows.
+- **table-resize**: the `Name` column goes from its current width (280 px) to +200 px linearly over
+  1 s, one step per frame while the main window redraws at every vsync; the frame fields cover that
+  second.
 - **db-search**: types `delta-05` one character at a time through the text input's input-method path
   (`replace_text_in_range`), each key sent after the previous result was presented, with no pause
   and no debounce; each keystroke starts a LIKE query (`%term%` on `name`) and cancels the previous
@@ -861,6 +869,79 @@ script and screenshot (light and dark).
 - Not verified: clicking the links and "Copy version info" (GPUI views are not in the accessibility
   tree and no real click was sent); the clipboard content is covered only by the unit test of
   `version_info()`.
+
+## Data grid
+
+Verdict: **no table widget in GPUI 0.2.2; built by hand from `uniform_list` and flex layout
+(about 440 lines of app code)**. Verified by unit tests (headless) and by running the scenarios.
+
+- Built in: `uniform_list` (virtualized rows with a scroll handle), flex layout, `overflow_hidden`,
+  text truncation, mouse and focus events. Hand-built: the sticky header (a fixed row above the
+  list), column widths and alignment, sort state and arrows, resize handles, selection, zebra
+  rows, the empty state. No column reorder, no horizontal virtualization (five columns), no
+  built-in selection model. The `gpui-component` crate has a `Table`, but it is a third-party
+  crate and was not used; the criterion asks what the framework itself ships.
+- Code: `grid.rs` 373 lines (columns, sort keys and permutation, header, rows, drag resize, a
+  unit test), about 60 lines in
+  `ops.rs` (`start_sort`), the grid wiring in `ui.rs`, and 3 UI tests (header click sorts both
+  ways, selection survives a sort, dragging a border resizes).
+- Sorting: the keys of the clicked column are copied out on the UI thread (one `Vec<i64>`,
+  `Vec<f64>`, or `Vec<SharedString>`), `cx.background_spawn` sorts a `Vec<u32>` permutation, and
+  the UI swaps one `Vec<u32>` (`MainView::order`); rows never move. A stale result (the rows
+  changed while sorting) is dropped through a data version counter. Click once for ascending, again
+  for descending; the selected row stays selected and the list scrolls to the top. New data
+  (load, search, fetch) clears the sort.
+- Measured (single runs, release, 100,000 rows from the seed database, machine busy):
+  `table-sort` on `price`: `sort_done_ms` 12.4, `rows_visible_ms` 34.1 (two frames in the window);
+  `table-resize` of `name` from 280 to 480 px over 1 s: 63 frames, p50 16.67 ms, p99 17.67 ms,
+  0 dropped. These are not benchmark results.
+- Resize: a 8 px grab area on the right edge of each header cell (`cursor_col_resize`), a mouse
+  move handler on the window root, minimum width 40 px. The grab area stops propagation so the
+  header cell does not count the press as a sort click. The last column is flexible.
+- Keyboard: Up, Down, PageUp, PageDown, Home, End, Enter and Cmd+C work from the list's key
+  context, as before; the grid has no header keyboard control (sorting is mouse only).
+- Data comes only from the seed database (`items`); with no `--db` the grid is empty and shows
+  the empty state. The first 10,000 rows load at start, "Load" brings up to 100,000. Scenarios that
+  need rows (`scroll`, `table-sort`, `table-resize`, the `db-*` ones) now require `--db`.
+  `scripts/bench-scenario.sh` only passes `--db` to `db-*`, so `scroll` and `table-*` through the
+  script fail with "needs --db=<path>" until the script passes it (KI-055).
+
+## Design spec (docs/design.md)
+
+Verdict: **mostly followed; the gaps are framework limits (KNOWN_ISSUES KI-053, KI-054)**.
+Light and dark screenshots of the empty, loading, loaded and error states were taken with
+`screencapture -o -x -l <WINDOW_ID>` and compared with the spec (not committed).
+
+- Tokens: `theme.rs` parses the embedded `assets/themes/light.json` and `dark.json` once and
+  exposes colors, font sizes, spacing, and radii. The accent is `accent_fallback` for now (the
+  system accent is phase 2). Selected rows use the translucent `selection` color.
+- Main window: 40 px titlebar (product name, centered search, `GPUI 0.2.2` label), toolbar with
+  three button groups (8 px inside, 16 px between, wraps below about 950 px), 28 px header and rows,
+  28 px status bar with row count, source and time, and a progress bar only while work runs (a
+  filled bar when the percentage is known, a sliding segment otherwise). Minimum window 800x560
+  (`window_min_size`).
+- Formats: `format.rs` (thousands separators, durations, `MMM d, yyyy, HH:mm`) with unit tests.
+  Labels, empty state, loading and result text, the two error banners (`Try Again`, `Choose
+  Database…` through `cx.prompt_for_paths`), update results, child windows (`Window 1 of 5`,
+  open time, `Close`), Fonts, About (`Copy Version Info`), and the tray menu (one Show/Hide item
+  whose label follows the state) use the spec's words. The child window keeps a "Shared counter"
+  line and an `Add to Counter` button as an addition, so passing state between windows stays
+  visible.
+- Focus ring: buttons, the search field, and the grid show a 2 px accent ring on focus (the ring
+  space is always reserved, so nothing shifts). Tab order is set with `tab_index`.
+- Not possible in 0.2.2: VoiceOver labels (GPUI 0.2.2 has no accessibility tree; a search of
+  the crate for `accesskit` and `accessibility` finds nothing), the `SemiBold` weight (Allo is
+  embedded as Regular, Medium and Bold, so titles use the nearest weight), and a native
+  window title bar that follows the in-app theme override.
+- Bug found while checking states: menu items and key bindings dispatch their action from inside
+  an update of the active window, and `main.update(cx, ...)` in the handler then returns an
+  error, so File > Load from DB, Fetch from HTTP, Open child, About and the rest silently did
+  nothing while the main window had focus (they worked from the tray and when the app was not
+  active). Fixed with `cx.defer` (`actions::on_main`) and a regression test. This also means the
+  earlier "not verified" menu clicks could not have worked with a focused window.
+- A frameless child window cannot be captured with `screencapture -l` (it prints "could not create
+  image from window", most likely because of the blurred floating panel); the `children` state needs
+  a region capture.
 
 ## Hot reload
 
