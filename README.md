@@ -1,4 +1,4 @@
-# desktop-app-battle
+# Desktop App Battle
 
 This project builds the same test app in three Rust desktop UI frameworks and compares them on
 measured performance, size, features, and developer experience, to decide which one to build a
@@ -44,13 +44,13 @@ The full list with how each item is measured is in [AGENTS.md](AGENTS.md#evaluat
 
 ## Status
 
-| Stage                                  | State       |
-| -------------------------------------- | ----------- |
-| Research (`docs/research/<key>.md`)    | Done        |
-| Measurement scripts and fixtures       | Done        |
-| Bench apps, phase 1                    | In progress |
-| Bench apps, phase 2 and packaging      | Planned     |
-| Benchmarks and report                  | Planned     |
+| Stage                               | State       |
+| ----------------------------------- | ----------- |
+| Research (`docs/research/<key>.md`) | Done        |
+| Measurement scripts and fixtures    | Done        |
+| Bench apps, phase 1                 | Done        |
+| Bench apps, phase 2 and packaging   | Planned     |
+| Benchmarks and report               | Planned     |
 
 Early findings from the research, before any measurement:
 
@@ -61,7 +61,8 @@ Early findings from the research, before any measurement:
   2026-11-28. It has no tray or built-in executor, and its docs point to `cargo-packager` for
   bundling.
 
-Results will be published in `docs/REPORT.md`.
+Preliminary numbers and findings: [initial report](docs/reports/2026-12-04-initial.md). Final
+results will be published in `docs/REPORT.md`.
 
 ## Running it
 
