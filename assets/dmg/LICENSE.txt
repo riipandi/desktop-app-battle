@@ -1,0 +1,9 @@
+Battle bench app
+
+This application is a benchmark test build from the desktop-app-battle
+project. It exists only to measure and compare Rust desktop UI frameworks.
+
+It is provided "as is", without warranty of any kind. Do not use it to store
+or process real data.
+
+Bundled fonts: Allo and Obel Mono, licensed under the SIL Open Font License 1.1.
