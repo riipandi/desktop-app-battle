@@ -96,6 +96,13 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
 - **System tray**: tray icon, tray menu, click events, dynamic icon/menu update,
   show/hide the window from the tray. Note whether it is built in or needs an
   external crate (for example `tray-icon`).
+- **Hidden from Dock and app switcher (tray-only mode)**: on macOS, run as an agent app with no
+  Dock icon and no entry in Cmd+Tab, either from the bundle (`LSUIElement`) or at runtime
+  (`NSApplication` activation policy Accessory vs Regular), and switch between the two while
+  running without losing windows, tray, or global hotkey. Check what happens to the menu bar,
+  window focus, and keyboard input in Accessory mode. On Windows, hide from the taskbar and
+  Alt+Tab (tool window / skip taskbar); on Linux, the skip-taskbar hint. Record whether the
+  framework exposes this or it needs platform code (`objc2`).
 - **Packaging and distribution**: official bundler or CLI tool, `.app`/`.dmg`,
   `.msi`/`.exe`, `.deb`/`.AppImage`/Flatpak, code signing and notarization,
   auto-update, icon and metadata support.
@@ -287,7 +294,10 @@ Every `apps/<key>-bench` implements the same behavior:
 3. Tray icon with a menu: Show, Hide, Open child, Quit. The icon comes from `assets/tray/` (see its
    README): on macOS the 18/36 px template image marked as a template so the system tints it;
    `tray.ico` on Windows; the color PNGs on Linux. Never use the app icon or an ad-hoc image in the
-   tray. The icon switches to the `busy` variant while a DB write or HTTP fetch runs. Application
+   tray. The icon switches to the `busy` variant while a DB write or HTTP fetch runs. A "Hide
+   from Dock" checkbox (tray menu and View menu) switches the app between a regular app and a
+   tray-only app at runtime (no Dock icon, not in Cmd+Tab); `--tray-only` starts in that mode, and
+   windows stay reachable from the tray and the global hotkey. Application
    menu bar, same structure everywhere (shortcuts shown for macOS; use Ctrl instead of Cmd on
    Windows/Linux):
    - **App menu (macOS only, titled with the app name)**: About <App>, Check for Updates…,
@@ -466,6 +476,7 @@ in a session, stop and report it; do not fall back to another capture method sil
 | `menu-app`       | macOS app-name menu open                                             |
 | `menu-file`      | File menu open, Recent submenu expanded                              |
 | `tray`           | Tray menu open                                                       |
+| `tray-only`      | Cmd+Tab switcher and Dock with the app in tray-only mode (absent)    |
 | `context`        | Context menu on a list row                                           |
 | `editor`         | Code editor tab with `sample.rs` (phase 2)                           |
 | `layout`         | Layout demo, LTR and RTL (phase 2)                                   |
