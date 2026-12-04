@@ -385,6 +385,7 @@ Every `apps/<key>-bench` implements the same behavior:
 8. CLI flags for automation:
    - `--exit-after-first-frame`: print `FIRST_FRAME_MS=<n>` to stdout, then exit.
    - `--scenario=<name>`: run the scenario, print metrics as one JSON line to stdout, then exit.
+     Field names and definitions are fixed in `docs/scenario-schema.md`.
      Names: `idle`, `scroll`, `multiwindow`, `db-load`, `db-search`, `db-write`, `http-load`,
      `http-concurrent`, `http-slow`, `update-check`.
    - `--duration=<seconds>`: how long `idle` and `scroll` run (default 10), so external samplers
@@ -596,6 +597,9 @@ builds or other measurements.
   - Do not push, amend, rebase, or force anything unless the user asks. The main session pushes.
   - Raw results are committed per run (`results/<date>/` for one framework in one commit), and
     never edited afterwards.
+- Known issues: record any problem you cannot fix in the same change in `KNOWN_ISSUES.md`
+  (next free `KI-` number, framework, status, evidence). Mark fixed entries with the commit
+  instead of deleting them.
 - Do not commit build output, `vendor/`, or `.dmg`/`.app` files. Commit sizes
   and numbers instead.
 
