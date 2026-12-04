@@ -1,0 +1,294 @@
+//! Rune benchmark app. Same behavior and CLI as the other `apps/*-bench` crates; see
+//! AGENTS.md ("Test app") and docs/research/rune.md ("Bench app implementation").
+
+mod app;
+mod bench;
+mod db;
+mod http;
+mod keymap;
+mod update;
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use rune::AppSpec;
+
+use app::{Config, State};
+use bench::Scenario;
+
+/// Allo (sans) and Obel Mono (mono), embedded in the binary. Allo's static weights are CFF
+/// `.otf` files; Rune loads them (see docs/research/rune.md).
+static EMBEDDED_FONTS: &[&[u8]] = &[
+    include_bytes!("../../../assets/fonts/allo/Allo-Regular.otf"),
+    include_bytes!("../../../assets/fonts/allo/Allo-Medium.otf"),
+    include_bytes!("../../../assets/fonts/allo/Allo-Bold.otf"),
+    include_bytes!("../../../assets/fonts/obel-mono/ObelMono-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/obel-mono/ObelMono-Medium.ttf"),
+    include_bytes!("../../../assets/fonts/obel-mono/ObelMono-Bold.ttf"),
+];
+
+struct Cli {
+    config: Config,
+    exit_after_first_frame: bool,
+    scenario: Option<Scenario>,
+    embedded_fonts: bool,
+    /// `--dev-open-windows`: debugging aid, opens a child and the Fonts window after the first
+    /// frame and keeps running (used for screenshots).
+    dev_open_windows: bool,
+    state: Option<String>,
+    theme: Option<rune::ColorScheme>,
+}
+
+fn parse_cli() -> Result<Cli, String> {
+    let mut cli = Cli {
+        config: Config::default(),
+        exit_after_first_frame: false,
+        scenario: None,
+        embedded_fonts: true,
+        dev_open_windows: false,
+        state: None,
+        theme: None,
+    };
+    for arg in std::env::args().skip(1) {
+        let (flag, value) = match arg.split_once('=') {
+            Some((f, v)) => (f.to_string(), Some(v.to_string())),
+            None => (arg.clone(), None),
+        };
+        let need = |v: Option<String>| v.ok_or_else(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--exit-after-first-frame" => cli.exit_after_first_frame = true,
+            "--no-embedded-fonts" => cli.embedded_fonts = false,
+            "--state" => {
+                let name = need(value)?;
+                if !bench::STATES.contains(&name.as_str()) {
+                    return Err(format!(
+                        "unknown state '{name}' ({})",
+                        bench::STATES.join(", ")
+                    ));
+                }
+                if name == "main-native" {
+                    cli.config.native_titlebar = true;
+                }
+                cli.state = Some(name);
+            }
+            "--theme" => {
+                cli.theme = Some(match need(value)?.as_str() {
+                    "light" => rune::ColorScheme::Light,
+                    "dark" => rune::ColorScheme::Dark,
+                    other => return Err(format!("--theme needs light or dark (got '{other}')")),
+                });
+            }
+            "--dev-open-windows" => cli.dev_open_windows = true,
+            "--native-titlebar" => cli.config.native_titlebar = true,
+            "--scenario" => {
+                let name = need(value)?;
+                cli.scenario = Some(Scenario::parse(&name).ok_or_else(|| {
+                    format!(
+                        "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
+                         db-write, http-load, http-concurrent, http-slow, update-check)"
+                    )
+                })?);
+            }
+            "--keymap" => {
+                let path = PathBuf::from(need(value)?);
+                keymap::install(keymap::Keymap::from_file(&path)?);
+            }
+            "--db" => cli.config.db = Some(PathBuf::from(need(value)?)),
+            "--http-base" => cli.config.http_base = Some(need(value)?),
+            "--update-url" => cli.config.update_url = Some(need(value)?),
+            "--update-pubkey" => cli.config.update_pubkey = need(value)?,
+            "--duration" => {
+                let v = need(value)?;
+                cli.config.duration_s = v
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|d| *d > 0.0)
+                    .ok_or_else(|| format!("--duration needs a positive number (got '{v}')"))?;
+            }
+            _ => return Err(format!("unknown argument '{arg}'")),
+        }
+    }
+    Ok(cli)
+}
+
+static REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// Prints `FIRST_FRAME_MS=<n>` once.
+fn report_first_frame(ms: f64) -> bool {
+    if REPORTED.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    println!("FIRST_FRAME_MS={ms:.1}");
+    let _ = std::io::stdout().flush();
+    true
+}
+
+/// Ctrl+Opt+Space (rebindable) shows or hides the main window while the app is in the
+/// background: Rune's built-in global shortcuts (Carbon hot keys on macOS).
+fn register_global_hotkey(handle: &rune::AppHandle<State>) {
+    let spec = keymap::spec("global_hotkey");
+    if spec.is_empty() {
+        return;
+    }
+    let shortcut = match spec.parse::<rune::Shortcut>() {
+        Ok(s) => s,
+        Err(e) => return eprintln!("rune-bench: bad global hotkey '{spec}': {e}"),
+    };
+    let toggle = handle.clone();
+    if let Err(e) = handle.register_shortcut(shortcut, move |_, _| {
+        if toggle.is_visible() {
+            toggle.hide();
+        } else {
+            toggle.open();
+        }
+    }) {
+        eprintln!("rune-bench: global hotkey unavailable: {e}");
+    }
+}
+
+fn main() -> ExitCode {
+    // Time before main (dyld, loader) from the process start time, then a monotonic clock.
+    let age = rune::process_age().unwrap_or_default();
+    let t0 = rune::time::now();
+    println!("PID={}", std::process::id());
+    let _ = std::io::stdout().flush();
+
+    let cli = match parse_cli() {
+        Ok(cli) => cli,
+        Err(e) => {
+            eprintln!("rune-bench: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let config = Arc::new(cli.config);
+    let (exit_after, scenario) = (cli.exit_after_first_frame, cli.scenario);
+    let startup = Startup {
+        exit_after,
+        scenario,
+        dev_open: cli.dev_open_windows,
+        state: cli.state.clone(),
+    };
+    let theme = cli.theme;
+
+    let spec = AppSpec::<State> {
+        fonts: if cli.embedded_fonts {
+            EMBEDDED_FONTS
+        } else {
+            &[]
+        },
+        families: if cli.embedded_fonts {
+            ("Allo", "Obel Mono")
+        } else {
+            ("Helvetica Neue", "Menlo")
+        },
+        setup: Some(|s: &mut State, waker| s.search.set_waker(waker)),
+        poll: Some(app::poll),
+        on_key: Some(app::main_on_key),
+        min_size: Some((640.0, 420.0)),
+        ..AppSpec::new(
+            "Rune Bench",
+            (1024.0, 768.0),
+            || State::new(Arc::default(), None),
+            app::view,
+        )
+    };
+
+    // Rune parses no flags in release builds, but a debug build would try to parse ours.
+    let mut application = rune::App::new(spec).args(std::iter::empty::<String>());
+    application = if config.native_titlebar {
+        // Standard titlebar: content starts below it (Rune's default is a full-size content view).
+        application.chrome(rune::Chrome {
+            full_size_content: false,
+            ..rune::Chrome::DEFAULT
+        })
+    } else {
+        // Custom 40 px bar; macOS keeps and centres its traffic lights in it.
+        application.titlebar(rune::Titlebar::new(app::TITLEBAR_H))
+    };
+    if let Some(theme) = theme {
+        application = application.color_scheme(theme);
+    }
+    let handle = application.handle();
+
+    for item in app::menu_items(false, false, &[]) {
+        application = application.menu_item(item);
+    }
+
+    let init_handle = handle.clone();
+    let init_cfg = config.clone();
+    let presented_handle = handle.clone();
+    let ready_handle = handle.clone();
+    let (startup_a, startup_b) = (startup.clone(), startup);
+
+    application
+        .init(move || {
+            let mut state = State::new(init_cfg, Some(init_handle));
+            if let Some(theme) = theme {
+                state.scheme = theme;
+            }
+            state
+        })
+        .on_close(app::on_main_close)
+        .on_frame_encoded(bench::on_encoded)
+        .on_frame_presented(move |p| {
+            bench::on_presented(p);
+            // The first frame that really reached the screen.
+            if let Some(at) = p.presented_at()
+                && report_first_frame(
+                    (age + at.saturating_duration_since(t0)).as_secs_f64() * 1000.0,
+                )
+            {
+                start_after_first_frame(&presented_handle, &startup_a);
+            }
+        })
+        .on_ready(move |window| {
+            bench::announce_window(window);
+            // Fallback when the platform reports no presentation timestamps: first-frame-ready.
+            let ms = (age + t0.elapsed()).as_secs_f64() * 1000.0;
+            let handle = ready_handle.clone();
+            let _ = rune::task::spawn("first-frame-fallback", {
+                let handle = ready_handle.clone();
+                let startup = startup_b.clone();
+                move || {
+                    std::thread::sleep(Duration::from_millis(1000));
+                    let h2 = handle.clone();
+                    handle.update(move |_, _| {
+                        if report_first_frame(ms) {
+                            start_after_first_frame(&h2, &startup);
+                        }
+                    });
+                }
+            });
+            register_global_hotkey(&handle);
+        })
+        .run();
+    ExitCode::SUCCESS
+}
+
+#[derive(Clone)]
+struct Startup {
+    exit_after: bool,
+    scenario: Option<Scenario>,
+    dev_open: bool,
+    state: Option<String>,
+}
+
+fn start_after_first_frame(handle: &rune::AppHandle<State>, startup: &Startup) {
+    if startup.dev_open {
+        handle.update(|s, tx| {
+            s.open_child(tx);
+            s.open_fonts(tx);
+        });
+    }
+    if startup.exit_after {
+        handle.quit();
+    } else if let Some(scenario) = startup.scenario {
+        handle.update(move |s, tx| bench::begin(s, tx, scenario));
+    } else if let Some(name) = startup.state.clone() {
+        handle.update(move |s, tx| bench::begin_state(s, tx, &name));
+    }
+}
