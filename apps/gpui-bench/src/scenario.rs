@@ -44,6 +44,8 @@ const SIDEBAR_TOGGLES: usize = 10;
 const THEME_SWITCHES: usize = 20;
 /// Column `csv-sort` sorts (a number: the keys compare as numbers).
 const SORT_COLUMN: &str = "score";
+/// Hover probes of `chart-interact`.
+const HOVER_PROBES: usize = 100;
 /// Rewrites of the watched file in `file-watch`, one every `WATCH_INTERVAL_S`.
 const WATCH_WRITES: usize = 20;
 const WATCH_INTERVAL_S: f64 = 0.25;
@@ -82,6 +84,8 @@ pub enum Scenario {
     MdLoad,
     MdScroll,
     FileWatch,
+    ChartStream,
+    ChartInteract,
 }
 
 impl Scenario {
@@ -117,6 +121,8 @@ impl Scenario {
             "md-load" => Self::MdLoad,
             "md-scroll" => Self::MdScroll,
             "file-watch" => Self::FileWatch,
+            "chart-stream" => Self::ChartStream,
+            "chart-interact" => Self::ChartInteract,
             _ => return None,
         })
     }
@@ -153,13 +159,15 @@ impl Scenario {
             Self::MdLoad => "md-load",
             Self::MdScroll => "md-scroll",
             Self::FileWatch => "file-watch",
+            Self::ChartStream => "chart-stream",
+            Self::ChartInteract => "chart-interact",
         }
     }
 
     /// Seconds a timed scenario runs without `--duration`.
     pub fn default_duration(self) -> f64 {
         match self {
-            Self::TrayAnim => 60.0,
+            Self::TrayAnim | Self::ChartStream => 60.0,
             // 8,000 of the 10,000 lines: scrolling past the end would replay cached colors.
             Self::EditorScroll => 4.0,
             _ => 10.0,
@@ -179,6 +187,8 @@ impl Scenario {
                 | Self::TableResize
                 | Self::Routes
                 | Self::InputLatency
+                | Self::ChartStream
+                | Self::ChartInteract
         )
     }
 }
@@ -1310,6 +1320,99 @@ pub async fn run(
             );
             probe.end(&this, cx)?
         }
+        Scenario::ChartStream => {
+            let charts = show_charts(&this, cx, crate::charts::Show::LiveOnly).await?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let rss_start = rss_bytes();
+            charts.update(cx, |charts, _| charts.restart_clock())?;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::ChartStream)?;
+            sleep(cx, duration_seconds).await;
+            let appended = charts.read_with(cx, |charts, _| charts.appended())?;
+            let measured = probe.end(&this, cx)?;
+            extra.insert("series".into(), json!(crate::charts::SERIES));
+            extra.insert("history_points".into(), json!(crate::charts::HISTORY));
+            extra.insert(
+                "points_per_s".into(),
+                json!(crate::charts::POINTS_PER_SECOND),
+            );
+            extra.insert("duration_s".into(), json!(duration_seconds));
+            extra.insert("points_appended".into(), json!(appended));
+            extra.insert("rss_start_bytes".into(), json!(rss_start));
+            extra.insert(
+                "rss_growth_bytes".into(),
+                json!(
+                    measured
+                        .rss
+                        .zip(rss_start)
+                        .map(|(end, start)| end as i64 - start as i64)
+                ),
+            );
+            notes.push(
+                "the live chart redraws every frame: 4 series of 10,000 points are each stroked as \
+                 paths of 1,500 points (a path holds at most 65,535 vertices) and tessellated on \
+                 the CPU every frame; new rows of metrics are appended by wall clock at 60 per \
+                 second per series, the oldest dropped; only the live chart is shown (the \
+                 other charts of the window are not drawn)"
+                    .into(),
+            );
+            measured
+        }
+        Scenario::ChartInteract => {
+            let charts = show_charts(&this, cx, crate::charts::Show::ScatterOnly).await?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let points = charts.read_with(cx, |charts, _| charts.points_len())?;
+            let mut visible = Vec::new();
+            let mut missed = 0;
+            for probe in 0..HOVER_PROBES {
+                let index = probe * 997 % points.max(1);
+                let (started, presented, shown) = this.update_in(cx, |_, window, cx| {
+                    let started = Instant::now();
+                    let shown = charts.update(cx, |charts, cx| {
+                        let position = charts.point_position(index);
+                        if let Some(position) = position {
+                            charts.hover_at(position, cx);
+                        }
+                        charts.tooltip_id().is_some()
+                    });
+                    (started, crate::ui::frame_presented(window), shown)
+                })?;
+                let at = presented.recv().await.context("no frame")?;
+                if shown {
+                    visible.push(elapsed_ms(started, at));
+                } else {
+                    missed += 1;
+                }
+                sleep(cx, 0.1).await;
+            }
+            charts.update(cx, |charts, cx| charts.zoom_at(1.0, (0.0, 0.0), cx))?;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::ChartInteract)?;
+            sleep(cx, 2.0).await;
+            extra.insert("points".into(), json!(points));
+            extra.insert("hover_probes".into(), json!(HOVER_PROBES));
+            extra.insert("hover_misses".into(), json!(missed));
+            extra.insert(
+                "hover_to_visible_ms_p50".into(),
+                json!(r2(percentile(&visible, 50.0))),
+            );
+            extra.insert(
+                "hover_to_visible_ms_p95".into(),
+                json!(r2(percentile(&visible, 95.0))),
+            );
+            extra.insert(
+                "hover_to_visible_ms_max".into(),
+                json!(r2(percentile(&visible, 100.0))),
+            );
+            extra.insert("pan_zoom_ms".into(), json!(2000));
+            notes.push(
+                "the pointer is put on a point by calling the plot's hover handler (GPUI 0.2.2 has \
+                 no way to inject a pointer event outside tests), which scans all 100,000 points \
+                 for the nearest within 8 px; hover_to_visible_ms ends at the presented frame with \
+                 the tooltip; pan (1 s) and zoom (1 s) take one step per frame and the frame \
+                 fields cover them; the plot draws every visible point as a 2 px quad"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
@@ -1399,6 +1502,32 @@ fn percentiles(prefix: &str, values: &[f64], all: bool) -> Map<String, Value> {
         );
     }
     map
+}
+
+/// Shows the charts in the main window (replacing the page) and waits until their tables are
+/// loaded.
+async fn show_charts(
+    this: &WeakEntity<MainView>,
+    cx: &mut AsyncWindowContext,
+    show: crate::charts::Show,
+) -> Result<Entity<crate::charts::ChartsView>> {
+    let (sender, ready) = async_channel::bounded(1);
+    let charts = this.update_in(cx, |view, window, cx| {
+        let db = view.endpoints.db.clone();
+        let charts = cx.new(|cx| {
+            let mut charts = crate::charts::ChartsView::new(db, false);
+            charts.show = show;
+            charts.ready_tx = Some(sender);
+            charts.load(window, cx);
+            charts
+        });
+        view.charts = Some(charts.clone());
+        cx.notify();
+        charts
+    })?;
+    recv_within(cx, &ready, 60.0, "the chart data did not load").await?;
+    next_frame(this, cx).await?;
+    Ok(charts)
 }
 
 /// A small CSV with `rows` data rows (the file `file-watch` rewrites).
@@ -1543,8 +1672,9 @@ fn visible_ms(report: &OpReport) -> f64 {
     elapsed_ms(report.started, report.done_visible)
 }
 
-pub const STATES: [&str; 14] = [
+pub const STATES: [&str; 15] = [
     "editor",
+    "charts",
     "files-csv",
     "files-md",
     "layout",
@@ -1645,6 +1775,11 @@ pub async fn prepare_state(
                 })?;
                 recv_within(cx, &receiver, 60.0, "the sort did not finish").await?;
             }
+        }
+        "charts" => {
+            this.update(cx, |view, cx| view.open_charts_window(cx))?;
+            // The tables are read and the live chart fills in the window.
+            sleep(cx, 3.0).await;
         }
         "images" => {
             this.update(cx, |view, cx| view.open_images_window(cx))?;

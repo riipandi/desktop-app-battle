@@ -1371,6 +1371,48 @@ the rightmost column); no inertia or rubber-band; the thumb does not follow a dr
 end the way AppKit's does; arrow-key and page-key scrolling belong to each view. Tests: thumb
 geometry, drag mapping, fade, and a headless drag and track click on a scrolled box.
 
+## Charts and dynamic visualization
+
+Item 18. View > Charts opens a window (`charts.rs`) with a live line chart, a bar chart and a
+scatter plot, all drawn with `canvas`, `PathBuilder`, and `paint_quad` from the seed tables
+(`metrics`, `items`, `points`). The data grid has a sixth column, `Trend`, with a 32-point
+sparkline (series `id % 4`, from `t = id % 19968`); the 80,000 `metrics` rows are read once on a
+background task (about 0.3 MB of `f32`). The scenarios show one chart alone in the main window
+(`chart-stream`: the live chart; `chart-interact`: the scatter plot), so the frames they measure
+draw only that chart.
+
+| Capability      | GPUI 0.2.2                                                     | Notes                                                                                                                      |
+| --------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Drawing element | `canvas(prepaint, paint)`                                      | prepaint stores the bounds, paint draws                                                                                    |
+| Polyline        | `PathBuilder::stroke(width)` + `move_to`/`line_to` + `build()` | one path holds at most 65,535 vertices (a `u16` index buffer), so a 10,000-point series is drawn as pieces of 1,500 points |
+| Rectangles      | `paint_quad(fill(bounds, color).corner_radii(r))`              | bars, scatter points, grid lines                                                                                           |
+| Many primitives | `paint_layer(bounds, ..)`                                      | see below                                                                                                                  |
+| Hit testing     | none for canvas content                                        | hover finds the nearest point by scanning all 100,000 (under 1 ms)                                                         |
+| Zoom and pan    | `on_scroll_wheel`, `on_mouse_move` with `pressed_button`       | no pinch event (KI-024); wheel zooms around the pointer, drag pans                                                         |
+| Animation       | none for canvas                                                | the bars grow over 600 ms with an ease-out computed in paint and `request_animation_frame`                                 |
+| Gradients       | `linear_gradient` (two stops)                                  | not used; fills are solid theme colors                                                                                     |
+| Chart widget    | none                                                           | all four charts are hand-built (about 600 lines with tests)                                                                |
+
+What the measurements showed (macOS arm64, release, 60 Hz display, single local runs, raw lines in
+`results/tmp/gpui-check/`):
+
+- **`paint_quad` costs a bounds-tree insert each.** The first scatter plot painted 100,000 quads
+  one by one and a frame took 540 ms (about 5.4 us a quad, measured inside the paint closure): every
+  primitive outside a layer is ordered against the ones before it. Wrapping the points in one
+  `window.paint_layer(bounds, ..)` gives them a shared order and the same frame costs under 16 ms:
+  `chart-interact` went from p50 604 ms to 16.67 ms (p99 21.6 ms, 0 dropped), hover to tooltip
+  p50 26 ms. This is the largest single fix in the batch and it is not in the docs; it was found by
+  timing the closure and reading `Scene::insert_primitive`.
+- **The live chart runs at the display rate**: 4 series x 10,000 points, stroked and tessellated
+  on the CPU every frame, 60 appended points per second per series, p50 16.67 ms, p99 18.6 ms,
+  about 54% of one core.
+- **Memory:** the first seconds of stroking raise RSS by about 1.5 GB and it stays flat after that
+  (3 s, 6 s and 12 s runs all grew 1.55 GB), so it is a buffer pool or vertex storage, not a leak.
+  Not traced to the Metal instance buffers or the tessellator.
+- Not done: axis labels and ticks, a legend toggle, a gradient under the line, the sparkline as a
+  cached element (it repaints with the row), and pointer events injected into the real window (the
+  scenario calls the hover handler; tests cover zoom, pan and hover on the headless window).
+
 ## Next steps
 
 Batch B is done for gpui 0.2.2: images, accessibility (a recorded gap), IME and i18n, clipboard and
@@ -1443,6 +1485,7 @@ stopwatch was used.
 | Notifications                                                          | No GPUI API. `notify-rust` on an unbundled binary: `Choose Application: Where is use_default?` appeared as a system panel (found only by taking a screenshot after the first run); then no banner at all.                                                                                                                                                                                                | `set_application` with a fixed id; the banner stays unverified. About 1 hour.                                                                                                                                        |
 | Collapsible sidebar                                                    | No tooltip view, animation helper or Reduce Motion API; `.child(Option<AnyElement>)` does not compile (`Option<AnyElement>: IntoElement` is not satisfied; `.children` takes it); the new tab stop broke the Tab-order test count.                                                                                                                                                                       | Hand-built tooltip and tween; `objc2` for Reduce Motion. About 1.5 hours.                                                                                                                                            |
 | File processing                                                        | `list` has no way to scroll by pixels over items it has not measured (`scroll_by` seeks by measured height); my first `md-scroll` scrolled by block index, then by frame-time pixel deltas. `s.index()` slip of mine cost a duplicated function when scripting an edit. A `scroll_to` before the first paint of the state was ignored until the view was notified (the screenshot state showed the top). | Per-frame `scroll_by` with the time since the last frame; `cx.notify()` after `scroll_to`. About 2.5 hours for the whole Files page.                                                                                 |
+| Charts                                                                 | Scatter of 100,000 `paint_quad` calls took 540 ms a frame; no hint in the docs why. A stroked 10,000-point series needs pieces under 65,535 vertices; `PathBuilder::build` errors otherwise. Test database built row by row without a transaction made the chart tests take 34 s.                                                                                                                        | Timed the paint closure, read `Scene::insert_primitive`, used `paint_layer`: 540 ms to under 16 ms. About 3 hours for the Charts window.                                                                             |
 
 Scores and proxies (to be finalized with the other apps):
 

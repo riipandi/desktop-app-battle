@@ -70,6 +70,7 @@ actions!(
         OpenEditor,
         ShowLayout,
         ShowImages,
+        ShowCharts,
         ImportFile,
         ExportFile,
         OpenFile,
@@ -149,6 +150,7 @@ fn table() -> Vec<Entry> {
         entry!("show_fonts", "", None, ShowFonts),
         entry!("show_layout", "", None, ShowLayout),
         entry!("show_images", "", None, ShowImages),
+        entry!("show_charts", "", None, ShowCharts),
         entry!("toggle_sidebar", "ctrl-cmd-s", None, ToggleSidebar),
         entry!("open_file", "alt-cmd-o", None, OpenFile),
         entry!("import", "", None, ImportFile),
@@ -361,6 +363,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
                 menu_item("Show Fonts Window", ShowFonts),
                 menu_item("Layout Demo", ShowLayout),
                 menu_item("Images", ShowImages),
+                menu_item("Charts", ShowCharts),
                 MenuItem::separator(),
                 menu_item("Zoom In", ZoomIn),
                 menu_item("Zoom Out", ZoomOut),
@@ -508,6 +511,9 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     });
     cx.on_action(move |_: &ShowImages, cx| {
         on_main(cx, main, |view, _, cx| view.open_images_window(cx));
+    });
+    cx.on_action(move |_: &ShowCharts, cx| {
+        on_main(cx, main, |view, _, cx| view.open_charts_window(cx));
     });
     cx.on_action(move |_: &ShowFonts, cx| {
         on_main(cx, main, |view, _, cx| view.open_fonts(cx));

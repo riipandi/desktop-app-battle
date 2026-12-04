@@ -131,6 +131,7 @@ pub struct Shared {
     pub editor_window: Option<WindowId>,
     pub layout_window: Option<WindowId>,
     pub images_window: Option<WindowId>,
+    pub charts_window: Option<WindowId>,
     pub next_child: usize,
     pub tray_clicks: u32,
 }
@@ -181,6 +182,11 @@ pub enum RecordMode {
     EditorScroll,
     /// Redraw at every vsync while the thumbnail grid scrolls by wall-clock time (`images`).
     ImagesScroll,
+    /// Redraw at every vsync while the live chart appends 60 points per second (`chart-stream`).
+    ChartStream,
+    /// Redraw at every vsync while the scatter plot pans for 1 s and zooms for 1 s
+    /// (`chart-interact`), one step per frame.
+    ChartInteract,
     /// Redraw at every vsync while the Markdown document scrolls by block (`md-scroll`).
     FilesScroll,
     /// Redraw at every vsync while the window is resized one step per frame from `from` to
@@ -284,6 +290,12 @@ pub struct MainView {
     pub(crate) files_scroll_started: Option<Instant>,
     /// The thumbnail grid shown instead of the page (`images`).
     pub(crate) images: Option<Entity<crate::images::ImagesView>>,
+    /// The charts shown instead of the page (`chart-stream`, `chart-interact`).
+    pub(crate) charts: Option<Entity<crate::charts::ChartsView>>,
+    pub(crate) charts_mode: Option<(RecordMode, Instant)>,
+    /// Rows of `metrics` for the sparkline column, once read.
+    pub(crate) metrics: Option<std::sync::Arc<crate::charts::Metrics>>,
+    pub(crate) metrics_task: Option<Task<()>>,
     /// `(from, to, steps, next step)` of a running `resize`.
     pub(crate) window_resize: Option<WindowResizeState>,
     pub(crate) resize_anim: Option<ResizeAnim>,
@@ -379,6 +391,10 @@ impl MainView {
             images_scroll_started: None,
             files_scroll_started: None,
             images: None,
+            charts: None,
+            charts_mode: None,
+            metrics: None,
+            metrics_task: None,
             window_resize: None,
             resize_anim: None,
             startup_task: None,
@@ -407,6 +423,7 @@ impl MainView {
         // The grid starts with the first rows of the database, loaded off the UI thread.
         if view.endpoints.db.is_some() {
             view.start_load_limit(INITIAL_ROWS, window, cx);
+            view.load_metrics(window, cx);
         }
         if start_route != Route::Home {
             view.enter_route(window, cx);
@@ -590,6 +607,65 @@ impl MainView {
         }
     }
 
+    /// View > Charts (one instance): the live chart, the bar chart and the scatter plot.
+    pub fn open_charts_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.shared.read(cx).charts_window
+            && let Some(existing) = cx.windows().into_iter().find(|w| w.window_id() == id)
+        {
+            existing
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+            return;
+        }
+        let (width, height) = crate::charts::WINDOW_SIZE;
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+        let db = self.endpoints.db.clone();
+        let handle = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(crate::charts::ChartsView::title()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(px(640.), px(480.))),
+                ..Default::default()
+            },
+            |window, cx| {
+                platform::announce_window(window, "charts");
+                cx.new(|cx| {
+                    cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                        .detach();
+                    let mut view = crate::charts::ChartsView::new(db, true);
+                    view.load(window, cx);
+                    view
+                })
+            },
+        );
+        if let Ok(handle) = handle {
+            self.shared.update(cx, |shared, _| {
+                shared.charts_window = Some(handle.window_id());
+            });
+        }
+    }
+
+    /// Reads the `metrics` table once for the sparkline column of the grid.
+    pub(crate) fn load_metrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.endpoints.db.clone() else {
+            return;
+        };
+        self.metrics_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let metrics = cx
+                .background_executor()
+                .spawn(async move { crate::charts::load_metrics(&path) })
+                .await;
+            this.update(cx, |view, cx| {
+                view.metrics = metrics.ok().map(std::sync::Arc::new);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// View > Images (one instance): the thumbnail grid, decoded when the window opens.
     pub fn open_images_window(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.shared.read(cx).images_window
@@ -726,6 +802,8 @@ impl MainView {
         self.editor_scroll_started = matches!(mode, RecordMode::EditorScroll).then(Instant::now);
         self.images_scroll_started = matches!(mode, RecordMode::ImagesScroll).then(Instant::now);
         self.files_scroll_started = matches!(mode, RecordMode::FilesScroll).then(Instant::now);
+        self.charts_mode = matches!(mode, RecordMode::ChartStream | RecordMode::ChartInteract)
+            .then(|| (mode, Instant::now()));
         self.window_resize = match mode {
             RecordMode::WindowResize { from, to, steps } => Some((from, to, steps, 0)),
             _ => None,
@@ -813,6 +891,24 @@ impl MainView {
             let pixels = now.duration_since(last).as_secs_f64() * crate::files::PX_PER_SECOND;
             files.read(cx).scroll_by(pixels as f32);
             self.files_scroll_started = Some(now);
+        }
+        if let Some((mode, started)) = self.charts_mode
+            && let Some(charts) = self.charts.clone()
+        {
+            charts.update(cx, |charts, cx| match mode {
+                RecordMode::ChartStream => charts.tick(now, cx),
+                _ => {
+                    // One step per frame: pan for the first second, then zoom in for half a
+                    // second and out for half a second around the middle of the plot.
+                    let elapsed = now.duration_since(started).as_secs_f64();
+                    if elapsed < 1.0 {
+                        charts.pan_by(6.0, 2.0, cx);
+                    } else {
+                        let factor = if elapsed < 1.5 { 1.03 } else { 1.0 / 1.03 };
+                        charts.zoom_at(factor, (300.0, 150.0), cx);
+                    }
+                }
+            });
         }
         if let Some(resize) = self.resize_anim {
             let t = (now.duration_since(resize.started).as_secs_f64() / resize.seconds).min(1.0);
@@ -1492,10 +1588,11 @@ impl MainView {
 
         let titlebar = self.render_titlebar(theme, zoom, cx);
         let sidebar = self.render_sidebar(theme, window, cx);
-        let content = match (&self.stress, &self.images) {
-            (Some(stress), _) => stress.render(theme),
-            (None, Some(images)) => images.clone().into_any_element(),
-            (None, None) => self.render_route(theme, &query, cx),
+        let content = match (&self.stress, &self.images, &self.charts) {
+            (Some(stress), _, _) => stress.render(theme),
+            (None, Some(images), _) => images.clone().into_any_element(),
+            (None, None, Some(charts)) => charts.clone().into_any_element(),
+            (None, None, None) => self.render_route(theme, &query, cx),
         };
         let context_menu = self.render_context_menu(theme, cx);
         crate::routes::on_navigation_buttons(div().id("main-root"), cx)
@@ -1855,6 +1952,9 @@ pub fn open_main_window(
             }
             if shared.editor_window.is_some_and(|id| !open.contains(&id)) {
                 shared.editor_window = None;
+            }
+            if shared.charts_window.is_some_and(|id| !open.contains(&id)) {
+                shared.charts_window = None;
             }
             if shared.layout_window.is_some_and(|id| !open.contains(&id)) {
                 shared.layout_window = None;

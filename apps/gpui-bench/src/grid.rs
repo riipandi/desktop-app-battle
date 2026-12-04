@@ -19,6 +19,8 @@ use crate::ui::{MainView, ROW_HEIGHT, Theme};
 
 pub const HEADER_HEIGHT: f32 = 28.0;
 pub const MIN_COLUMN_WIDTH: f32 = 40.0;
+/// The sparkline column after the five data columns (32 points of `metrics`).
+pub const SPARK_WIDTH: f32 = 112.0;
 /// Width of the invisible grab area on the right border of every header cell.
 const GRAB_WIDTH: f32 = 8.0;
 
@@ -281,6 +283,16 @@ impl MainView {
                         )
                     })
             }))
+            .child(
+                div()
+                    .h_full()
+                    .w(px(SPARK_WIDTH * zoom))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .child("Trend"),
+            )
             .into_any_element()
     }
 
@@ -301,6 +313,8 @@ impl MainView {
         let id = row.id.to_string();
         let price = row.price_text();
         let created = crate::format::created(&row.created_at);
+        let spark = self.metrics.clone();
+        let spark_color = theme.accent;
         div()
             .id(ix)
             .h(height)
@@ -356,6 +370,32 @@ impl MainView {
                     .when(column == Column::Price, tabular)
                     .child(text)
             }))
+            .child(
+                div()
+                    .h_full()
+                    .w(px(SPARK_WIDTH * zoom))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .child(
+                        gpui::canvas(
+                            |bounds, _, _| bounds,
+                            move |bounds, _, window, _| {
+                                if let Some(metrics) = &spark {
+                                    crate::charts::paint_sparkline(
+                                        window,
+                                        bounds,
+                                        metrics.sparkline(item_id),
+                                        spark_color,
+                                    );
+                                }
+                            },
+                        )
+                        .w_full()
+                        .h(px(16.0 * zoom)),
+                    ),
+            )
             .into_any_element()
     }
 }
