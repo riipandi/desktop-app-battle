@@ -37,7 +37,8 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f1
 objc2 = "=0.6.5"
 wry = "0.58"
 security-framework = "3"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSView", "NSWindow", "NSResponder", "NSApplication", "NSEvent"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSView", "NSWindow", "NSResponder", "NSApplication", "NSEvent", "NSRunningApplication", "libc"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray"] }
 
 [profile.release]
 opt-level = 3

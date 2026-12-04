@@ -256,6 +256,9 @@ fn main() -> ExitCode {
     // the first and exits. Scenarios and screenshot states run side by side with it.
     if scenario.is_none() && !exit_after && cli.state.is_none() {
         rune::url_schemes([deep_link::SCHEME]);
+        if platform::activate_other_instance(deep_link::APP_ID) {
+            return ExitCode::SUCCESS;
+        }
         if !rune::single_instance(deep_link::APP_ID) {
             return ExitCode::SUCCESS;
         }
@@ -374,6 +377,7 @@ fn main() -> ExitCode {
         .on_close(app::on_main_close)
         .on_ime(terminal_ui::terminal_ime)
         .on_open_url(deep_link::open_url)
+        .on_open_files(deep_link::open_files)
         .on_frame_encoded(bench::on_encoded)
         .on_frame_presented(move |p| {
             if bench::on_presented(p) {

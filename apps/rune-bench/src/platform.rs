@@ -70,3 +70,33 @@ pub fn focus(window: &rune::WindowHandle) {
 pub fn focus(window: &rune::WindowHandle) {
     window.raise();
 }
+
+/// macOS: `open -n` starts a second process of a bundled app, which Launch Services does not
+/// prevent and `rune::single_instance` leaves alone for bundles. If another process with the
+/// same bundle id runs, bring it to the front and say so (the caller then exits). A link or file
+/// passed to the second process is not forwarded. Only for a process started from a bundle.
+#[cfg(target_os = "macos")]
+pub fn activate_other_instance(bundle_id: &str) -> bool {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    use objc2_foundation::NSString;
+    let bundled =
+        std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"));
+    if !bundled {
+        return false;
+    }
+    let me = std::process::id() as i32;
+    let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
+        bundle_id,
+    ));
+    let Some(other) = apps.iter().find(|a| a.processIdentifier() != me) else {
+        return false;
+    };
+    #[allow(deprecated)]
+    other.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn activate_other_instance(_bundle_id: &str) -> bool {
+    false
+}
