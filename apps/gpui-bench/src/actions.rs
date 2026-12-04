@@ -12,7 +12,7 @@ use gpui::{
 use crate::text_input;
 use crate::ui::MainView;
 
-pub const APP_NAME: &str = "GPUI Bench";
+pub const APP_NAME: &str = "Battle GPUI";
 pub const DOCUMENTATION_URL: &str = "https://github.com/zed-industries/zed/tree/main/crates/gpui";
 pub const LIST_CONTEXT: &str = "RowList";
 pub const CHILD_CONTEXT: &str = "Child";
@@ -75,6 +75,8 @@ pub struct UiState {
     pub system_dark: bool,
     /// Tray-only mode: Accessory activation policy, no Dock icon, not in Cmd+Tab.
     pub hide_from_dock: bool,
+    /// The app was hidden from the tray or the hotkey (the tray label follows it).
+    pub hidden: bool,
 }
 
 impl Global for UiState {}
@@ -375,10 +377,9 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     });
 
     cx.on_action(move |_: &OpenChild, cx| {
-        main.update(cx, |view, _, cx| {
+        on_main(cx, main, |view, _, cx| {
             view.open_child(cx);
-        })
-        .ok();
+        });
         note_recent(cx, "Open child");
     });
     // Opt+click (or Opt+menu key) opens the standard macOS panel, a plain click the custom one.
@@ -386,44 +387,55 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
         if crate::platform::option_key_down() {
             crate::platform::show_about_panel();
         } else {
-            main.update(cx, |view, _, cx| view.open_about(cx)).ok();
+            on_main(cx, main, |view, _, cx| view.open_about(cx));
         }
     });
     cx.on_action(move |_: &ShowFonts, cx| {
-        main.update(cx, |view, _, cx| view.open_fonts(cx)).ok();
+        on_main(cx, main, |view, _, cx| view.open_fonts(cx));
     });
     cx.on_action(move |_: &LoadFromDb, cx| {
-        main.update(cx, |view, window, cx| view.start_load(window, cx))
-            .ok();
+        on_main(cx, main, |view, window, cx| view.start_load(window, cx));
         note_recent(cx, "Load from DB");
     });
     cx.on_action(move |_: &FetchHttp, cx| {
-        main.update(cx, |view, window, cx| {
+        on_main(cx, main, |view, window, cx| {
             view.start_http_fetch(None, window, cx)
-        })
-        .ok();
+        });
         note_recent(cx, "Fetch from HTTP");
     });
     cx.on_action(move |_: &CheckUpdates, cx| {
-        main.update(cx, |view, window, cx| view.start_update_check(window, cx))
-            .ok();
+        on_main(cx, main, |view, window, cx| {
+            view.start_update_check(window, cx)
+        });
         note_recent(cx, "Check for Updates");
     });
     cx.on_action(move |_: &Settings, cx| {
-        main.update(cx, |view, _, cx| {
-            view.status = "Settings: the bench app has no settings yet".into();
+        on_main(cx, main, |view, _, cx| {
+            view.status = "Settings aren\u{2019}t available yet.".into();
             cx.notify();
-        })
-        .ok();
+        });
     });
     cx.on_action(move |_: &Find, cx| {
         cx.activate(true);
-        main.update(cx, |view, window, cx| {
+        on_main(cx, main, |view, window, cx| {
             window.activate_window();
             let handle = view.search.read(cx).focus_handle_ref().clone();
             window.focus(&handle);
-        })
-        .ok();
+        });
+    });
+}
+
+/// Runs `f` on the main view after the current update has finished. Menu items and key
+/// bindings dispatch their action from inside an update of the active window, and
+/// `WindowHandle::update` on that same window cannot nest (it returns an error, so the action
+/// would silently do nothing while the main window has focus).
+fn on_main(
+    cx: &mut App,
+    main: WindowHandle<MainView>,
+    f: impl FnOnce(&mut MainView, &mut gpui::Window, &mut gpui::Context<MainView>) + 'static,
+) {
+    cx.defer(move |cx| {
+        main.update(cx, f).ok();
     });
 }
 

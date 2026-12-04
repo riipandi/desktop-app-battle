@@ -7,9 +7,11 @@
 
 use std::cmp::Ordering;
 
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    SharedString, Window, div, prelude::*, px, rgb,
+    AnyElement, Context, Div, FontFeatures, FontWeight, MouseButton, MouseDownEvent,
+    MouseMoveEvent, SharedString, Window, div, prelude::*, px,
 };
 
 use crate::db::Row;
@@ -44,12 +46,16 @@ impl Column {
 
     pub fn title(self) -> &'static str {
         match self {
-            Column::Id => "id",
-            Column::Name => "name",
-            Column::Category => "category",
-            Column::Price => "price",
-            Column::CreatedAt => "created_at",
+            Column::Id => "ID",
+            Column::Name => "Name",
+            Column::Category => "Category",
+            Column::Price => "Price",
+            Column::CreatedAt => "Created",
         }
+    }
+
+    pub fn is_last(self) -> bool {
+        self == Column::CreatedAt
     }
 
     pub fn right_aligned(self) -> bool {
@@ -57,8 +63,10 @@ impl Column {
     }
 }
 
-/// Initial widths in px (before the zoom factor), in `Column::ALL` order.
-pub const DEFAULT_WIDTHS: [f32; 5] = [90.0, 280.0, 150.0, 110.0, 200.0];
+/// Initial widths in px (before the zoom factor), in `Column::ALL` order. The last column is
+/// flexible: it takes what the others leave and never gets narrower than `LAST_MIN_WIDTH`.
+pub const DEFAULT_WIDTHS: [f32; 5] = [80.0, 240.0, 140.0, 110.0, 160.0];
+const LAST_MIN_WIDTH: f32 = 140.0;
 
 /// The values of one column, copied out of the rows so a background thread can sort them.
 pub enum SortKeys {
@@ -231,15 +239,17 @@ impl MainView {
             .flex()
             .flex_none()
             .h(px(HEADER_HEIGHT * zoom))
-            .bg(theme.row_odd)
+            .bg(theme.surface)
             .border_b_1()
             .border_color(theme.border)
-            .font_weight(FontWeight::BOLD)
+            .text_color(theme.text_muted)
+            .text_size(px(theme.font_sm * zoom))
+            .font_weight(FontWeight::SEMIBOLD)
             .overflow_hidden()
             .children(Column::ALL.map(|column| {
                 let arrow = match sort {
-                    Some((sorted, true)) if sorted == column => " \u{25b2}",
-                    Some((sorted, false)) if sorted == column => " \u{25bc}",
+                    Some((sorted, true)) if sorted == column => " \u{25b4}",
+                    Some((sorted, false)) if sorted == column => " \u{25be}",
                     _ => "",
                 };
                 cell(column, self.column_width(column), zoom)
@@ -250,24 +260,26 @@ impl MainView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.on_header_click(column, window, cx)
                     }))
-                    .child(
-                        div()
-                            .id(("grab", column.index()))
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .w(px(GRAB_WIDTH))
-                            .h_full()
-                            .cursor_col_resize()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    // Keep the header cell from treating this as a sort click.
-                                    cx.stop_propagation();
-                                    this.begin_resize(column, event);
-                                }),
-                            ),
-                    )
+                    .when(!column.is_last(), |cell| {
+                        cell.child(
+                            div()
+                                .id(("grab", column.index()))
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .w(px(GRAB_WIDTH))
+                                .h_full()
+                                .cursor_col_resize()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                        // Keep the header cell from treating this as a sort click.
+                                        cx.stop_propagation();
+                                        this.begin_resize(column, event);
+                                    }),
+                                ),
+                        )
+                    })
             }))
             .into_any_element()
     }
@@ -287,6 +299,7 @@ impl MainView {
         let selected = self.selected == Some(ix);
         let id = row.id.to_string();
         let price = row.price_text();
+        let created = crate::format::created(&row.created_at);
         div()
             .id(ix)
             .h(height)
@@ -294,13 +307,12 @@ impl MainView {
             .flex()
             .items_center()
             .bg(if selected {
-                theme.accent
+                theme.selection
             } else if ix.is_multiple_of(2) {
-                theme.row_even
+                theme.background
             } else {
-                theme.row_odd
+                theme.surface
             })
-            .when(selected, |row| row.text_color(rgb(0xffffff)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.selected = Some(ix);
                 this.context_menu = None;
@@ -321,26 +333,41 @@ impl MainView {
                     Column::Name => row.name.clone(),
                     Column::Category => row.category.clone(),
                     Column::Price => price.clone().into(),
-                    Column::CreatedAt => row.created_at.clone(),
+                    Column::CreatedAt => created.clone().into(),
                 };
                 cell(column, self.column_width(column), zoom)
                     .when(column == Column::Id, |cell| cell.font_family(mono.clone()))
+                    .when(column == Column::Price, tabular)
                     .child(text)
             }))
             .into_any_element()
     }
 }
 
+/// Tabular (fixed-width) figures for numbers, where the font has them.
+fn tabular(mut element: Div) -> Div {
+    element
+        .style()
+        .text
+        .get_or_insert_with(Default::default)
+        .font_features = Some(FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+    element
+}
+
 /// One header or body cell: fixed width, padding, alignment of the column, text truncated.
 fn cell(column: Column, width: f32, zoom: f32) -> Div {
     div()
-        .w(px(width * zoom))
         .h_full()
-        .flex_none()
         .flex()
         .items_center()
         .px_2()
         .truncate()
+        .when(!column.is_last(), |cell| {
+            cell.w(px(width * zoom)).flex_none()
+        })
+        .when(column.is_last(), |cell| {
+            cell.flex_1().min_w(px(LAST_MIN_WIDTH * zoom))
+        })
         .when(column.right_aligned(), |cell| cell.justify_end())
 }
 

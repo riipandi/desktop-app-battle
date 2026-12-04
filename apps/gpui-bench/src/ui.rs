@@ -2,14 +2,14 @@
 
 use std::ops::Range;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
-    MouseButton, Pixels, Point, Render, Rgba, ScrollStrategy, SharedString, Stateful, Subscription,
-    Task, TitlebarOptions, UniformListScrollHandle, Window, WindowAppearance,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity,
+    FocusHandle, FontWeight, MouseButton, Pixels, Point, Render, ScrollStrategy, SharedString,
+    Stateful, Subscription, Task, TitlebarOptions, UniformListScrollHandle, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowId,
-    WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px, rgb, rgba, size,
+    WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px, rgb, size,
     uniform_list,
 };
 
@@ -26,65 +26,11 @@ pub const MAX_CHILDREN: usize = 5;
 pub const INITIAL_ROWS: usize = 10_000;
 /// Rows "Load" brings in.
 pub const LOAD_ROWS: usize = 100_000;
-pub const ROW_HEIGHT: f32 = 24.0;
+pub const ROW_HEIGHT: f32 = 28.0;
 /// Rows per second the scroll phases advance (time based, so slow frames skip rows).
 pub const SCROLL_ROWS_PER_SECOND: f64 = 2_000.0;
 
-/// Colors of the UI. Chosen from the window appearance on every render, so a change of the
-/// system light/dark setting is picked up live (`observe_window_appearance` notifies the view).
-#[derive(Clone, Copy)]
-pub struct Theme {
-    pub background: Rgba,
-    pub translucent_background: Rgba,
-    pub text: Rgba,
-    pub row_even: Rgba,
-    pub row_odd: Rgba,
-    pub accent: Rgba,
-    pub accent_hover: Rgba,
-    pub input_background: Rgba,
-    pub border: Rgba,
-}
-
-impl Theme {
-    /// Effective theme: the in-app override (View > Toggle Dark Mode) or the system setting.
-    pub fn current(cx: &App) -> Self {
-        Self::from_dark(cx.global::<UiState>().is_dark())
-    }
-
-    pub fn is_dark_appearance(appearance: WindowAppearance) -> bool {
-        matches!(
-            appearance,
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        )
-    }
-
-    pub fn from_dark(dark: bool) -> Self {
-        match dark {
-            true => Self {
-                background: rgba(0x111827ff),
-                translucent_background: rgba(0x11182799),
-                text: rgba(0xf3f4f6ff),
-                row_even: rgba(0x111827ff),
-                row_odd: rgba(0x1a2332ff),
-                accent: rgba(0x3b82f6ff),
-                accent_hover: rgba(0x60a5faff),
-                input_background: rgba(0x1f2937ff),
-                border: rgba(0x374151ff),
-            },
-            false => Self {
-                background: rgba(0xf9fafbff),
-                translucent_background: rgba(0xf9fafb99),
-                text: rgba(0x111827ff),
-                row_even: rgba(0xffffffff),
-                row_odd: rgba(0xf3f4f6ff),
-                accent: rgba(0x2563ebff),
-                accent_hover: rgba(0x1d4ed8ff),
-                input_background: rgba(0xffffffff),
-                border: rgba(0xd1d5dbff),
-            },
-        }
-    }
-}
+pub use crate::theme::Theme;
 
 /// Fixed geometry of the main window controls. Fixed sizes keep the layout independent of
 /// the font in use, which lets the tests click at known positions.
@@ -94,50 +40,61 @@ pub mod layout {
 
     pub const WINDOW_WIDTH: f32 = 1024.0;
     pub const WINDOW_HEIGHT: f32 = 768.0;
-    pub const PAD: f32 = 12.0;
-    pub const GAP: f32 = 8.0;
-    /// Height of the titlebar (custom or not) and of every control row.
-    pub const ROW: f32 = 40.0;
+    pub const MIN_WIDTH: f32 = 800.0;
+    pub const MIN_HEIGHT: f32 = 560.0;
+    /// Height of the titlebar (custom or not).
+    pub const TITLEBAR: f32 = 40.0;
+    pub const TOOLBAR: f32 = 44.0;
+    pub const STATUS_BAR: f32 = 28.0;
     pub const BUTTON_HEIGHT: f32 = 28.0;
     /// Space left of the title for the native traffic lights (custom titlebar on macOS).
     pub const TRAFFIC_LIGHT_SPACE: f32 = 84.0;
-    pub const OPEN_CHILD_WIDTH: f32 = 130.0;
-    pub const FONTS_WIDTH: f32 = 70.0;
-    pub const UPDATE_WIDTH: f32 = 150.0;
-    pub const LOAD_WIDTH: f32 = 70.0;
-    pub const INSERT_WIDTH: f32 = 100.0;
-    pub const SEARCH_WIDTH: f32 = 240.0;
-    pub const FETCH_WIDTH: f32 = 70.0;
-    pub const FETCH_MANY_WIDTH: f32 = 100.0;
-
-    #[cfg(test)]
-    fn center(row: usize, x: f32, width: f32) -> Point<Pixels> {
-        point(px(x + width / 2.0), px(ROW * row as f32 + ROW / 2.0))
-    }
+    /// Horizontal padding of the titlebar and the toolbar.
+    pub const PAD: f32 = 16.0;
+    pub const SEARCH_WIDTH: f32 = 340.0;
+    /// Gap between buttons of a group and between groups.
+    pub const GAP: f32 = 8.0;
+    pub const GROUP_GAP: f32 = 16.0;
+    pub const LOAD_WIDTH: f32 = 160.0;
+    pub const INSERT_WIDTH: f32 = 164.0;
+    pub const FETCH_WIDTH: f32 = 150.0;
+    pub const FETCH_MANY_WIDTH: f32 = 164.0;
+    pub const OPEN_WIDTH: f32 = 112.0;
+    pub const UPDATE_WIDTH: f32 = 164.0;
 
     #[cfg(test)]
     pub fn search() -> Point<Pixels> {
-        center(0, WINDOW_WIDTH - PAD - SEARCH_WIDTH, SEARCH_WIDTH)
+        point(px(WINDOW_WIDTH / 2.0), px(TITLEBAR / 2.0))
     }
 
+    /// Center of "Open Window" in the toolbar (third group).
     #[cfg(test)]
     pub fn open_child() -> Point<Pixels> {
-        center(1, PAD, OPEN_CHILD_WIDTH)
+        let x = PAD
+            + LOAD_WIDTH
+            + GAP
+            + INSERT_WIDTH
+            + GROUP_GAP
+            + FETCH_WIDTH
+            + GAP
+            + FETCH_MANY_WIDTH
+            + GROUP_GAP;
+        point(px(x + OPEN_WIDTH / 2.0), px(TITLEBAR + TOOLBAR / 2.0))
     }
 
     /// Left edge of the grid (it has no horizontal padding).
     #[cfg(test)]
     pub const PAD_GRID: f32 = 0.0;
 
-    /// Vertical middle of the grid header (titlebar plus three control rows).
+    /// Vertical middle of the grid header.
     #[cfg(test)]
     pub fn header_y() -> f32 {
-        ROW * 4.0 + crate::grid::HEADER_HEIGHT / 2.0
+        TITLEBAR + TOOLBAR + crate::grid::HEADER_HEIGHT / 2.0
     }
 
     #[cfg(test)]
     pub fn list() -> Point<Pixels> {
-        point(px(500.0), px(ROW * 4.0 + 200.0))
+        point(px(500.0), px(TITLEBAR + TOOLBAR + 200.0))
     }
 }
 
@@ -163,6 +120,13 @@ pub struct Endpoints {
     pub update_pubkey: String,
     /// Standard window titlebar instead of the custom one (`--native-titlebar`).
     pub native_titlebar: bool,
+}
+
+/// Error banner under the toolbar (docs/design.md "Labels").
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Banner {
+    Network,
+    Database,
 }
 
 /// How a measured window records frames.
@@ -256,6 +220,12 @@ pub struct MainView {
     pub(crate) last_visible: Range<usize>,
     pub(crate) search: Entity<TextInput>,
     pub(crate) status: SharedString,
+    /// Work is running: the status bar shows a progress bar and the buttons are disabled.
+    pub(crate) busy: bool,
+    /// Fraction done (0 to 1) when known; the bar slides otherwise.
+    pub(crate) progress: Option<f32>,
+    pub(crate) banner: Option<Banner>,
+    pub(crate) progress_task: Option<Task<()>>,
     pub(crate) cancel: CancelGuard,
     pub(crate) op_task: Option<Task<()>>,
     pub(crate) report_tx: Option<async_channel::Sender<OpReport>>,
@@ -279,7 +249,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| TextInput::new("Search name (LIKE)", cx));
+        let search = cx.new(|cx| TextInput::new("Search items", cx));
         let subscriptions = vec![
             cx.observe(&shared, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| {
@@ -308,7 +278,11 @@ impl MainView {
             scroll: UniformListScrollHandle::new(),
             last_visible: 0..0,
             search,
-            status: "Ready".into(),
+            status: "0 rows".into(),
+            busy: false,
+            progress: None,
+            banner: None,
+            progress_task: None,
             cancel: CancelGuard::new(),
             op_task: None,
             report_tx: None,
@@ -325,7 +299,9 @@ impl MainView {
             _subscriptions: subscriptions,
         };
         // The grid starts with the first rows of the database, loaded off the UI thread.
-        view.start_load_limit(INITIAL_ROWS, window, cx);
+        if view.endpoints.db.is_some() {
+            view.start_load_limit(INITIAL_ROWS, window, cx);
+        }
         view
     }
 
@@ -356,6 +332,7 @@ impl MainView {
         bounds.origin.x += px(30.0 * index as f32);
         bounds.origin.y += px(30.0 * index as f32);
         let mut first_frame = None;
+        let requested = Instant::now();
         let handle = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -380,6 +357,21 @@ impl MainView {
                     shared.next_child += 1;
                     cx.notify();
                 });
+                // The child shows how long it took to get its first frame on screen.
+                if let Some(presented) = first_frame.clone() {
+                    cx.spawn(async move |_, cx| {
+                        if let Ok(at) = presented.recv().await {
+                            let ms = crate::bench::ms(at.duration_since(requested));
+                            handle
+                                .update(cx, |view, _, cx| {
+                                    view.opened_ms = Some(ms);
+                                    cx.notify();
+                                })
+                                .ok();
+                        }
+                    })
+                    .detach();
+                }
                 first_frame
             }
             Err(error) => {
@@ -388,6 +380,28 @@ impl MainView {
                 None
             }
         }
+    }
+
+    /// "Choose Database…": a native open panel, then a reload from the chosen file.
+    pub fn choose_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose Database".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            this.update_in(cx, |view, window, cx| {
+                view.endpoints.db = paths.into_iter().next();
+                view.banner = None;
+                view.start_load_limit(INITIAL_ROWS, window, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn open_fonts(&mut self, cx: &mut Context<Self>) {
@@ -610,7 +624,7 @@ impl MainView {
             .rounded_md()
             .border_1()
             .border_color(theme.border)
-            .bg(theme.input_background)
+            .bg(theme.surface)
             .text_color(theme.text)
             .shadow_md()
             .child(item("ctx-copy-name", "Copy Name").on_mouse_down(
@@ -644,6 +658,8 @@ impl MainView {
     }
 }
 
+/// A button of the toolbar, the banners and the empty state: flat surface, accent focus ring
+/// (2 px, always reserved so the layout does not shift).
 pub fn button(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -655,34 +671,33 @@ pub fn button(
         .id(id)
         .tab_index(tab_index)
         .border_2()
-        .border_color(theme.accent)
-        .focus(move |style| style.border_color(theme.text))
+        .border_color(theme.surface_alt)
+        .focus(move |style| style.border_color(theme.accent))
         .w(px(width))
         .h(px(layout::BUTTON_HEIGHT))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded_md()
-        .bg(theme.accent)
-        .text_color(rgb(0xffffff))
+        .px(px(theme.spacing_md))
+        .rounded(px(theme.radius_md))
+        .bg(theme.surface_alt)
+        .text_color(theme.text)
+        .whitespace_nowrap()
         .cursor_pointer()
-        .hover(move |style| style.bg(theme.accent_hover))
+        .hover(move |style| style.bg(theme.border))
         .child(label.into())
 }
 
-fn row_bar() -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(layout::ROW))
-        .px(px(layout::PAD))
-        .gap(px(layout::GAP))
+/// Dims a button and ignores its clicks while its work runs.
+fn enabled_when(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
+    if enabled {
+        button
+    } else {
+        button.opacity(0.5).cursor_default()
+    }
 }
 
-/// Drag handling for a custom titlebar: native drag where the platform needs it, plus the
-/// double-click action (zoom or minimize, following the system setting on macOS).
 fn titlebar_drag(area: Div) -> Stateful<Div> {
     area.id("titlebar-drag")
         .window_control_area(WindowControlArea::Drag)
@@ -693,6 +708,49 @@ fn titlebar_drag(area: Div) -> Stateful<Div> {
                 platform::start_window_drag(window);
             }
         })
+}
+
+/// Progress of the running work: a filled bar when the fraction is known, a sliding segment
+/// otherwise.
+fn progress_bar(progress: Option<f32>, theme: Theme) -> AnyElement {
+    const WIDTH: f32 = 140.0;
+    const SEGMENT: f32 = 48.0;
+    let track = div()
+        .id("progress")
+        .relative()
+        .w(px(WIDTH))
+        .h(px(6.0))
+        .flex_none()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(theme.surface_alt);
+    match progress {
+        Some(fraction) => track
+            .child(
+                div()
+                    .h_full()
+                    .w(px(WIDTH * fraction.clamp(0.0, 1.0)))
+                    .bg(theme.accent),
+            )
+            .into_any_element(),
+        None => track
+            .child(
+                div()
+                    .id("progress-segment")
+                    .absolute()
+                    .top_0()
+                    .h_full()
+                    .w(px(SEGMENT))
+                    .rounded_full()
+                    .bg(theme.accent)
+                    .with_animation(
+                        "progress-slide",
+                        Animation::new(Duration::from_millis(1100)).repeat(),
+                        |segment, t| segment.left(px(-SEGMENT + (WIDTH + SEGMENT) * t)),
+                    ),
+            )
+            .into_any_element(),
+    }
 }
 
 impl Render for MainView {
@@ -713,43 +771,41 @@ impl Render for MainView {
 }
 
 impl MainView {
-    fn render_main(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::current(cx);
-        let zoom = cx.global::<UiState>().zoom();
-        let writing = cx.global::<UiState>().writing;
-        let fonts = cx.global::<Fonts>().clone();
-        let (children, counter, clicks) = {
-            let shared = self.shared.read(cx);
-            (shared.children.len(), shared.counter, shared.tray_clicks)
-        };
-        let row_count = self.row_count();
-        let mono = fonts.mono.clone();
-        let custom_titlebar = !self.endpoints.native_titlebar;
-        let left_space = if custom_titlebar {
+    fn render_titlebar(&self, theme: Theme, zoom: f32) -> AnyElement {
+        let custom = !self.endpoints.native_titlebar;
+        let left_space = if custom {
             layout::TRAFFIC_LIGHT_SPACE
         } else {
             layout::PAD
         };
-
         let title = div()
             .flex_1()
             .h_full()
             .flex()
             .items_center()
-            .font_weight(FontWeight::BOLD)
-            .text_size(px(15.0 * zoom))
-            .child("GPUI Bench");
-        let titlebar = div()
+            .text_size(px(theme.font_md * zoom))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(actions::APP_NAME);
+        let framework = div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_end()
+            .text_size(px(theme.font_sm * zoom))
+            .text_color(theme.text_muted)
+            .child(format!("GPUI {}", crate::about::FRAMEWORK_VERSION));
+        div()
             .flex()
             .flex_none()
             .items_center()
-            .h(px(layout::ROW))
+            .h(px(layout::TITLEBAR))
             .pl(px(left_space))
             .pr(px(layout::PAD))
             .gap(px(layout::GAP))
             .border_b_1()
             .border_color(theme.border)
-            .child(if custom_titlebar {
+            .child(if custom {
                 titlebar_drag(title).into_any_element()
             } else {
                 title.into_any_element()
@@ -759,9 +815,261 @@ impl MainView {
                     .w(px(layout::SEARCH_WIDTH))
                     .flex_none()
                     .child(self.search.clone()),
-            );
+            )
+            .child(if custom {
+                titlebar_drag(framework).into_any_element()
+            } else {
+                framework.into_any_element()
+            })
+            .into_any_element()
+    }
 
+    fn render_toolbar(&self, theme: Theme, writing: bool, cx: &mut Context<Self>) -> Div {
+        let idle = !self.busy && !writing;
+        let group = || div().flex().flex_none().items_center().gap(px(layout::GAP));
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .items_center()
+            .min_h(px(layout::TOOLBAR))
+            .px(px(layout::PAD))
+            .py(px(theme.spacing_sm))
+            .gap_x(px(layout::GROUP_GAP))
+            .gap_y(px(theme.spacing_sm))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                group()
+                    .child(
+                        enabled_when(
+                            button("load", "Load from Database", layout::LOAD_WIDTH, 1, theme),
+                            idle,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if !this.busy {
+                                this.start_load(window, cx)
+                            }
+                        })),
+                    )
+                    .child(
+                        enabled_when(
+                            button(
+                                "insert",
+                                "Insert 10,000 Rows",
+                                layout::INSERT_WIDTH,
+                                2,
+                                theme,
+                            ),
+                            idle,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if !this.busy && !cx.global::<UiState>().writing {
+                                this.start_insert(window, cx)
+                            }
+                        })),
+                    ),
+            )
+            .child(
+                group()
+                    .child(
+                        enabled_when(
+                            button("fetch", "Fetch from Server", layout::FETCH_WIDTH, 3, theme),
+                            idle,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if !this.busy {
+                                this.start_http_fetch(None, window, cx)
+                            }
+                        })),
+                    )
+                    .child(
+                        enabled_when(
+                            button(
+                                "fetch-many",
+                                "Fetch 100 Requests",
+                                layout::FETCH_MANY_WIDTH,
+                                4,
+                                theme,
+                            ),
+                            idle,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if !this.busy {
+                                this.start_http_many(window, cx)
+                            }
+                        })),
+                    ),
+            )
+            .child(
+                group()
+                    .child(
+                        button("open", "Open Window", layout::OPEN_WIDTH, 5, theme).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.open_child(cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        enabled_when(
+                            button(
+                                "update",
+                                "Check for Updates\u{2026}",
+                                layout::UPDATE_WIDTH,
+                                6,
+                                theme,
+                            ),
+                            idle,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if !this.busy {
+                                this.start_update_check(window, cx)
+                            }
+                        })),
+                    ),
+            )
+    }
+
+    /// Error banner under the toolbar, with the action that fixes it.
+    fn render_banner(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let banner = self.banner?;
+        let (message, label, width) = match banner {
+            Banner::Network => ("Could not reach the server.", "Try Again", 100.0),
+            Banner::Database => (
+                "Could not open the database.",
+                "Choose Database\u{2026}",
+                164.0,
+            ),
+        };
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(theme.spacing_md))
+                .h(px(40.0))
+                .px(px(layout::PAD))
+                .bg(theme.surface)
+                .border_b_1()
+                .border_color(theme.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(theme.danger)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(message),
+                )
+                .child(
+                    button("banner-action", label, width, 7, theme).on_click(cx.listener(
+                        move |this, _, window, cx| match banner {
+                            Banner::Network => this.start_http_fetch(None, window, cx),
+                            Banner::Database => this.choose_database(window, cx),
+                        },
+                    )),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// What the grid area shows while there are no rows.
+    fn render_empty_state(&self, theme: Theme, query: &str, cx: &mut Context<Self>) -> AnyElement {
+        let searching = !query.is_empty();
+        let (title, text): (SharedString, SharedString) = if searching {
+            (
+                format!("No items match \u{201c}{query}\u{201d}.").into(),
+                "".into(),
+            )
+        } else {
+            (
+                "No data loaded".into(),
+                "Load items from the database or fetch them from the server.".into(),
+            )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(px(theme.spacing_sm))
+            .child(
+                div()
+                    .text_size(px(theme.font_lg))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .when(!searching, |empty| {
+                empty
+                    .child(div().text_color(theme.text_muted).child(text))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(layout::GAP))
+                            .mt(px(theme.spacing_md))
+                            .child(
+                                button(
+                                    "empty-load",
+                                    "Load from Database",
+                                    layout::LOAD_WIDTH,
+                                    8,
+                                    theme,
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.start_load(window, cx)),
+                                ),
+                            )
+                            .child(
+                                button(
+                                    "empty-fetch",
+                                    "Fetch from Server",
+                                    layout::FETCH_WIDTH,
+                                    9,
+                                    theme,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.start_http_fetch(None, window, cx),
+                                )),
+                            ),
+                    )
+            })
+            .into_any_element()
+    }
+
+    fn render_status_bar(&self, theme: Theme, zoom: f32) -> AnyElement {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(layout::STATUS_BAR))
+            .px(px(layout::PAD))
+            .gap(px(theme.spacing_md))
+            .border_t_1()
+            .border_color(theme.border)
+            .text_size(px(theme.font_sm * zoom))
+            .text_color(theme.text_muted)
+            .child(div().flex_1().truncate().child(self.status.clone()))
+            .when(self.busy, |bar| {
+                bar.child(progress_bar(self.progress, theme))
+            })
+            .into_any_element()
+    }
+
+    fn render_main(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let zoom = cx.global::<UiState>().zoom();
+        let writing = cx.global::<UiState>().writing;
+        let fonts = cx.global::<Fonts>().clone();
+        let row_count = self.row_count();
+        let mono = fonts.mono.clone();
+        let query = self.search.read(cx).content().trim().to_string();
+
+        let titlebar = self.render_titlebar(theme, zoom);
+        let toolbar = self.render_toolbar(theme, writing, cx);
+        let banner = self.render_banner(theme, cx);
         let header = self.render_header(theme, zoom, cx);
+        let status_bar = self.render_status_bar(theme, zoom);
+        let empty_state =
+            (row_count == 0 && !self.busy).then(|| self.render_empty_state(theme, &query, cx));
         let context_menu = self.render_context_menu(theme, cx);
         div()
             .id("main-root")
@@ -796,86 +1104,10 @@ impl MainView {
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(fonts.sans)
-            .text_size(px(14.0 * zoom))
+            .text_size(px(theme.font_md * zoom))
             .child(titlebar)
-            .child(
-                row_bar()
-                    .child(
-                        button(
-                            "open-child",
-                            format!("Open child ({children}/{MAX_CHILDREN})"),
-                            layout::OPEN_CHILD_WIDTH,
-                            1,
-                            theme,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_child(cx);
-                        })),
-                    )
-                    .child(
-                        button("fonts", "Fonts", layout::FONTS_WIDTH, 2, theme).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.open_fonts(cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        button(
-                            "update",
-                            "Check for updates",
-                            layout::UPDATE_WIDTH,
-                            3,
-                            theme,
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.start_update_check(window, cx)),
-                        ),
-                    )
-                    .child(
-                        div().child(format!("shared counter: {counter}   tray clicks: {clicks}")),
-                    ),
-            )
-            .child(
-                row_bar()
-                    .child(
-                        button("load", "Load", layout::LOAD_WIDTH, 4, theme).on_click(
-                            cx.listener(|this, _, window, cx| this.start_load(window, cx)),
-                        ),
-                    )
-                    .child(
-                        button("insert", "Insert 10k", layout::INSERT_WIDTH, 5, theme)
-                            .when(writing, |button| button.opacity(0.5))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if !cx.global::<UiState>().writing {
-                                    this.start_insert(window, cx)
-                                }
-                            })),
-                    )
-                    .child(div().child(format!("{row_count} rows"))),
-            )
-            .child(
-                row_bar()
-                    .child(
-                        button("fetch", "Fetch", layout::FETCH_WIDTH, 6, theme).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.start_http_fetch(None, window, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        button(
-                            "fetch-many",
-                            "Fetch 100",
-                            layout::FETCH_MANY_WIDTH,
-                            7,
-                            theme,
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.start_http_many(window, cx)),
-                        ),
-                    )
-                    .child(div().flex_1().overflow_hidden().child(self.status.clone())),
-            )
+            .child(toolbar)
+            .children(banner)
             .child(
                 div()
                     .id("list")
@@ -885,6 +1117,10 @@ impl MainView {
                     .min_h_0()
                     .track_focus(&self.list_focus)
                     .key_context(LIST_CONTEXT)
+                    // Visible focus ring: 2 px accent frame, always reserved.
+                    .border_2()
+                    .border_color(theme.background)
+                    .focus(move |style| style.border_color(theme.accent))
                     .on_action(cx.listener(|this, _: &actions::SelectNext, _, cx| {
                         this.move_selection(1, cx)
                     }))
@@ -913,23 +1149,29 @@ impl MainView {
                         cx.listener(|this, _: &crate::text_input::Copy, _, cx| this.copy_row(cx)),
                     )
                     .child(header)
-                    .child(
-                        div().flex_1().min_h_0().child(
-                            uniform_list(
-                                "rows",
-                                row_count,
-                                cx.processor(move |this, range: Range<usize>, _window, cx| {
-                                    this.last_visible = range.clone();
-                                    range
-                                        .map(|ix| this.render_row(ix, &mono, theme, zoom, cx))
-                                        .collect::<Vec<_>>()
-                                }),
+                    .child(match empty_state {
+                        Some(empty) => empty,
+                        None => div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(
+                                uniform_list(
+                                    "rows",
+                                    row_count,
+                                    cx.processor(move |this, range: Range<usize>, _window, cx| {
+                                        this.last_visible = range.clone();
+                                        range
+                                            .map(|ix| this.render_row(ix, &mono, theme, zoom, cx))
+                                            .collect::<Vec<_>>()
+                                    }),
+                                )
+                                .track_scroll(self.scroll.clone())
+                                .h_full(),
                             )
-                            .track_scroll(self.scroll.clone())
-                            .h_full(),
-                        ),
-                    ),
+                            .into_any_element(),
+                    }),
             )
+            .child(status_bar)
             .children(context_menu)
     }
 }
@@ -938,6 +1180,8 @@ impl MainView {
 /// background is blurred (vibrancy), so the root fill is translucent.
 pub struct ChildView {
     index: usize,
+    /// Request to first presented frame, once known.
+    opened_ms: Option<f64>,
     detail: Option<String>,
     focus: FocusHandle,
     shared: Entity<Shared>,
@@ -960,6 +1204,7 @@ impl ChildView {
         window.focus(&focus);
         Self {
             index,
+            opened_ms: None,
             detail,
             focus,
             shared,
@@ -987,10 +1232,7 @@ impl Render for ChildView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let fonts = cx.global::<Fonts>().clone();
-        let (counter, children) = {
-            let shared = self.shared.read(cx);
-            (shared.counter, shared.children.len())
-        };
+        let counter = self.shared.read(cx).counter;
         div()
             .id("child-root")
             .track_focus(&self.focus)
@@ -999,28 +1241,30 @@ impl Render for ChildView {
             .flex()
             .flex_col()
             .size_full()
-            .rounded(px(12.0))
+            .rounded(px(theme.radius_window))
             .overflow_hidden()
             .border_1()
             .border_color(theme.border)
             .bg(theme.translucent_background)
             .text_color(theme.text)
             .font_family(fonts.sans)
+            .text_size(px(theme.font_md))
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .h(px(32.0))
-                    .px(px(8.0))
+                    .px(px(theme.spacing_sm))
                     .child(titlebar_drag(
                         div()
                             .flex_1()
                             .h_full()
                             .flex()
                             .items_center()
-                            .font_weight(FontWeight::BOLD)
-                            .child(format!("Child {}", self.index + 1)),
+                            .pl(px(theme.spacing_sm))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("Window {}", self.index + 1)),
                     ))
                     .child(
                         control_button("minimize", "\u{2212}", theme)
@@ -1035,20 +1279,53 @@ impl Render for ChildView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .p_4()
-                    .children(self.detail.clone().map(|detail| format!("Row: {detail}")))
-                    .child(format!("Open children: {children}"))
-                    .child(format!("Shared counter: {counter}"))
+                    .gap(px(theme.spacing_sm))
+                    .p(px(theme.spacing_lg))
                     .child(
-                        button("increment", "Increment shared", 150.0, 1, theme).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.shared.update(cx, |shared, cx| {
-                                    shared.counter += 1;
-                                    cx.notify();
-                                });
+                        div()
+                            .text_size(px(theme.font_lg))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("Window {} of {MAX_CHILDREN}", self.index + 1)),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.text_muted)
+                            .text_size(px(theme.font_sm))
+                            .child(match self.opened_ms {
+                                Some(ms) => format!("Opened in {}", crate::format::duration(ms)),
+                                None => "Opening\u{2026}".to_string(),
                             }),
-                        ),
+                    )
+                    .children(
+                        self.detail
+                            .clone()
+                            .map(|detail| div().truncate().child(detail)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme.spacing_sm))
+                            .child(
+                                button("increment", "Add to Counter", 130.0, 1, theme).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.shared.update(cx, |shared, cx| {
+                                            shared.counter += 1;
+                                            cx.notify();
+                                        });
+                                    }),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .text_color(theme.text_muted)
+                                    .text_size(px(theme.font_sm))
+                                    .child(format!("Shared counter: {counter}")),
+                            ),
+                    )
+                    .child(
+                        button("close-window", "Close", 80.0, 2, theme)
+                            .on_click(|_, window, _| window.remove_window()),
                     ),
             )
     }
@@ -1077,22 +1354,37 @@ impl Render for FontsView {
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(theme.spacing_md))
             .size_full()
-            .p_3()
+            .p(px(theme.spacing_lg))
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(fonts.sans)
+            .text_size(px(theme.font_md))
             .children(families.into_iter().map(|family| {
                 div()
                     .flex()
                     .flex_col()
+                    .gap(px(theme.spacing_xs))
                     .children(weights.iter().map(|(label, weight)| {
                         div()
-                            .font_family(family.clone())
-                            .font_weight(*weight)
-                            .text_size(px(15.0))
-                            .child(format!("{family} {label}: {SAMPLE}"))
+                            .flex()
+                            .items_baseline()
+                            .gap(px(theme.spacing_md))
+                            .child(
+                                div()
+                                    .w(px(150.0))
+                                    .flex_none()
+                                    .text_size(px(theme.font_sm))
+                                    .text_color(theme.text_muted)
+                                    .child(format!("{family} {label}")),
+                            )
+                            .child(
+                                div()
+                                    .font_family(family.clone())
+                                    .font_weight(*weight)
+                                    .child(SAMPLE),
+                            )
                     }))
             }))
     }
@@ -1113,21 +1405,22 @@ pub fn open_main_window(
     let view_shared = shared.clone();
     let titlebar = if endpoints.native_titlebar {
         TitlebarOptions {
-            title: Some("GPUI Bench".into()),
+            title: Some(actions::APP_NAME.into()),
             ..Default::default()
         }
     } else {
         // Native titlebar hidden, content drawn into it; the traffic lights stay and are
         // moved to the vertical middle of the 40 px bar.
         TitlebarOptions {
-            title: Some("GPUI Bench".into()),
+            title: Some(actions::APP_NAME.into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(14.0), px((layout::ROW - 14.0) / 2.0))),
+            traffic_light_position: Some(point(px(14.0), px((layout::TITLEBAR - 14.0) / 2.0))),
         }
     };
     let handle = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(layout::MIN_WIDTH), px(layout::MIN_HEIGHT))),
             titlebar: Some(titlebar),
             ..Default::default()
         },

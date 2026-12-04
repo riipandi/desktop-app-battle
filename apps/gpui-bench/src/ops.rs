@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -16,9 +16,10 @@ use gpui::{
 use crate::actions::UiState;
 use crate::bench::{ms, r2};
 use crate::db::{self, QueryMessage};
+use crate::format;
 use crate::net;
 use crate::tray;
-use crate::ui::{MainView, frame_presented};
+use crate::ui::{Banner, MainView, frame_presented};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OpKind {
@@ -29,20 +30,6 @@ pub enum OpKind {
     HttpLoad,
     HttpMany,
     UpdateCheck,
-}
-
-impl OpKind {
-    fn label(self) -> &'static str {
-        match self {
-            OpKind::DbLoad => "Load",
-            OpKind::DbSearch => "Search",
-            OpKind::DbWrite => "Insert 10k",
-            OpKind::TableSort => "Sort",
-            OpKind::HttpLoad => "Fetch",
-            OpKind::HttpMany => "Fetch 100",
-            OpKind::UpdateCheck => "Update check",
-        }
-    }
 }
 
 /// Timestamps and counters of one finished operation, sent to the scenario driver.
@@ -101,6 +88,15 @@ async fn finish(
     let presented = this
         .update_in(cx, |this, window, cx| {
             this.status = finished.status.clone().into();
+            this.busy = false;
+            this.progress = None;
+            if finished.error.is_some() {
+                this.banner = match finished.kind {
+                    OpKind::HttpLoad | OpKind::HttpMany => Some(Banner::Network),
+                    OpKind::DbLoad | OpKind::DbSearch | OpKind::DbWrite => Some(Banner::Database),
+                    OpKind::TableSort | OpKind::UpdateCheck => None,
+                };
+            }
             cx.notify();
             frame_presented(window)
         })
@@ -127,7 +123,8 @@ impl MainView {
     fn db_path(&mut self, cx: &mut Context<Self>) -> Option<std::path::PathBuf> {
         let path = self.endpoints.db.clone();
         if path.is_none() {
-            self.status = "no database: pass --db=<path>".into();
+            self.status = "Could not open the database.".into();
+            self.banner = Some(Banner::Database);
             cx.notify();
         }
         path
@@ -144,11 +141,52 @@ impl MainView {
         self.start_stream(
             OpKind::DbLoad,
             Instant::now(),
-            true,
+            Some(limit),
             move |cancel, sender, _| db::stream_items(&path, None, Some(limit), cancel, sender),
             window,
             cx,
         );
+    }
+
+    /// Enters the busy state: status text, progress bar, no error banner. `progress` is a cell
+    /// the work thread fills (percent) and that is polled every 100 ms for the bar.
+    fn begin_busy(
+        &mut self,
+        status: String,
+        progress: Option<Arc<AtomicU8>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.status = status.into();
+        self.busy = true;
+        self.progress = None;
+        self.banner = None;
+        cx.notify();
+        let Some(cell) = progress else {
+            self.progress_task = None;
+            return;
+        };
+        self.progress_task = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let keep = this.update(cx, |this, cx| {
+                    if !this.busy {
+                        return false;
+                    }
+                    let percent = cell.load(Ordering::Relaxed);
+                    if percent != tray::UNKNOWN {
+                        this.progress = Some(f32::from(percent) / 100.0);
+                    }
+                    cx.notify();
+                    true
+                });
+                if !keep.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
     }
 
     /// Called for every change of the search box (keyboard, IME or programmatic).
@@ -164,7 +202,7 @@ impl MainView {
         self.start_stream(
             OpKind::DbSearch,
             origin,
-            true,
+            None,
             move |cancel, sender, _| db::stream_items(&path, like.as_deref(), None, cancel, sender),
             window,
             cx,
@@ -182,7 +220,7 @@ impl MainView {
         self.start_stream(
             OpKind::HttpLoad,
             Instant::now(),
-            true,
+            None,
             move |cancel, sender, progress| {
                 net::fetch_items(&fetcher, &base, delay_ms, cancel, sender, progress)
             },
@@ -197,7 +235,7 @@ impl MainView {
         self.start_stream(
             OpKind::HttpMany,
             Instant::now(),
-            false,
+            None,
             move |cancel, sender, progress| {
                 net::fetch_many(&fetcher, &base, cancel, sender, progress)
             },
@@ -207,12 +245,13 @@ impl MainView {
     }
 
     /// Runs `producer` on a background thread and applies its messages to the list.
-    /// `replace_rows`: the first chunk replaces the list and an empty result clears it.
+    /// List operations replace the rows with their first chunk and clear them on an empty
+    /// result; "Fetch 100" leaves the rows alone. `expected_rows` drives the progress bar.
     fn start_stream(
         &mut self,
         kind: OpKind,
         origin: Instant,
-        replace_rows: bool,
+        expected_rows: Option<usize>,
         producer: impl FnOnce(&AtomicBool, &async_channel::Sender<QueryMessage>, &AtomicU8)
         + Send
         + 'static,
@@ -229,10 +268,24 @@ impl MainView {
         } else {
             Arc::new(AtomicU8::new(tray::UNKNOWN))
         };
+        let watched = progress.clone();
+        let replace_rows = kind != OpKind::HttpMany;
         cx.background_spawn(async move { producer(&cancel, &sender, &progress) })
             .detach();
-        self.status = format!("{}: running", kind.label()).into();
-        cx.notify();
+        // A search is quick and happens while typing: it does not take over the status bar.
+        if kind != OpKind::DbSearch {
+            let status = match kind {
+                OpKind::DbLoad => {
+                    format!(
+                        "Loading {} rows\u{2026}",
+                        format::count(expected_rows.unwrap_or(0))
+                    )
+                }
+                OpKind::HttpMany => "Fetching 100 requests\u{2026}".to_string(),
+                _ => "Fetching items\u{2026}".to_string(),
+            };
+            self.begin_busy(status, tray_work.then_some(watched), window, cx);
+        }
 
         self.op_task = Some(cx.spawn_in(window, async move |this, cx| {
             let mut first_visible = None;
@@ -251,7 +304,9 @@ impl MainView {
                             } else {
                                 this.append_rows(rows);
                             }
-                            this.status = format!("{}: {} rows", kind.label(), received).into();
+                            if let Some(expected) = expected_rows {
+                                this.progress = Some(received as f32 / expected.max(1) as f32);
+                            }
                             cx.notify();
                             first.then(|| frame_presented(window))
                         });
@@ -263,9 +318,11 @@ impl MainView {
                     }
                     QueryMessage::Progress(done) => {
                         let updated = this.update(cx, |this, cx| {
-                            this.status =
-                                format!("{}: {done}/{}", kind.label(), net::CONCURRENT_REQUESTS)
-                                    .into();
+                            this.status = format!(
+                                "Fetching 100 requests\u{2026} {done} of {}",
+                                net::CONCURRENT_REQUESTS
+                            )
+                            .into();
                             cx.notify();
                         });
                         if updated.is_err() {
@@ -302,7 +359,28 @@ impl MainView {
                     first_visible,
                     rows: total,
                     done_at,
-                    status: format!("{}: {total} rows in {work_ms:.0} ms", kind.label()),
+                    status: match kind {
+                        OpKind::DbLoad => format!(
+                            "{} rows \u{b7} Loaded from SQLite in {}",
+                            format::count(total),
+                            format::duration(work_ms)
+                        ),
+                        OpKind::HttpLoad => format!(
+                            "{} rows \u{b7} Loaded from the server in {}",
+                            format::count(total),
+                            format::duration(work_ms)
+                        ),
+                        OpKind::HttpMany => format!(
+                            "{} requests finished in {}",
+                            format::count(total),
+                            format::duration(work_ms)
+                        ),
+                        _ => format!(
+                            "{} rows \u{b7} Found in {}",
+                            format::count(total),
+                            format::duration(work_ms)
+                        ),
+                    },
                     extra: Map::new(),
                     error: None,
                 },
@@ -312,7 +390,12 @@ impl MainView {
                     first_visible,
                     rows: received,
                     done_at: Instant::now(),
-                    status: format!("{} failed: {error}", kind.label()),
+                    status: match kind {
+                        OpKind::HttpLoad | OpKind::HttpMany => {
+                            "Could not reach the server.".to_string()
+                        }
+                        _ => "Could not open the database.".to_string(),
+                    },
                     extra: Map::new(),
                     error: Some(error),
                 },
@@ -326,10 +409,14 @@ impl MainView {
         let Some(path) = self.db_path(cx) else { return };
         let started = Instant::now();
         self.cancel = CancelGuard::new();
-        self.status = "Insert 10k: running".into();
         set_writing(cx, true);
         let progress = tray::begin_work(cx);
-        cx.notify();
+        self.begin_busy(
+            format!("Inserting {} rows\u{2026}", format::count(db::INSERT_ROWS)),
+            Some(progress.clone()),
+            window,
+            cx,
+        );
         let work = cx.background_spawn(async move { db::insert_items(&path, &progress) });
         self.op_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
@@ -346,8 +433,10 @@ impl MainView {
                     rows: report.inserted,
                     done_at: report.done_at,
                     status: format!(
-                        "Insert 10k: {} rows in {:.0} ms (table now has {})",
-                        report.inserted, report.insert_ms, report.total_rows
+                        "{} rows inserted in {} \u{b7} The table now has {} rows",
+                        format::count(report.inserted),
+                        format::duration(report.insert_ms),
+                        format::count(report.total_rows.max(0) as usize)
                     ),
                     extra: json_map(json!({ "total_rows": report.total_rows })),
                     error: None,
@@ -358,7 +447,7 @@ impl MainView {
                     first_visible: None,
                     rows: 0,
                     done_at: Instant::now(),
-                    status: format!("Insert 10k failed: {error}"),
+                    status: "Could not open the database.".to_string(),
                     extra: Map::new(),
                     error: Some(error),
                 },
@@ -379,8 +468,12 @@ impl MainView {
         let started = Instant::now();
         let version = self.data_version;
         let keys = crate::grid::extract_keys(&self.rows, column);
-        self.status = format!("Sort by {}: running", column.title()).into();
-        cx.notify();
+        self.begin_busy(
+            format!("Sorting {} rows\u{2026}", format::count(self.rows.len())),
+            None,
+            window,
+            cx,
+        );
         let work = cx.background_spawn(async move {
             let order = crate::grid::sort_order(&keys, ascending);
             (order, Instant::now())
@@ -406,9 +499,14 @@ impl MainView {
                 .unwrap_or(false);
             let direction = if ascending { "ascending" } else { "descending" };
             let status = if applied {
-                format!("Sort by {} {direction}: {rows} rows", column.title())
+                format!(
+                    "{} rows \u{b7} Sorted by {} ({direction}) in {}",
+                    format::count(rows),
+                    column.title(),
+                    format::duration(crate::bench::ms(done_at.duration_since(started)))
+                )
             } else {
-                "Sort dropped: the rows changed while sorting".to_string()
+                "Sorting was cancelled because the rows changed.".to_string()
             };
             finish(
                 &this,
@@ -433,7 +531,7 @@ impl MainView {
         let pubkey = self.endpoints.update_pubkey.clone();
         let started = Instant::now();
         self.cancel = CancelGuard::new();
-        self.status = "Update check: running".into();
+        self.begin_busy("Checking for updates\u{2026}".to_string(), None, window, cx);
         cx.notify();
         let work = cx.background_spawn(async move { net::check_update(&url, &pubkey) });
         self.op_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -446,12 +544,10 @@ impl MainView {
                     };
                     let status = match (&check.available, &check.verify) {
                         (Some(version), Some(verify)) if verify.signature_valid => {
-                            format!("update available: {version} (signature valid)")
+                            format!("Version {version} is available.")
                         }
-                        (Some(version), _) => {
-                            format!("update available: {version} (signature NOT valid)")
-                        }
-                        (None, _) => "up to date".to_string(),
+                        (Some(_), _) => "The update signature is not valid.".to_string(),
+                        (None, _) => "You\u{2019}re up to date.".to_string(),
                     };
                     let extra = json_map(json!({
                         "check_ms": r2(check.check_ms),
@@ -476,7 +572,7 @@ impl MainView {
                     first_visible: None,
                     rows: 0,
                     done_at: Instant::now(),
-                    status: format!("Update check failed: {error}"),
+                    status: "Could not check for updates.".to_string(),
                     extra: Map::new(),
                     error: Some(error),
                 },

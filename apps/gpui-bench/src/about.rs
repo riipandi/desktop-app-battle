@@ -102,7 +102,7 @@ impl Render for AboutView {
         let copy_label: SharedString = if self.copied {
             "Copied".into()
         } else {
-            "Copy version info".into()
+            "Copy Version Info".into()
         };
         let muted = gpui::Rgba {
             a: 0.7,
@@ -135,12 +135,12 @@ impl Render for AboutView {
             .child(div().child(format!(
                 "Version {} ({})",
                 env!("CARGO_PKG_VERSION"),
-                build_id()
+                env!("BUILD_GIT_HASH")
             )))
             .child(
                 div()
                     .text_color(muted)
-                    .child(format!("Built with GPUI {FRAMEWORK_VERSION}")),
+                    .child(format!("GPUI {FRAMEWORK_VERSION}")),
             )
             .child(
                 div()
@@ -150,7 +150,7 @@ impl Render for AboutView {
                     .child(link("repo-link", "Source", REPOSITORY_URL, theme)),
             )
             .child(
-                button("copy-version", copy_label, 150.0, 1, theme).on_click(cx.listener(
+                button("copy-version", copy_label, 160.0, 1, theme).on_click(cx.listener(
                     |this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(version_info()));
                         this.copied = true;
@@ -170,7 +170,7 @@ impl Render for AboutView {
                     .border_1()
                     .border_color(theme.border)
                     .rounded_md()
-                    .bg(theme.input_background)
+                    .bg(theme.surface)
                     .flex()
                     .flex_col()
                     .gap_1()

@@ -652,9 +652,10 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let mono = cx.global::<Fonts>().mono.clone();
+        let focused = self.focus_handle.is_focused(window);
         div()
             .flex()
             .font_family(mono)
@@ -680,16 +681,18 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .line_height(px(20.))
-            .text_size(px(13.))
+            .text_size(px(theme.font_md))
             .child(
                 div()
-                    .h(px(20. + 3. * 2.))
+                    .h(px(28.))
                     .w_full()
-                    .p(px(3.))
-                    .border_1()
-                    .rounded_md()
-                    .border_color(theme.border)
-                    .bg(theme.input_background)
+                    .px(px(theme.spacing_sm - 2.0))
+                    .py(px(2.))
+                    .border_2()
+                    .rounded(px(theme.radius_md))
+                    // Focus ring: 2 px accent, always reserved so the box does not shift.
+                    .border_color(if focused { theme.accent } else { theme.surface })
+                    .bg(theme.surface)
                     .child(TextElement { input: cx.entity() }),
             )
     }

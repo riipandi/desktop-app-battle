@@ -6,12 +6,14 @@ mod actions;
 mod bench;
 mod db;
 mod fonts;
+mod format;
 mod grid;
 mod net;
 mod ops;
 mod platform;
 mod scenario;
 mod text_input;
+mod theme;
 mod tray;
 mod ui;
 
@@ -21,7 +23,7 @@ mod tests;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use gpui::{App, AppContext as _, Application, WindowHandle};
+use gpui::{App, AppContext as _, Application, BorrowAppContext as _, WindowHandle};
 
 use crate::bench::{ms, since_process_start_ms};
 use crate::fonts::Fonts;
@@ -228,7 +230,7 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
     actions::apply_menus(cx);
     platform::set_help_menu();
 
-    setup_tray(cx, main, &shared, cli.tray_only);
+    setup_tray(cx, main, cli.tray_only);
 
     main.update(cx, |view, window, cx| {
         let presented = frame_presented(window);
@@ -239,11 +241,8 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
             let first_frame = first_frame_ms(at, entry);
             match startup {
                 Startup::Interactive => {
-                    this.update(cx, |view, cx| {
-                        view.status = format!("first frame: {:.1} ms", first_frame.ms).into();
-                        cx.notify();
-                    })
-                    .ok();
+                    // Nothing to show: the first-frame time is for the scripts, not the UI.
+                    let _ = first_frame;
                 }
                 Startup::ExitAfterFirstFrame => {
                     println!("FIRST_FRAME_MS={:.2}", first_frame.ms);
@@ -320,12 +319,7 @@ fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {
     std::mem::forget(manager);
 }
 
-fn setup_tray(
-    cx: &mut App,
-    main: WindowHandle<MainView>,
-    shared: &gpui::Entity<Shared>,
-    hide_from_dock: bool,
-) {
+fn setup_tray(cx: &mut App, main: WindowHandle<MainView>, hide_from_dock: bool) {
     let (sender, receiver) = async_channel::unbounded();
     setup_hotkey(sender.clone());
     match tray::create(sender, hide_from_dock) {
@@ -335,14 +329,6 @@ fn setup_tray(
             return;
         }
     }
-    cx.observe(shared, |shared, cx| {
-        let count = shared.read(cx).children.len();
-        if let Some(tray) = cx.try_global::<tray::Tray>() {
-            tray.set_open_child_label(&format!("Open child ({count}/{})", ui::MAX_CHILDREN));
-        }
-    })
-    .detach();
-
     cx.spawn(async move |cx| {
         while let Ok(command) = receiver.recv().await {
             let handled = cx.update(|cx| handle_tray_command(cx, main, command));
@@ -356,20 +342,6 @@ fn setup_tray(
 
 fn handle_tray_command(cx: &mut App, main: WindowHandle<MainView>, command: TrayCommand) {
     match command {
-        TrayCommand::Show => {
-            cx.activate(true);
-            main.update(cx, |_, window, _| window.activate_window())
-                .ok();
-        }
-        TrayCommand::Hide => {
-            // GPUI has no hide/show for a single window: macOS hides the whole app, other
-            // platforms can only minimize.
-            #[cfg(target_os = "macos")]
-            cx.hide();
-            #[cfg(not(target_os = "macos"))]
-            main.update(cx, |_, window, _| window.minimize_window())
-                .ok();
-        }
         TrayCommand::OpenChild => {
             main.update(cx, |view, _, cx| {
                 view.open_child(cx);
@@ -391,16 +363,24 @@ fn handle_tray_command(cx: &mut App, main: WindowHandle<MainView>, command: Tray
             .ok();
         }
         TrayCommand::ToggleVisibility => {
-            let active = cx.active_window().is_some();
-            handle_tray_command(
-                cx,
-                main,
-                if active {
-                    TrayCommand::Hide
-                } else {
-                    TrayCommand::Show
-                },
-            );
+            let hide = !cx.global::<actions::UiState>().hidden;
+            cx.update_global::<actions::UiState, _>(|state, _| state.hidden = hide);
+            if let Some(tray) = cx.try_global::<tray::Tray>() {
+                tray.set_hidden(hide);
+            }
+            if hide {
+                // GPUI has no hide/show for a single window: macOS hides the whole app,
+                // other platforms can only minimize.
+                #[cfg(target_os = "macos")]
+                cx.hide();
+                #[cfg(not(target_os = "macos"))]
+                main.update(cx, |_, window, _| window.minimize_window())
+                    .ok();
+            } else {
+                cx.activate(true);
+                main.update(cx, |_, window, _| window.activate_window())
+                    .ok();
+            }
         }
         TrayCommand::Quit => cx.quit(),
     }

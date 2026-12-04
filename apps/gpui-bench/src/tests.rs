@@ -442,3 +442,42 @@ fn ui_dragging_a_header_border_resizes_the_column(cx: &mut TestAppContext) {
     assert_eq!(after.0, crate::grid::DEFAULT_WIDTHS[0] + 30.0);
     assert_eq!(after.1, before, "only the dragged column changes");
 }
+
+#[gpui::test]
+fn ui_load_without_a_database_shows_the_database_banner(cx: &mut TestAppContext) {
+    use crate::ui::Banner;
+    let (main, visual) = open_main(cx, None);
+    assert_eq!(
+        main.read_with(visual, |view, _| view.banner).expect("read"),
+        None,
+        "no database configured is the empty state, not an error"
+    );
+    main.update(visual, |view, window, cx| view.start_load(window, cx))
+        .expect("click");
+    visual.run_until_parked();
+    assert_eq!(
+        main.read_with(visual, |view, _| view.banner).expect("read"),
+        Some(Banner::Database)
+    );
+}
+
+/// Menu items and key bindings dispatch from inside an update of the active window; the
+/// handler must still reach the main view (it once did nothing while the window had focus).
+#[gpui::test]
+fn ui_menu_action_reaches_the_main_view_while_its_window_is_active(cx: &mut TestAppContext) {
+    use crate::ui::Banner;
+    let (main, visual) = open_main(cx, None);
+    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    visual.dispatch_action(actions::FetchHttp);
+    visual.run_until_parked();
+    // The test server address refuses connections: the fetch ran and failed.
+    for _ in 0..50 {
+        if main.read_with(visual, |view, _| view.banner).expect("read") == Some(Banner::Network) {
+            return;
+        }
+        visual.background_executor.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        visual.run_until_parked();
+    }
+    panic!("File > Fetch from HTTP did nothing");
+}

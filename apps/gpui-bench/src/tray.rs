@@ -7,25 +7,27 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
+
+use crate::actions::APP_NAME;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
-    Show,
-    Hide,
     OpenChild,
     CheckUpdates,
     ToggleHideFromDock,
     Quit,
     Clicked,
+    /// The "Hide/Show Battle GPUI" item and the global hotkey.
     ToggleVisibility,
 }
 
 /// Keeps the icon alive (dropping it removes the icon) and the items and images that change.
 pub struct Tray {
     icon: TrayIcon,
-    open_child_item: MenuItem,
+    /// "Hide Battle GPUI" while the window is shown, "Show Battle GPUI" while hidden.
+    toggle_item: MenuItem,
     hide_item: CheckMenuItem,
     normal: Icon,
     busy: Icon,
@@ -36,8 +38,9 @@ pub struct Tray {
 impl Global for Tray {}
 
 impl Tray {
-    pub fn set_open_child_label(&self, label: &str) {
-        self.open_child_item.set_text(label);
+    pub fn set_hidden(&self, hidden: bool) {
+        let verb = if hidden { "Show" } else { "Hide" };
+        self.toggle_item.set_text(format!("{verb} {APP_NAME}"));
     }
 
     pub fn set_hide_from_dock(&self, hidden: bool) {
@@ -140,10 +143,9 @@ pub fn create(
     sender: async_channel::Sender<TrayCommand>,
     hide_from_dock: bool,
 ) -> Result<Tray, String> {
-    let show = MenuItem::with_id("show", "Show", true, None);
-    let hide = MenuItem::with_id("hide", "Hide", true, None);
-    let open_child = MenuItem::with_id("open-child", "Open child", true, None);
-    let updates = MenuItem::with_id("check-updates", "Check for updates", true, None);
+    let toggle = MenuItem::with_id("toggle", format!("Hide {APP_NAME}"), true, None);
+    let open_child = MenuItem::with_id("open-child", "Open Window", true, None);
+    let updates = MenuItem::with_id("check-updates", "Check for Updates\u{2026}", true, None);
     let hide_item = CheckMenuItem::with_id(
         "hide-from-dock",
         "Hide from Dock",
@@ -151,11 +153,10 @@ pub fn create(
         hide_from_dock,
         None,
     );
-    let quit = MenuItem::with_id("quit", "Quit", true, None);
+    let quit = MenuItem::with_id("quit", format!("Quit {APP_NAME}"), true, None);
     let menu = Menu::new();
     menu.append_items(&[
-        &show,
-        &hide,
+        &toggle,
         &open_child,
         &updates,
         &hide_item,
@@ -167,8 +168,7 @@ pub fn create(
     let menu_sender = sender.clone();
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
         let command = match event.id.0.as_str() {
-            "show" => TrayCommand::Show,
-            "hide" => TrayCommand::Hide,
+            "toggle" => TrayCommand::ToggleVisibility,
             "open-child" => TrayCommand::OpenChild,
             "check-updates" => TrayCommand::CheckUpdates,
             "hide-from-dock" => TrayCommand::ToggleHideFromDock,
@@ -196,7 +196,7 @@ pub fn create(
         .collect::<Result<Vec<_>, _>>()?;
     let builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("GPUI Bench");
+        .with_tooltip(APP_NAME);
     #[cfg(target_os = "macos")]
     let builder = builder.with_icon_templated(normal.clone());
     #[cfg(not(target_os = "macos"))]
@@ -204,7 +204,7 @@ pub fn create(
     let icon = builder.build().map_err(|error| error.to_string())?;
     Ok(Tray {
         icon,
-        open_child_item: open_child,
+        toggle_item: toggle,
         hide_item,
         normal,
         busy,
@@ -216,7 +216,7 @@ pub fn create(
 pub const UNKNOWN: u8 = 255;
 const FRAME_INTERVAL: Duration = Duration::from_millis(100);
 const BADGE_HOLD: Duration = Duration::from_secs(2);
-const TOOLTIP: &str = "GPUI Bench";
+const TOOLTIP: &str = APP_NAME;
 
 /// Tray feedback for long work (DB write, HTTP fetch, file load). While work runs the icon plays
 /// the animation at 10 fps and shows the progress as title text and in the tooltip. When the
@@ -282,7 +282,7 @@ pub fn end_work(cx: &mut App) {
     state.badge_until = Some(Instant::now() + BADGE_HOLD);
     if let Some(tray) = cx.try_global::<Tray>() {
         tray.set_busy(true);
-        tray.set_text(None, "GPUI Bench: done");
+        tray.set_text(None, &format!("{APP_NAME}: done"));
     }
 }
 
