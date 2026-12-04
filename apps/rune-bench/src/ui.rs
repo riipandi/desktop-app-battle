@@ -4,17 +4,15 @@
 use std::borrow::Cow;
 
 use rune::{
-    Align, Color, ColorScheme, Cx, El, Family, FileDialogOptions, SystemMaterial, TextStyle, Tx,
-    col, el, row, text, text_input,
+    Align, Color, Cx, El, Family, FileDialogOptions, SystemMaterial, TextStyle, Tx, col, el, row,
+    text, text_input,
 };
-use rune_kit::{
-    Cell as GridCell, Kit, Sidebar, SidebarRow, SortDir, Table, TableColumn, TableStyle,
-};
+use rune_kit::{Cell as GridCell, Sidebar, SidebarRow, SortDir, Table, TableColumn, TableStyle};
 
 use crate::app::{CHILD_BAR_H, ErrorKind, MAX_CHILDREN, State, TITLEBAR_H, search_changed};
 use crate::db::Row;
 use crate::router::Route;
-use crate::theme::{Tokens, tokens};
+use crate::theme::{self, Theme, Tokens};
 
 // ---- formatting (design.md "Formatting") --------------------------------------------------
 
@@ -42,12 +40,9 @@ pub fn fmt_duration(ms: f64) -> String {
 
 // ---- small building blocks ----------------------------------------------------------------
 
-pub(crate) fn dark_for(s: &State, cx: &Cx<State>) -> bool {
-    match s.scheme {
-        ColorScheme::Dark => true,
-        ColorScheme::Light => false,
-        _ => cx.system_dark(),
-    }
+/// The tokens this window paints with (View > Theme, a theme file, or the OS settings).
+pub(crate) fn theme_for(s: &State, cx: &Cx<State>) -> Theme {
+    s.resolve_theme(cx.system_dark(), cx.system_increased_contrast())
 }
 
 fn font(t: &Tokens, z: f32, size: f32, weight: f32) -> TextStyle {
@@ -145,8 +140,7 @@ pub fn sort_order(rows: &[Row], column: &str, dir: SortDir) -> Vec<u32> {
 
 /// The data grid: Rune-kit's `Table` (sticky header, sort, resizable columns, virtualized rows,
 /// keyboard navigation, selection) over the loaded rows; 80 / 240 / 140 / 110 / flexible columns.
-fn grid(s: &State, dark: bool, z: f32) -> El {
-    let t = tokens(dark);
+fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     let body = TextStyle::new(t.font_md * z, 400.0);
     let style = TableStyle {
         row_height: t.row_height * z,
@@ -162,7 +156,7 @@ fn grid(s: &State, dark: bool, z: f32) -> El {
         selected: t.selection,
         stripe: t.surface,
     };
-    let kit = Kit::neutral(dark);
+    let kit = theme::kit(t, accent);
     Table::new(
         |s: &State| &s.table,
         |s: &mut State| &mut s.table,
@@ -479,16 +473,11 @@ fn status_bar(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Follows the system appearance (the view re-runs when it flips) unless the View menu forced
     // light or dark.
-    let system_dark = cx.system_dark();
-    s.seen_dark.set(system_dark);
-    let dark = match s.scheme {
-        ColorScheme::Dark => true,
-        ColorScheme::Light => false,
-        _ => system_dark,
-    };
+    s.seen_dark.set(cx.system_dark());
     let z = s.zoom;
-    let t = tokens(dark);
-    let accent = cx.accent();
+    let theme = theme_for(s, cx);
+    let t = &*theme;
+    let accent = t.accent_or(cx.accent());
     let insets = cx.chrome_insets();
     let custom_bar = insets.height > 0.0;
 
@@ -533,9 +522,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(sidebar(s, t, dark))
+        .child(sidebar(s, t, accent))
         .child(el().w(1.0).h_full().fill(t.border))
-        .child(page(s, t, accent, z, dark));
+        .child(page(s, t, accent, z));
     root.child(body)
         // A trackpad swipe arrives as horizontal scroll, a mouse back/forward button as a button.
         .on_wheel(swipe_nav)
@@ -567,8 +556,8 @@ fn swipe_nav(s: &mut State, e: rune::WheelEvent, tx: &mut Tx) -> bool {
 }
 
 /// The 200 px sidebar: Rune-kit's `Sidebar` with one row per route.
-fn sidebar(s: &State, t: &Tokens, dark: bool) -> El {
-    let kit = Kit::neutral(dark);
+fn sidebar(s: &State, t: &Tokens, accent: Color) -> El {
+    let kit = theme::kit(t, accent);
     let mut list = Sidebar::new()
         .label("Sections")
         .inset(8.0)
@@ -592,9 +581,9 @@ fn sidebar(s: &State, t: &Tokens, dark: bool) -> El {
 }
 
 /// The content of the current route.
-fn page(s: &State, t: &Tokens, accent: Color, z: f32, dark: bool) -> El {
+fn page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     match s.route() {
-        Route::Home => home_page(s, t, accent, z, dark),
+        Route::Home => home_page(s, t, accent, z),
         Route::Data => data_page(s, t, accent, z),
         Route::Files => placeholder(
             t,
@@ -619,7 +608,7 @@ fn page(s: &State, t: &Tokens, accent: Color, z: f32, dark: bool) -> El {
 }
 
 /// Home: the toolbar, the grid and the status bar.
-fn home_page(s: &State, t: &Tokens, accent: Color, z: f32, dark: bool) -> El {
+fn home_page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     let mut root = col().grow(1.0).min_w(0.0).min_h(0.0);
     root = root.child(toolbar(s, t, accent, z));
     if let Some(kind) = s.error {
@@ -630,7 +619,7 @@ fn home_page(s: &State, t: &Tokens, accent: Color, z: f32, dark: bool) -> El {
     } else if s.visible_len() == 0 && !s.applied_query.is_empty() {
         no_match(s, t, z)
     } else {
-        grid(s, dark, z)
+        grid(s, t, accent, z)
     };
     root.child(content).child(status_bar(s, t, accent, z))
 }
@@ -863,8 +852,9 @@ fn caption_button(t: &Tokens, accent: Color, key: &'static str, glyph: &str, nam
 }
 
 pub fn child_view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tokens(dark_for(s, cx));
-    let accent = cx.accent();
+    let theme = theme_for(s, cx);
+    let t = &*theme;
+    let accent = t.accent_or(cx.accent());
     let z = s.zoom;
     let n = cx
         .window_key()
@@ -940,7 +930,8 @@ pub fn child_view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub fn fonts_view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tokens(dark_for(s, cx));
+    let theme = theme_for(s, cx);
+    let t = &*theme;
     let z = s.zoom;
     let families: [(&str, Family); 4] = [
         ("Allo", Family::Named("Allo")),
@@ -980,8 +971,9 @@ pub fn fonts_view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub fn settings_view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tokens(dark_for(s, cx));
-    let accent = cx.accent();
+    let theme = theme_for(s, cx);
+    let t = &*theme;
+    let accent = t.accent_or(cx.accent());
     let z = s.zoom;
     let db = s
         .db_path()

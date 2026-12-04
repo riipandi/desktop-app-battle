@@ -11,8 +11,8 @@ use rune::{
 use crate::app::{State, window_on_key};
 use crate::bench;
 use crate::platform;
-use crate::theme::{Tokens, tokens};
-use crate::ui::{button, dark_for, label, muted, title};
+use crate::theme::Tokens;
+use crate::ui::{button, label, muted, theme_for, title};
 
 pub const TITLE: &str = "About Battle Rune";
 const SIZE: (f32, f32) = (380.0, 560.0);
@@ -110,8 +110,9 @@ fn link(
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tokens(dark_for(s, cx));
-    body(s, t, cx.accent(), s.zoom)
+    let theme = theme_for(s, cx);
+    let t = &*theme;
+    body(s, t, t.accent_or(cx.accent()), s.zoom)
         .w_full()
         .h_full()
         .fill(t.background)

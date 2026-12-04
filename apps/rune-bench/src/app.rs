@@ -16,6 +16,7 @@ use crate::bench::{self, Run};
 use crate::db::{self, Row};
 use crate::keymap;
 use crate::router::{Route, Router};
+use crate::theme::{self, Theme, ThemeChoice};
 use crate::ui::sort_order;
 use crate::ui::{fmt_count, fmt_duration};
 use crate::{http, update};
@@ -127,6 +128,13 @@ pub struct State {
     /// The row Return or a double click opened in a child window.
     pub detail: Option<Row>,
     pub scheme: ColorScheme,
+    /// View > Theme: which tokens the views use. `file_theme` (from `--theme-file`) wins until a
+    /// menu item picks one.
+    pub theme: ThemeChoice,
+    pub file_theme: Option<Theme>,
+    /// Bumped on every theme change: the views of every window read the state, so each one
+    /// redraws, and `theme-switch` waits for them.
+    pub theme_gen: u64,
     /// The appearance the last view run saw (views cannot write state, hence the `Cell`).
     pub seen_dark: Cell<bool>,
     pub zoom: f32,
@@ -210,6 +218,9 @@ impl State {
             beat: 0,
             detail: None,
             scheme: ColorScheme::System,
+            theme: ThemeChoice::System,
+            file_theme: None,
+            theme_gen: 0,
             seen_dark: Cell::new(false),
             zoom: 1.0,
             recent: Vec::new(),
@@ -811,7 +822,14 @@ impl State {
         let presented_key = key.clone();
         let presented_handle = self.handle.clone();
         let requested = Instant::now();
+        let encoded_key = key.clone();
+        spec = spec.on_frame_encoded(move |f| bench::wmark_encoded(&encoded_key, f));
         spec = spec.on_frame_presented(move |p| {
+            if bench::wmark_presented(&presented_key, p)
+                && let Some(handle) = &presented_handle
+            {
+                handle.wake();
+            }
             if let Some(at) = p.presented_at()
                 && bench::child_presented(&presented_key, at)
                 && let Some(handle) = &presented_handle
@@ -875,6 +893,9 @@ impl State {
     // ---- appearance, zoom, menu actions --------------------------------------------------
 
     pub fn dark_now(&self) -> bool {
+        if let Some(t) = &self.file_theme {
+            return t.dark;
+        }
         match self.scheme {
             ColorScheme::Dark => true,
             ColorScheme::Light => false,
@@ -882,13 +903,47 @@ impl State {
         }
     }
 
-    pub fn toggle_dark(&mut self, tx: &mut Tx) {
-        self.scheme = if self.dark_now() {
-            ColorScheme::Light
-        } else {
-            ColorScheme::Dark
+    /// The tokens the views paint with right now. System follows the OS appearance, and the OS
+    /// "Increase contrast" setting selects the high contrast tokens.
+    pub fn resolve_theme(&self, system_dark: bool, increased_contrast: bool) -> Theme {
+        if let Some(t) = &self.file_theme {
+            return t.clone();
+        }
+        let choice = match self.theme {
+            ThemeChoice::System if increased_contrast => ThemeChoice::HighContrast,
+            other => other,
         };
-        // Native chrome (title bars, menus) follows too.
+        theme::builtin(choice, system_dark)
+    }
+
+    pub fn toggle_dark(&mut self, tx: &mut Tx) {
+        let next = if self.dark_now() {
+            ThemeChoice::Light
+        } else {
+            ThemeChoice::Dark
+        };
+        self.set_theme(next, tx);
+    }
+
+    /// View > Theme: switch the tokens of every window and the native chrome with them.
+    pub fn set_theme(&mut self, choice: ThemeChoice, tx: &mut Tx) {
+        self.theme = choice;
+        self.file_theme = None;
+        self.scheme = choice.scheme();
+        self.theme_gen += 1;
+        tx.set_color_scheme(self.scheme);
+    }
+
+    /// A theme file was read (or read again after a change): its tokens replace the built-in ones.
+    pub fn apply_file_theme(&mut self, tokens: Theme, tx: &mut Tx) {
+        self.scheme = if tokens.dark {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        };
+        bench::theme_applied(&tokens);
+        self.file_theme = Some(tokens);
+        self.theme_gen += 1;
         tx.set_color_scheme(self.scheme);
     }
 
@@ -1080,12 +1135,18 @@ impl State {
 
     fn menu_signature(&self) -> String {
         format!(
-            "{}|{}|{}|{:?}",
+            "{}|{}|{}|{:?}|{:?}",
             self.dark_now(),
             self.writing,
             self.hide_dock,
-            self.recent
+            self.recent,
+            self.menu_theme()
         )
+    }
+
+    /// The checked View > Theme item; none while a theme file is in use.
+    fn menu_theme(&self) -> Option<ThemeChoice> {
+        self.file_theme.is_none().then_some(self.theme)
     }
 
     /// Rebuilds the native menu when something it shows changed (checkmark, enabled state,
@@ -1102,6 +1163,7 @@ impl State {
                 self.writing,
                 self.hide_dock,
                 &self.recent,
+                self.menu_theme(),
             ));
         }
     }
@@ -1138,6 +1200,7 @@ pub fn menu_items(
     writing: bool,
     hide_dock: bool,
     recent: &[String],
+    theme: Option<ThemeChoice>,
 ) -> Vec<MenuItem<State>> {
     let mac = cfg!(target_os = "macos");
     let app_menu = |item: MenuItem<State>, other: &str| if mac { item } else { item.menu(other) };
@@ -1202,6 +1265,15 @@ pub fn menu_items(
             .checked(dark)
             .menu("View"),
     );
+    // Rune's menu items have a checkmark but no radio style: the checked one is the current theme.
+    let themes = ThemeChoice::ALL.map(|choice| {
+        MenuItem::with_action(choice.title(), move |s: &mut State, tx: &mut Tx| {
+            s.set_theme(choice, tx)
+        })
+        .id(choice.id())
+        .checked(theme == Some(choice))
+    });
+    items.push(MenuItem::submenu("Theme", themes).id("theme").menu("View"));
     items.push(menu_action("Show Fonts Window", "show_fonts").menu("View"));
     if mac {
         items.push(

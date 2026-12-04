@@ -10,6 +10,7 @@ use rune::{AppSpec, ColorScheme, Env, Key, KeyEvent, Mods, Runtime, Tx};
 use crate::app::{self, Config, State};
 use crate::db;
 use crate::keymap;
+use crate::theme::{self, ThemeChoice};
 
 const WORDS: [&str; 10] = [
     "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet",
@@ -385,10 +386,111 @@ fn default_bindings_parse_and_keymap_file_overrides() {
 
 #[test]
 fn menu_reflects_state() {
-    let items = app::menu_items(true, true, true, &["Load from DB".into()]);
+    let items = app::menu_items(
+        true,
+        true,
+        true,
+        &["Load from DB".into()],
+        Some(ThemeChoice::Dark),
+    );
     assert!(items.len() > 10);
     // Building the menu twice (as the runtime rebuild does) must be valid.
-    let _ = app::menu_items(false, false, false, &[]);
+    let _ = app::menu_items(false, false, false, &[], None);
+}
+
+// ---- themes -------------------------------------------------------------------------------
+
+/// The fill of every drawn instance, in paint order: what a theme changes.
+fn fills(rt: &Runtime<State>) -> Vec<[u32; 4]> {
+    rt.instances
+        .iter()
+        .map(|i| i.fill.map(f32::to_bits))
+        .collect()
+}
+
+#[test]
+fn view_theme_picks_the_tokens_and_the_native_scheme() {
+    let mut s = State::new(Arc::default(), None);
+    let mut tx = Tx::default();
+    assert!(s.resolve_theme(true, false).dark);
+    assert!(!s.resolve_theme(false, false).dark);
+    // System plus the OS "Increase contrast" setting selects the high contrast tokens.
+    assert_eq!(
+        s.resolve_theme(false, true).background,
+        ThemeChoice::HighContrast.tokens().background
+    );
+    s.set_theme(ThemeChoice::Light, &mut tx);
+    assert_eq!(
+        (s.scheme, s.resolve_theme(true, false).dark),
+        (ColorScheme::Light, false)
+    );
+    s.set_theme(ThemeChoice::HighContrast, &mut tx);
+    assert_eq!(s.scheme, ColorScheme::Dark);
+    assert_eq!(
+        s.resolve_theme(false, false).accent,
+        rune::color::hex("#FFD60A")
+    );
+    // The explicit choice wins over the OS contrast setting.
+    s.set_theme(ThemeChoice::Dark, &mut tx);
+    assert!(s.resolve_theme(false, true).dark);
+    assert_eq!(s.theme_gen, 3);
+}
+
+#[test]
+fn a_theme_file_replaces_the_tokens_until_a_menu_item_picks_one() {
+    let mut s = State::new(Arc::default(), None);
+    let mut tx = Tx::default();
+    let file = Arc::new(theme::parse(theme::HIGH_CONTRAST).expect("high contrast"));
+    s.apply_file_theme(file.clone(), &mut tx);
+    assert!(Arc::ptr_eq(&s.resolve_theme(false, false), &file));
+    assert!(s.dark_now());
+    // A later reload replaces it again; the menu shows no checked item meanwhile.
+    s.apply_file_theme(file, &mut tx);
+    assert_eq!(s.theme_gen, 2);
+    s.set_theme(ThemeChoice::Light, &mut tx);
+    assert!(s.file_theme.is_none());
+    assert!(!s.resolve_theme(true, false).dark);
+}
+
+#[test]
+fn every_window_repaints_with_the_new_theme() {
+    // A runtime switched to high contrast paints exactly like one that started there.
+    let mut switched = headless(None);
+    click(&mut switched, "open-child");
+    let before = fills(&switched);
+    switched
+        .state
+        .set_theme(ThemeChoice::HighContrast, &mut Tx::default());
+    switched.invalidate();
+    switched.frame(DT);
+    switched.frame(DT);
+    assert!(fills(&switched) != before, "the main window repaints");
+    let mut started = headless(None);
+    started
+        .state
+        .set_theme(ThemeChoice::HighContrast, &mut Tx::default());
+    started.invalidate();
+    started.frame(DT);
+    started.frame(DT);
+    let background = ThemeChoice::HighContrast.tokens().background;
+    let has_background = |rt: &Runtime<State>| {
+        rt.instances
+            .iter()
+            .any(|i| i.fill == [background.r, background.g, background.b, background.a])
+    };
+    assert!(has_background(&switched) && has_background(&started));
+    // The child window reads the same state.
+    click(&mut started, "open-child");
+    let child_has_background = |rt: &mut Runtime<State>| {
+        rt.with_window("child-0", |child| {
+            child.frame(DT);
+            child.instances.iter().any(|i| {
+                i.fill[3] > 0.0 && i.fill[..3] == [background.r, background.g, background.b]
+            })
+        })
+    };
+    assert_eq!(child_has_background(&mut started), Some(true));
+    assert_eq!(child_has_background(&mut switched), Some(true));
 }
 
 // ---- scenario output schema ---------------------------------------------------------------

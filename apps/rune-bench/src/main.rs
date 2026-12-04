@@ -12,6 +12,7 @@ mod router;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod theme_file;
 mod tray;
 mod ui;
 mod update;
@@ -48,7 +49,8 @@ struct Cli {
     /// frame and keeps running (used for screenshots).
     dev_open_windows: bool,
     state: Option<String>,
-    theme: Option<rune::ColorScheme>,
+    theme: Option<theme::ThemeChoice>,
+    theme_file: Option<PathBuf>,
 }
 
 fn parse_cli() -> Result<Cli, String> {
@@ -60,6 +62,7 @@ fn parse_cli() -> Result<Cli, String> {
         dev_open_windows: false,
         state: None,
         theme: None,
+        theme_file: None,
     };
     for arg in std::env::args().skip(1) {
         let (flag, value) = match arg.split_once('=') {
@@ -85,11 +88,12 @@ fn parse_cli() -> Result<Cli, String> {
             }
             "--theme" => {
                 cli.theme = Some(match need(value)?.as_str() {
-                    "light" => rune::ColorScheme::Light,
-                    "dark" => rune::ColorScheme::Dark,
+                    "light" => theme::ThemeChoice::Light,
+                    "dark" => theme::ThemeChoice::Dark,
                     other => return Err(format!("--theme needs light or dark (got '{other}')")),
                 });
             }
+            "--theme-file" => cli.theme_file = Some(PathBuf::from(need(value)?)),
             "--route" => {
                 let path = need(value)?;
                 cli.config.route = router::Route::parse(&path)
@@ -103,7 +107,7 @@ fn parse_cli() -> Result<Cli, String> {
                 cli.scenario = Some(Scenario::parse(&name).ok_or_else(|| {
                     format!(
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
-                         db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes)"
+                         db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch)"
                     )
                 })?);
             }
@@ -200,6 +204,18 @@ fn main() -> ExitCode {
         state: cli.state.clone(),
     };
     let theme = cli.theme;
+    let theme_file = cli.theme_file;
+    // A theme file that does not parse stops the start with the reason, like a bad flag.
+    let file_tokens = match &theme_file {
+        Some(path) => match theme_file::load(path) {
+            Ok(tokens) => Some(std::sync::Arc::new(tokens)),
+            Err(e) => {
+                eprintln!("rune-bench: --theme-file {}: {e}", path.display());
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
 
     let spec = AppSpec::<State> {
         fonts: if cli.embedded_fonts {
@@ -236,8 +252,14 @@ fn main() -> ExitCode {
         // Custom 40 px bar; macOS keeps and centres its traffic lights in it.
         application.titlebar(rune::Titlebar::new(app::TITLEBAR_H))
     };
-    if let Some(theme) = theme {
-        application = application.color_scheme(theme);
+    if let Some(tokens) = &file_tokens {
+        application = application.color_scheme(if tokens.dark {
+            rune::ColorScheme::Dark
+        } else {
+            rune::ColorScheme::Light
+        });
+    } else if let Some(theme) = theme {
+        application = application.color_scheme(theme.scheme());
     }
     if config.tray_only {
         // macOS: start with the accessory activation policy (no Dock icon, not in Cmd+Tab).
@@ -245,7 +267,13 @@ fn main() -> ExitCode {
     }
     let handle = application.handle();
 
-    for item in app::menu_items(false, false, config.tray_only, &[]) {
+    for item in app::menu_items(
+        false,
+        false,
+        config.tray_only,
+        &[],
+        Some(theme::ThemeChoice::System),
+    ) {
         application = application.menu_item(item);
     }
 
@@ -259,8 +287,16 @@ fn main() -> ExitCode {
     application
         .init(move || {
             let mut state = State::new(init_cfg, Some(init_handle));
-            if let Some(theme) = theme {
-                state.scheme = theme;
+            if let Some(tokens) = file_tokens.clone() {
+                state.scheme = if tokens.dark {
+                    rune::ColorScheme::Dark
+                } else {
+                    rune::ColorScheme::Light
+                };
+                state.file_theme = Some(tokens);
+            } else if let Some(theme) = theme {
+                state.theme = theme;
+                state.scheme = theme.scheme();
             }
             state
         })
@@ -298,6 +334,11 @@ fn main() -> ExitCode {
                 }
             });
             register_global_hotkey(&handle);
+            if let Some(path) = &theme_file
+                && let Err(e) = theme_file::watch(path.clone(), handle.clone())
+            {
+                eprintln!("rune-bench: cannot watch {}: {e}", path.display());
+            }
             tray::create(handle, tray_only);
         })
         .run();

@@ -949,10 +949,9 @@ tests and by the `routes` scenario; a physical swipe, mouse button and Cmd+[ pre
 - Model: `Route` enum (Home, Data, Files, Editor, Settings, About, `Item(id)`) with `parse` and
   `path`, and `Router` (history `Vec` plus index; a new visit drops forward entries), the same
   semantics as the other two apps. `--route=<path>` sets the start route (unknown path: exit 2).
-- Sidebar: the 200 px column uses Rune-kit's `Sidebar` and `SidebarRow` (`rune-kit/src/shell/
-  sidebar.rs`), one row per route, `Kit::neutral(dark)` colors (the kit does not take the app's
-  tokens, so selection and hover colors are the kit's). Files and Editor are placeholders with a
-  disabled action until items 16 and 3 give them content.
+- Sidebar: the 200 px column uses Rune-kit's `Sidebar` and `SidebarRow`
+  (`rune-kit/src/shell/ sidebar.rs`), one row per route, colored from the theme tokens (see Themes).
+  Files and Editor are placeholders with a disabled action until items 16 and 3 give them content.
 - Back and forward: `cmd+[` and `cmd+]` are `nav_back` and `nav_forward` in the keymap (rebindable
   with `--keymap`), handled by the main window's `on_key` after a focused field passes the key up.
   Rune has no swipe-gesture event for the page: the root `El::on_wheel` accumulates horizontal
@@ -977,6 +976,54 @@ tests and by the `routes` scenario; a physical swipe, mouse button and Cmd+[ pre
   not yet checked against a longer run). These are not benchmark results.
 - Side effect: next to the sidebar the Home content is 823 px wide at 1024, so the toolbar wraps
   onto a second row.
+
+## Themes
+
+Verdict: **partial.** Runtime-swappable tokens, View > Theme, a theme file with reload, the system
+accent and the OS contrast setting all work in the app. The pieces Rune supplies are the accent
+(`Cx::accent`), the contrast flag (`Cx::system_increased_contrast`) and `Tx::set_color_scheme`; the
+token model, the file loader and the watcher are app code. Rune ships no theme system for apps
+(`rune-kit` takes a `Kit`, not design tokens), so the app maps its tokens onto one.
+
+- Tokens: `theme.rs` parses `assets/themes/{light,dark,high-contrast}.json` (embedded) and any
+  `--theme-file` into `Tokens` behind an `Arc` (`Theme`). `State` holds `theme: ThemeChoice`,
+  `file_theme: Option<Theme>` and `theme_gen`; every view calls `theme_for(s, cx)`, so a change of
+  state repaints the main window and all children (`SharedWindowSpec` windows read the same state).
+  A broken file is an error (exit 2 at start, a stderr line and the previous tokens on reload),
+  never a panic.
+- View > Theme: a `Theme` submenu with System, Light, Dark, High Contrast. Rune's `MenuItem` has a
+  checkmark but no radio style, so the checked item is the current choice (none is checked while a
+  theme file is active). `set_theme` also calls `Tx::set_color_scheme` so the native chrome
+  follows light or dark (High Contrast is dark). "Toggle Dark Mode" and Cmd+K Cmd+T now go through
+  the same path.
+- System accent: tokens with `accent: "system"` use `Cx::accent()`, which Rune reads from
+  `NSColor.controlAccentColor`, "kept up to date while a window is open" (`platform/accent.rs`), so
+  there is no polling in the app. High Contrast has a fixed accent. A live change in System
+  Settings was not made by hand (KI-073).
+- Increase Contrast: with System selected, `Cx::system_increased_contrast()` selects the High
+  Contrast tokens (tested with `resolve_theme(_, true)`); an explicit choice wins. Not toggled by
+  hand (KI-073).
+- Sidebar and grid: `theme::kit(tokens, accent)` fills the fields of `Kit::neutral` that the
+  sidebar and `Table` read (page, layers, text, icon, border, hover, pressed as the selection
+  fill, danger, type size), so rune-kit widgets follow the tokens without per-widget overrides.
+  Controls built by the app read the tokens directly.
+- `--theme-file`: `theme_file.rs` watches the file's directory with `notify` (FSEvents) and posts
+  the parsed tokens with `AppHandle::update`. Rune has no file watcher of its own. A half-written
+  file fails to parse and is skipped; the next event retries.
+- Native menus and title bars follow light or dark only, not the tokens (a Rune and macOS limit).
+- `theme-switch` scenario: opens the five children one at a time, then 20 switches (light and dark
+  alternating) through `State::set_theme`, each timed to the last of the six windows presenting a
+  frame drawn after the change (per-window `FrameEncoded` and `FramePresented` hooks keyed by
+  window), then `file_load_ms` (read and parse) and `file_visible_ms` (rewrite, watcher, repaint).
+  Event driven, so `frame_ms_*` are null (KI-004). Single runs on the dev machine (60 Hz, shared
+  with other builds): switch p50 about 39.6 ms (2.4 frames, nearly constant because the trigger
+  and the display refresh stay in phase), file load 0.3 ms, file visible 30 to 50 ms. These are
+  not benchmark results.
+- Covered windows: Rune does not draw a window another window covers, so a scenario that waits for
+  presented frames stalls until it is uncovered (3 of 12 local runs sat idle for 16 to 20 s while
+  other apps were in front; one of them hit the 90 s limit). This also explains the failed first
+  `routes` run noted under Routing: `fail()` printed its JSON to stdout and exited 1 with nothing on
+  stderr. `fail` now also writes the message to stderr (KI-074).
 
 ## Hot reload
 
@@ -1120,6 +1167,23 @@ history; the other agents were compiling at the same time on this machine.
   - A failed first `bench-scenario.sh rune routes` run (status 1, empty stderr) did not repeat
     in a second run or by hand; cause unknown.
   - AI-assistant fit: 0 invented APIs; all calls were read from source first.
+- **Themes (batch B, item 17).**
+  - Looking for a theme system (about 10 min): none for apps; `Kit` is the token schema of
+    `rune-kit` and `Kit::neutral` is the only built-in. All fields are public, so overriding about
+    30 of them from the app's tokens was the whole integration (`theme::kit`).
+  - Build (about 1.5 h, one cargo build of 3.5 min to add `notify`): the refactor from a static
+    `tokens(dark)` to an `Arc` in state compiled on the first try. `Cx::accent`,
+    `system_increased_contrast` and `set_color_scheme` were found by grepping `cx.rs`, not from the
+    README.
+  - `theme-switch` (about 1 h): per-window "shown" marks needed `SharedWindowSpec::on_frame_encoded`
+    and `on_frame_presented`, which exist, so the timing is the same method for six windows.
+  - A headless test mutated `rt.state` and saw no repaint until `Runtime::invalidate()` (found in
+    `runtime/frame.rs`); direct state writes outside a handler do not mark the state dirty.
+  - Lost about 25 min to runs that stalled: the window was covered by another app and Rune does not
+    draw covered windows (KI-074). It also explains the failed first `routes` run (KI-069 area):
+    `fail()` wrote only to stdout.
+  - AI-assistant fit: 0 invented APIs; 1 self-inflicted bug (a helper script opened a file for
+    writing before reading it and emptied `rune.md`; restored from the git index).
 
 ## Next steps
 

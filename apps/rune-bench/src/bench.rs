@@ -19,8 +19,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rune::{FrameEncoded, FrameOutcome, FramePresented, Key, KeyEvent, Mods, Tx};
@@ -28,6 +30,7 @@ use serde_json::{Map, Value, json};
 
 use crate::app::{MAX_CHILDREN, ROW_H, State};
 use crate::router::Route;
+use crate::theme::Tokens;
 use crate::update;
 
 /// Version of `docs/scenario-schema.md` this output follows.
@@ -49,10 +52,11 @@ pub enum Scenario {
     TableResize,
     TrayAnim,
     Routes,
+    ThemeSwitch,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 14] = [
+    pub const ALL: [Scenario; 15] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -67,6 +71,7 @@ impl Scenario {
         Scenario::TableResize,
         Scenario::TrayAnim,
         Scenario::Routes,
+        Scenario::ThemeSwitch,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -89,6 +94,7 @@ impl Scenario {
             Scenario::TableResize => "table-resize",
             Scenario::TrayAnim => "tray-anim",
             Scenario::Routes => "routes",
+            Scenario::ThemeSwitch => "theme-switch",
         }
     }
 
@@ -97,7 +103,11 @@ impl Scenario {
     fn event_driven(self) -> bool {
         matches!(
             self,
-            Scenario::Idle | Scenario::DbSearch | Scenario::TrayAnim | Scenario::Routes
+            Scenario::Idle
+                | Scenario::DbSearch
+                | Scenario::TrayAnim
+                | Scenario::Routes
+                | Scenario::ThemeSwitch
         )
     }
 
@@ -159,6 +169,14 @@ impl Scenario {
                  State::navigate (what a sidebar click runs) and ends at the presented timestamp \
                  of the first frame drawn after it; the next one starts when that frame was \
                  presented; Home restores its scroll one frame later (not timed)"
+            }
+            Scenario::ThemeSwitch => {
+                "event driven, no heartbeat, so frame_ms_* are null: a switch calls \
+                 State::set_theme (what the View > Theme items run) and ends at the last of the \
+                 six windows (main and five children, each one's own presented timestamp of the \
+                 first frame drawn after the change); the next starts after that. file_visible_ms \
+                 starts at the write to disk and includes the notify watcher's latency; the \
+                 children open one at a time first and are not timed"
             }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
@@ -268,6 +286,7 @@ fn rec_start(continuous: bool) {
 
 /// Called from `App::on_frame_encoded`.
 pub fn on_encoded(f: &FrameEncoded) {
+    wmark_encoded("main", f);
     ENCODED.with(|c| c.set(c.get() + 1));
     REC.with(|r| {
         let mut r = r.borrow_mut();
@@ -294,6 +313,7 @@ pub fn on_encoded(f: &FrameEncoded) {
 /// the screen (an event-driven scenario needs a poll then, because nothing else would run one).
 pub fn on_presented(p: &FramePresented) -> bool {
     let at = p.presented_at();
+    let window_marked = wmark_presented("main", p);
     REC.with(|r| {
         let mut r = r.borrow_mut();
         if let (true, Some(at)) = (r.active, at)
@@ -313,7 +333,7 @@ pub fn on_presented(p: &FramePresented) -> bool {
             m.visible_at = at.or(m.encoded_at);
             return true;
         }
-        false
+        window_marked
     })
 }
 
@@ -505,6 +525,10 @@ pub struct Run {
     nav_started: Option<Instant>,
     cold_ms: Vec<f64>,
     warm_ms: Vec<f64>,
+    // theme-switch
+    theme_stage: ThemeStage,
+    theme_ms: Vec<f64>,
+    theme_file: Option<ThemeFile>,
     /// The scenario changed state in this step: ask for a frame.
     dirty: bool,
 }
@@ -565,6 +589,9 @@ impl Run {
             nav_started: None,
             cold_ms: Vec::new(),
             warm_ms: Vec::new(),
+            theme_stage: ThemeStage::Opening,
+            theme_ms: Vec::new(),
+            theme_file: None,
             dirty: false,
         }
     }
@@ -633,7 +660,7 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
             s.start_load();
         }
         Scenario::TableResize => rec_start(true),
-        Scenario::Routes => rec_start(false),
+        Scenario::Routes | Scenario::ThemeSwitch => rec_start(false),
         Scenario::TrayAnim => {
             rec_start(false);
             run.tray_updates_start =
@@ -706,6 +733,8 @@ fn emit(scenario: Scenario, fields: Map<String, Value>, tx: &mut Tx) {
 }
 
 fn fail(run: &Run, message: &str) -> ! {
+    // Also on stderr: the JSON line alone leaves an empty errors log (KI-069).
+    eprintln!("rune-bench: {}: {message}", run.scenario.name());
     println!(
         "{}",
         json!({"scenario": run.scenario.name(), "key": "rune", "schema": SCHEMA, "error": message})
@@ -767,6 +796,7 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         }
         Scenario::Multiwindow => multiwindow_step(s, tx, run),
         Scenario::Routes => routes_step(s, tx, run),
+        Scenario::ThemeSwitch => theme_switch_step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
             let t = run.started.elapsed().as_secs_f32().min(1.0);
@@ -1124,6 +1154,258 @@ fn search_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         Phase::Settle | Phase::Running => {}
     }
     false
+}
+
+// ---- per-window marks (theme-switch) ----------------------------------------------------------
+
+/// "The state changed, tell me when this window shows it", one per window key. The main window
+/// reports through `App::on_frame_encoded` and `on_frame_presented`, each child through its own
+/// `SharedWindowSpec` hooks (which are `Send`), hence the mutex.
+#[derive(Clone, Copy, Default)]
+struct WinMark {
+    armed: bool,
+    seq: Option<u64>,
+    encoded_at: Option<Instant>,
+    visible_at: Option<Instant>,
+}
+
+static WMARKS: Mutex<Option<HashMap<String, WinMark>>> = Mutex::new(None);
+
+fn wmarks<R>(f: impl FnOnce(&mut HashMap<String, WinMark>) -> R) -> R {
+    f(WMARKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new))
+}
+
+/// The windows a theme switch must reach: the main window and the five children.
+fn window_keys() -> Vec<String> {
+    std::iter::once("main".to_string())
+        .chain((0..MAX_CHILDREN).map(|n| format!("child-{n}")))
+        .collect()
+}
+
+/// The next drawn frame of each window shows the change that is being made right now.
+fn wmark_arm(keys: &[String]) {
+    wmarks(|m| {
+        for key in keys {
+            m.insert(
+                key.clone(),
+                WinMark {
+                    armed: true,
+                    ..WinMark::default()
+                },
+            );
+        }
+    });
+}
+
+fn wmark_clear() {
+    wmarks(HashMap::clear);
+}
+
+/// Called from a window's frame-encoded hook.
+pub fn wmark_encoded(key: &str, f: &FrameEncoded) {
+    if f.outcome() != FrameOutcome::Drawn {
+        return;
+    }
+    wmarks(|m| {
+        if let Some(w) = m.get_mut(key).filter(|w| w.armed) {
+            w.armed = false;
+            w.seq = Some(f.seq());
+            w.encoded_at = Some(f.at());
+        }
+    });
+}
+
+/// Called from a window's frame-presented hook. True when this frame completed the window's mark
+/// (the event-driven scenario needs a poll then).
+pub fn wmark_presented(key: &str, p: &FramePresented) -> bool {
+    wmarks(|m| match m.get_mut(key) {
+        Some(w) if w.seq == Some(p.seq()) && w.visible_at.is_none() => {
+            w.visible_at = p.presented_at().or(w.encoded_at);
+            true
+        }
+        _ => false,
+    })
+}
+
+/// When the last window showed the change, once every one has.
+fn wmark_done(keys: &[String]) -> Option<Instant> {
+    wmarks(|m| {
+        keys.iter()
+            .map(|k| m.get(k).and_then(|w| w.visible_at))
+            .collect::<Option<Vec<_>>>()
+            .and_then(|all| all.into_iter().max())
+    })
+}
+
+/// `theme-switch` rewrites its theme file with this accent and waits for it to be on screen.
+const THEME_FILE_ACCENT: &str = "#00C8FF";
+static THEME_FILE_WAIT: AtomicBool = AtomicBool::new(false);
+
+/// Called when a theme file's tokens were applied: the rewritten file of `theme-switch` arms the
+/// per-window marks, so the frame that shows it is the one timed.
+pub fn theme_applied(tokens: &Tokens) {
+    if THEME_FILE_WAIT.load(Ordering::Relaxed)
+        && tokens.accent == rune::color::hex(THEME_FILE_ACCENT)
+    {
+        THEME_FILE_WAIT.store(false, Ordering::Relaxed);
+        wmark_arm(&window_keys());
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThemeStage {
+    /// Opening the five children, one after another.
+    Opening,
+    Settling,
+    /// 20 switches between light and dark, each timed to every window.
+    Switching,
+    /// Reading a theme file, then rewriting it and waiting for the watcher.
+    File,
+}
+
+struct ThemeFile {
+    path: PathBuf,
+    load_ms: f64,
+    /// When the file was rewritten (the `file_visible_ms` start).
+    written_at: Option<Instant>,
+}
+
+const THEME_SWITCHES: usize = 20;
+const THEME_SETTLE: Duration = Duration::from_millis(500);
+const THEME_FILE_SETTLE: Duration = Duration::from_millis(200);
+/// Polls while nothing presents a frame (opening windows, waiting out a pause).
+const THEME_POLL: Duration = Duration::from_millis(5);
+
+/// theme-switch: open the five children, switch light and dark 20 times (each timed from the
+/// `set_theme` call to the last window's presented frame), then time reading a theme file and a
+/// rewrite of it seen through the watcher.
+fn theme_switch_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
+    let keys = window_keys();
+    match run.theme_stage {
+        ThemeStage::Opening => {
+            let key = format!("child-{}", run.child_idx);
+            match run.child_requested {
+                None => {
+                    child_presented_reset(&key);
+                    run.child_requested = Some(Instant::now());
+                    s.open_child(tx);
+                }
+                Some(_) if child_presented_at(&key).is_some() => {
+                    run.child_idx += 1;
+                    run.child_requested = None;
+                    if run.child_idx >= MAX_CHILDREN {
+                        run.theme_stage = ThemeStage::Settling;
+                        run.pause_until = Some(Instant::now() + THEME_SETTLE);
+                    }
+                }
+                Some(_) => {}
+            }
+            tx.wake_after(THEME_POLL);
+        }
+        ThemeStage::Settling => {
+            let until = run.pause_until.unwrap_or_else(Instant::now);
+            if Instant::now() < until {
+                tx.wake_after(THEME_POLL);
+            } else {
+                run.theme_stage = ThemeStage::Switching;
+                tx.wake_after(Duration::ZERO);
+            }
+        }
+        ThemeStage::Switching => {
+            if let Some(started) = run.nav_started {
+                let Some(at) = wmark_done(&keys) else {
+                    return false;
+                };
+                run.theme_ms.push(ms(at.saturating_duration_since(started)));
+                run.nav_started = None;
+            }
+            if run.theme_ms.len() >= THEME_SWITCHES {
+                wmark_clear();
+                run.theme_stage = ThemeStage::File;
+                tx.wake_after(Duration::ZERO);
+                return false;
+            }
+            wmark_arm(&keys);
+            run.nav_started = Some(Instant::now());
+            s.toggle_dark(tx);
+            run.dirty = true;
+        }
+        ThemeStage::File => return theme_file_step(s, tx, run, &keys),
+    }
+    false
+}
+
+fn theme_file_step(s: &mut State, tx: &mut Tx, run: &mut Run, keys: &[String]) -> bool {
+    let Some(file) = run.theme_file.as_mut() else {
+        // The cost of a theme file: read it and parse it into tokens.
+        let path =
+            std::env::temp_dir().join(format!("rune-bench-theme-{}.json", std::process::id()));
+        if let Err(e) = std::fs::write(&path, crate::theme::HIGH_CONTRAST) {
+            fail(run, &format!("cannot write {}: {e}", path.display()));
+        }
+        let started = Instant::now();
+        if let Err(e) = crate::theme_file::load(&path) {
+            fail(run, &format!("cannot read the theme file: {e}"));
+        }
+        let load_ms = ms(started.elapsed());
+        let Some(handle) = s.handle.clone() else {
+            fail(run, "no app handle for the theme file watcher");
+        };
+        if let Err(e) = crate::theme_file::watch(path.clone(), handle) {
+            fail(run, &format!("cannot watch the theme file: {e}"));
+        }
+        run.theme_file = Some(ThemeFile {
+            path,
+            load_ms,
+            written_at: None,
+        });
+        run.pause_until = Some(Instant::now() + THEME_FILE_SETTLE);
+        tx.wake_after(THEME_FILE_SETTLE);
+        return false;
+    };
+    let Some(written) = file.written_at else {
+        let until = run.pause_until.unwrap_or_else(Instant::now);
+        if Instant::now() < until {
+            tx.wake_after(until - Instant::now());
+            return false;
+        }
+        // Rewrite the file with another accent; the watcher's update arms the window marks.
+        THEME_FILE_WAIT.store(true, Ordering::Relaxed);
+        file.written_at = Some(Instant::now());
+        let changed = crate::theme::HIGH_CONTRAST.replace("#FFD60A", THEME_FILE_ACCENT);
+        if let Err(e) = std::fs::write(&file.path, changed) {
+            fail(run, &format!("cannot rewrite the theme file: {e}"));
+        }
+        return false;
+    };
+    let Some(at) = wmark_done(keys) else {
+        return false;
+    };
+    let _ = std::fs::remove_file(&file.path);
+    let mut f = rec_stop();
+    let mut each = std::mem::take(&mut run.theme_ms);
+    f.insert("windows".into(), json!(keys.len()));
+    f.insert("switches".into(), json!(each.len()));
+    f.insert(
+        "switch_visible_ms_p50".into(),
+        json!(round2(percentile(&each, 50.0))),
+    );
+    each.sort_by(f64::total_cmp);
+    f.insert(
+        "switch_visible_ms_max".into(),
+        json!(each.last().copied().unwrap_or(0.0)),
+    );
+    f.insert("switch_visible_ms_each".into(), json!(each));
+    f.insert("file_load_ms".into(), json!(file.load_ms));
+    f.insert(
+        "file_visible_ms".into(),
+        json!(ms(at.saturating_duration_since(written))),
+    );
+    emit(run.scenario, f, tx);
+    true
 }
 
 // ---- window ids and fixed UI states (screenshots) ----------------------------------------------
