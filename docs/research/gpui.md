@@ -1306,15 +1306,23 @@ responses mean "show the window"). The banner itself was not verified.
   (`UNUserNotificationCenter`, `request_auth`) needs a bundle: check it at the packaging stage.
   Windows and Linux are not wired (`notify-rust` supports them; nothing was built there).
 
-## Next steps (batch B, not done)
+## Next steps
 
-Items 5 (images window and the `images` scenario), 6 (accessibility, IME gaps beyond the editor
-test, the Fonts window mixed-script line), 7 (clipboard, drag and drop, dialogs, notifications) and
-the `images` fixture work are still `todo` in the ledger for gpui. The editor already has the IME
-handler and a composition test (item 5), and the row copy and paste exist from phase 1 (item 6).
-Resume with `scripts/image-fixtures.sh` (`results/tmp/images/thumb_*.png`, 1,000 files) for the
-images window: decode on `cx.background_spawn`, show with `gpui::img` in a `uniform_list` of grid
-rows, then the scenario `images` (fields are in `docs/scenario-schema.md`).
+Batch B is done for gpui 0.2.2: images, accessibility (a recorded gap), IME and i18n, clipboard and
+drag and drop, dialogs, notifications and the collapsible sidebar are built, tested and in the
+ledger. What is left from it needs a person or a bundle:
+
+- Check by hand: VoiceOver (nothing to read, KI-053) and a real input source in the search box and
+  the editor (KI-072); the notification banner and its `Show` button (KI-089); the open panel and
+  the folder picker (headless tests cannot open them, KI-082); a real image pasted in the editor;
+  Reduce Motion on with the sidebar.
+- At the packaging stage: the notification permission flow (`notify-rust` feature
+  `preview-macos-un`, needs a bundle) and the sender identity from a bundle.
+- Batch C (items 9 to 13, 16, 18 and 19: single instance and deep links, Dock and autostart,
+  Keychain, animation, web view, Files, Charts, Terminal) is not started. Resume points: the
+  background-work pattern in `ops.rs` and `images.rs`, the window opening code in `ui.rs`, and
+  `transfer.rs` for file input; `scripts/file-fixtures.sh` and the seed tables `metrics` and
+  `points` are the fixtures.
 
 ## Hot reload
 
