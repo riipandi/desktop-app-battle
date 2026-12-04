@@ -80,6 +80,7 @@ Early findings from the research, before any measurement:
   2026-11-28. It has no tray or built-in executor, and its docs point to `cargo-packager` for
   bundling.
 
+Remaining work: [plan](docs/PLAN.md); status per item: [ledger](docs/LEDGER.md).
 Preliminary numbers and findings: [initial report](docs/reports/2026-12-04-initial.md). Final
 results will be published in `docs/REPORT.md`.
 

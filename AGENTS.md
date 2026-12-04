@@ -305,6 +305,7 @@ scripts/                  Measurement and packaging scripts (bash, POSIX tools +
 results/<date>/           Raw output per run: CSV/JSON + machine.txt
 docs/research/<key>.md    Research notes per framework
 docs/REPORT.md            Final comparison report
+docs/PLAN.md              Remaining work in phases, with entry and exit conditions
 docs/LEDGER.md            Status per item and framework, decisions, work log
 docs/scenario-schema.md   Scenario JSON fields and definitions
 docs/design.md            Shared UI design: layout, labels, formatting, styling
