@@ -57,6 +57,8 @@ def extra: {
   "http-slow": {delay_ms: "int", fetch_done_ms: "num"},
   "update-check": {check_ms: "num", verify_ms: "num",
     result: "enum:up_to_date,update_available", signature_valid: "bool"},
+  "update-install": {download_ms: "num", install_ms: "num", signature_valid: "bool",
+    installed: "bool"},
   routes: {routes: "int", passes: "int", cold_visible_ms_each: "numarr",
     cold_visible_ms_max: "num", warm_visible_ms_p50: "num", warm_visible_ms_p95: "num",
     warm_visible_ms_max: "num", rss_start_bytes: "int", rss_after_bytes: "int",

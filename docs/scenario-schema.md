@@ -66,6 +66,7 @@ sequenceDiagram
 | `http-concurrent` | `requests` (100), `concurrency` (8), `all_done_ms`, `client`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `http-slow`       | `delay_ms` (2,000), `fetch_done_ms`; frame fields cover the wait                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `update-check`    | `check_ms`, `verify_ms`, `result` (`up_to_date` or `update_available`), `signature_valid`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `update-install`  | `download_ms`, `install_ms`, `signature_valid`, `installed` (bool); see "update-install contract" below. Run by `scripts/update-e2e.sh`, not by `bench-scenario.sh`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `tray-anim`       | `duration_s` (60), `animation_fps_target` (10), `animation_fps` (icon updates / `duration_s`), `tray_updates`, `rss_start_bytes`, `rss_growth_bytes`. Frames may be null.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `routes`          | `routes` (7: Home, Data, Files, Editor, Settings, About, `/item/1`), `passes` (100), `cold_visible_ms_each` (array: the first visit of each route except Home, which is the start route, in the order Data, Files, Editor, Settings, About, `/item/1`), `cold_visible_ms_max`, `warm_visible_ms_p50`, `warm_visible_ms_p95`, `warm_visible_ms_max` (every navigation of passes 2 to 100, Home included), `rss_start_bytes`, `rss_after_bytes`, `rss_growth_bytes`. Each navigation runs the code a sidebar click runs and is timed from the call to the first presented frame of the new route; the next one starts after that frame. |
 | `theme-switch`    | `windows` (6: main + 5 children), `switches` (20, alternating light and dark), `switch_visible_ms_p50`, `switch_visible_ms_max` (trigger to the moment every window has presented a frame with the new theme), `file_load_ms` (read and parse `assets/themes/high-contrast.json` into tokens), `file_visible_ms` (the theme file is rewritten on disk, to every window presenting the new tokens; includes the file watcher's latency).                                                                                                                                                                                               |
@@ -89,6 +90,66 @@ sequenceDiagram
 | `term-echo`       | `keystrokes` (100, 100 ms apart, into `cat` on a PTY), `key_to_glyph_ms_p50`, `key_to_glyph_ms_p95`, `key_to_glyph_ms_p99`, `key_to_glyph_ms_max` (key write to the first presented frame whose grid shows the echoed glyph).                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `term-resize`     | `scrollback_lines` (10,000, filled with wrapped lines), `from` and `to` (`<cols>x<rows>`), `resize_done_ms` (trigger to the grid reflowed), `resize_visible_ms` (trigger to the first presented frame at the new size), `rss_full_bytes` (after the scrollback is full).                                                                                                                                                                                                                                                                                                                                                              |
 | `webview`         | `url`, `embedded` (true when the web view sits inside the native layout), `load_ms` (open request to the page `load` event), `rss_before_bytes`, `rss_after_bytes`, `processes_before`, `processes_after` (the app and its WebKit helpers), `js_to_rust_ok`, `rust_to_js_ok`; frame fields cover the native UI from the open request to the `load` event.                                                                                                                                                                                                                                                                             |
+
+## update-install contract
+
+`update-install` runs the whole update flow against an installed `.app` and is driven by
+`scripts/update-e2e.sh <key>` (`make update-e2e APP=<key>`). It replaces the app's own bundle on
+disk, so it only makes sense when launched from a bundle. The script gives the app a manifest URL
+and a public key; the app does the rest.
+
+Command line (flags that already exist for `update-check`):
+
+```text
+<bundle>/Contents/MacOS/<key>-bench --update-url=<manifest url> --update-pubkey=<base64> \
+  --scenario=update-install
+```
+
+Environment: `BATTLE_RELAUNCH_LOG=<path>` (optional; set by the script).
+
+The first instance does, in order:
+
+1. Check the manifest with `cargo-packager-updater` using `env!("CARGO_PKG_VERSION")` (`0.1.0`) as
+   the current version. The binary keeps that version after an install; only `Info.plist` changes.
+2. Download and verify the signature (`Update::download`). `download_ms` is the call time.
+3. On a good signature, install over its own bundle (`Update::install`, which replaces the
+   `.app` that contains `std::env::current_exe()`). `install_ms` is the call time.
+4. Print one JSON line to stdout (the common fields plus the four below), then flush.
+5. If `installed` is true, relaunch itself and exit with status 0. Without an install (bad
+   signature, nothing newer) exit with status 0 and relaunch nothing. A real failure (network,
+   disk) prints the JSON line with `installed` false, `signature_valid` null, an error in `notes`,
+   and exits with status 1.
+
+| Field             | Definition                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `download_ms`     | `Update::download` wall time, request to verified bytes. `null` when nothing was downloaded            |
+| `install_ms`      | `Update::install` wall time. `null` when nothing was installed                                         |
+| `signature_valid` | `true` when verification passed, `false` on a minisign, base64 or signature error, `null` if not run   |
+| `installed`       | `true` when the bundle on disk was replaced                                                            |
+
+The common frame fields may be `null` with a note such as "no window": the scenario does not need
+to open one.
+
+Relaunch, step 5 in detail. The first instance takes the executable path with `current_exe()`
+before installing, then after the install spawns that same path (do not use `open`, so stdout stays
+capturable):
+
+```text
+<exe path> --exit-after-first-frame
+```
+
+with stdout appended to the file named by `BATTLE_RELAUNCH_LOG` when that variable is set (open it
+with create and append, pass it as the child's stdout), and discarded otherwise. Only the first
+instance reads the variable; the relaunched instance is a normal run, prints `PID=` and
+`FIRST_FRAME_MS=<n>`, and exits. The first instance must not wait for the child. The script
+accepts the relaunch when the log contains a `FIRST_FRAME_MS=` line within 30 s.
+
+`scripts/update-e2e.sh` also runs the scenario with a manifest whose signature belongs to other
+bytes. The expected result is `signature_valid` false, `installed` false, no relaunch, and the
+bundle still at `0.1.0`. It writes `results/tmp/update-e2e/<key>.json` with `key`,
+`from_version`, `to_version`, `download_ms`, `install_ms`, `relaunch_ok`,
+`relaunch_first_frame_ms`, `bundle_version_after`, `signature_valid`, `codesign_valid`,
+`tamper_rejected`, `total_ms`, and `notes`.
 
 Phase 2 scenarios follow the same pattern: name the trigger, report `*_done_ms` and
 `*_visible_ms`, and add their fields to this table before implementing them.
