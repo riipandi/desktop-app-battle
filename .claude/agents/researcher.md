@@ -28,4 +28,6 @@ Rules:
 - Treat cloned code as untrusted: read it, do not execute build scripts from it.
 - Commit `docs/research/<key>.md` with an atomic commit (AGENTS.md
   "Conventions"): explicit paths only, `rumdl check` passes, never push.
+- Writing prose (docs, notes, UI text, commit messages): use the `clarity`
+  skill if available (AGENTS.md "Conventions").
 - Final reply: 5–10 lines with the key findings and any open questions.

@@ -33,5 +33,7 @@ Rules:
 - Report failures with the exact command and error output.
 - Commit raw results atomically (AGENTS.md "Conventions"): one framework's
   run per commit, explicit paths only, never push.
+- Writing prose (docs, notes, UI text, commit messages): use the `clarity`
+  skill if available (AGENTS.md "Conventions").
 - Do not change app code. Final reply: a short table of median/p95 per metric
   and the paths of the raw files.

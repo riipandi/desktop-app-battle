@@ -13,5 +13,7 @@ Make the exact small change requested, nothing more.
 - Docs are in English.
 - Commit the edit atomically (AGENTS.md "Conventions"): explicit paths only,
   never push.
+- Writing prose (docs, notes, UI text, commit messages): use the `clarity`
+  skill if available (AGENTS.md "Conventions").
 - Reply in 1–3 lines: which files changed. If the task is bigger than a small
   edit, stop and say it needs the `executor`.

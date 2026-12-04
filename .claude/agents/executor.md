@@ -23,6 +23,8 @@ Rules:
 - Keep a DX friction log in `docs/research/<key>.md` under "DX notes" while
   you build (AGENTS.md criteria D): what you tried, what went wrong (quote
   error messages), how long it took, and what had to be written by hand.
+- Writing prose (docs, notes, UI text, commit messages): use the `clarity`
+  skill if available (AGENTS.md "Conventions").
 - Scripts in `scripts/`: bash, `set -euo pipefail`, check required tools.
 - Before finishing: `cargo build --release`, `cargo fmt`, and
   `cargo clippy -- -D warnings` must pass in the app you changed. Launch the

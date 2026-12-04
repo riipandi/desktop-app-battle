@@ -522,6 +522,10 @@ builds or other measurements.
 - Rust stable (see `rust-toolchain.toml`). Run `cargo fmt` and
   `cargo clippy -- -D warnings` in each app before committing.
 - Scripts: `bash` with `set -euo pipefail`; check that required tools exist.
+- Copywriting: when writing or rewriting prose (README, `docs/`, report, research notes, UI
+  text in the apps, commit and PR messages), use the `clarity` skill if it is available
+  (`riipandi:clarity` in Claude Code). If it is not available, follow the same intent: specific,
+  plain, no filler or marketing tone.
 - Docs and code comments in English. Markdown is checked with `rumdl` (`.rumdl.toml`): run
   `make fmt-md` before committing docs.
 - Commit messages: Conventional Commits (`feat(gpui): ...`, `docs: ...`).
