@@ -1,0 +1,13 @@
+# Test harness for ../term_input.rs. Not a workspace member and not an app: run
+#   cargo test --manifest-path shared/term-input-check/Cargo.toml
+[package]
+name = "term-input-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "term_input"
+path = "../term_input.rs"
+
+[workspace]
