@@ -2222,3 +2222,49 @@ fn settings_saves_a_token_in_the_keychain_and_reads_it_back() {
     harness.wait_for("the removal", |app| !app.token.busy);
     assert_eq!(harness.app.token.status, "Removed from the Keychain.");
 }
+
+// ---- motion ----------------------------------------------------------------------------------
+
+#[test]
+fn the_theme_tokens_set_cpuis_widget_motion_and_reduce_motion_turns_it_off() {
+    let mut harness = Harness::new(bench(None));
+    harness.frame();
+    assert!(
+        (harness.app.widget_motion - 0.12).abs() < 1e-6,
+        "fast_ms is 120"
+    );
+    assert_eq!(harness.app.motion.normal, 0.2);
+    let config = Config {
+        tray: false,
+        placeholder: true,
+        reduce_motion: true,
+        ..Config::default()
+    };
+    let mut harness = Harness::new(Bench::new(config, default_keymap()));
+    harness.frame();
+    assert!(harness.app.reduce_now());
+    assert_eq!(harness.app.widget_motion, 0.0);
+}
+
+#[test]
+fn a_child_window_opens_with_a_fade_that_ends_at_full_opacity() {
+    use crate::app::child_window;
+    let mut app = bench(None);
+    app.note_child_open(1);
+    let mut harness = Harness::new(app);
+    harness.windows.push(child_window(1));
+    harness
+        .ctx
+        .set_windows(child_window(1), &[Window::MAIN, child_window(1)]);
+    harness.frame();
+    assert!(harness.app.child_first_ui[0].is_some());
+    // The fade lasts the `normal` token (200 ms); after it the progress is exactly 1.
+    std::thread::sleep(Duration::from_millis(230));
+    harness.frame();
+    let first = harness.app.child_first_ui[0].unwrap();
+    assert_eq!(
+        crate::motion::progress(first, harness.app.motion.normal, false),
+        1.0
+    );
+    assert!(harness.has_label("Close Window"));
+}

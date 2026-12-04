@@ -213,6 +213,9 @@ pub struct Config {
     pub open_url: Option<String>,
     /// `--no-single-instance`: do not look for a running instance.
     pub no_single_instance: bool,
+    /// `--reduce-motion`: behave as if System Settings had Reduce Motion on (to measure the cost
+    /// of the animations).
+    pub reduce_motion: bool,
     /// Start with the routing sidebar collapsed (`--sidebar=collapsed`).
     pub sidebar_collapsed: bool,
     /// Take the reports of the panic hook (`crash.rs`). On for the app; the hook's queue is
@@ -256,6 +259,7 @@ impl Default for Config {
             chart_decimate: false,
             open_url: None,
             no_single_instance: false,
+            reduce_motion: false,
             sidebar_collapsed: false,
             watch_panics: false,
             http_base: DEFAULT_HTTP_BASE.to_string(),
@@ -292,6 +296,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--files-dir" => config.files_dir = Some(PathBuf::from(need(value)?)),
             "--chart-decimate" => config.chart_decimate = true,
             "--no-single-instance" => config.no_single_instance = true,
+            "--reduce-motion" => config.reduce_motion = true,
             _ if arg.starts_with("battle://") => config.open_url = Some(arg.clone()),
             "--open" => config.open = Some(PathBuf::from(need(value)?)),
             "--sidebar" => {

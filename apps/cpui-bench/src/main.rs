@@ -29,6 +29,7 @@ mod login;
 mod markdown;
 mod menu;
 mod metrics;
+mod motion;
 mod platform;
 mod router;
 mod scenario;

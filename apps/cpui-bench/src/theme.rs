@@ -213,6 +213,10 @@ pub fn from_tokens(json: &str, base: Theme, system_accent: Option<Color>) -> The
         radius_sm: radius("sm", base.radius_sm),
         radius: radius("md", base.radius),
         radius_lg: radius("lg", base.radius_lg),
+        // cpui animates its widgets over one duration: the `fast` motion token.
+        motion: tokens["motion"]["fast_ms"]
+            .as_f64()
+            .map_or(base.motion, |ms| ms as f32 / 1000.0),
         row_height: tokens["row_height"]
             .as_f64()
             .map_or(base.row_height, |value| value as f32),

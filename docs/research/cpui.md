@@ -1640,6 +1640,44 @@ token has Save Token, Read Back and Remove for a dummy token.
   earlier run.
 - **Effort**: about 40 minutes; no API surprises.
 
+## Animation
+
+Verdict: **a small built-in animation layer that drives cpui's own widgets from one duration;
+everything else is hand-built from `animate_with` or a timer.** `motion.rs`; the table is
+`docs/design.md` "Motion".
+
+- **What cpui provides**: `Theme::motion` (seconds) drives the hover and press colors of buttons,
+  the enabled and disabled fade, the focus ring, checkbox, radio and switch knob, tabs, table row
+  hover and selection, the sidebar selection, menus and toasts, so none of those needed code.
+  `ui.animate_with(key, target, Motion::new(s).easing(..))` eases a number toward a target with a
+  retarget-from-where-it-is rule (interruptible by construction); `Easing` has `Linear`,
+  `EaseIn`, `EaseOut`, `EaseInOut` and `CubicBezier(x1, y1, x2, y2)`. A new key starts at its
+  target, so an animation that must start from 0 (a fade in) needs its own `Instant`. No springs,
+  no transforms (no scale, no rotation), and `Container::opacity` and `offset` are the only ways to
+  fade and move a subtree.
+- **Tokens**: `motion.fast_ms` of the shared themes becomes `Theme::motion` (`theme.rs`), so a
+  theme file changes the speed of every built-in animation, live; the rest (`normal_ms`,
+  `press_scale`, `tooltip_delay_ms`) are read into `motion::Tokens` for the hand-built ones. The
+  `cubic-bezier(0.2, 0, 0, 1)` curve is passed to the animations written here
+  (`motion::TOKEN_CURVE`) and is not used by the built-in ones (they use `EaseOut`).
+- **Hand-built**: the child window content fades in and rises 8 px over `normal_ms`; the error
+  banners (network, database, background task) slide down 8 px and fade in; the rows fade in when
+  a list replaces the empty state; the status bar's progress bar eases to each new value
+  (`animate_with`); "Insert 10,000 Rows" turns into a spinner with "Inserting…" while it runs
+  (`Button::loading`, built in). The sidebar's 200 ms width animation was already there.
+- **Reduce Motion**: read from `NSWorkspace` about twice a second (or `--reduce-motion`); then
+  `Theme::motion` is 0 for both themes, which turns every built-in animation off, and the
+  hand-built ones drop the movement and keep a `fast_ms` fade. cpui has no per-property switch, so
+  colour fades go too (KI-119).
+- **Not possible**: the press scale of buttons, the 96 % scale of a window opening, the sort
+  arrow turning 180 degrees (the header draws a different glyph), and a tooltip delay of 500 ms
+  (fixed at 100 ms in cpui).
+- **Cost** (one run each on a loaded machine, not results; `--reduce-motion` against the default):
+  `scroll` p50 16.67 ms against 16.66 ms, p99 16.9 against 16.8 ms, 8.2 % against 7.8 % of a
+  core, no dropped frames; `multiwindow` opened five windows in 105.7 ms against 104.9 ms. The
+  animations did not drop a frame in either.
+- **Effort**: about 2.5 h.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1864,6 +1902,13 @@ Friction log, in the order it happened. Times are rough.
     only design decision was the worker thread (a permission prompt would freeze the window). No
     compile errors; the tests use the real Keychain, so a machine with a locked Keychain would fail
     them with the system's error text.
+48. **Animation** (2.5 h). The built-in widgets already animated, so the work was the tokens (one
+    line in `theme.rs`), Reduce Motion (a poll and `motion = 0`) and five hand-built effects.
+    Surprises: `animate_with` starts a new key at its target (no fade from 0 without a timer of
+    my own), `Container::offset` and `opacity` are the whole transform story, and the retained
+    `Theme::motion` is one number for colour and movement alike. A wrong guess: reading the
+    theme's motion back from `Context` (there is no accessor), so the app records the value it
+    handed over.
 
 ## Next steps
 

@@ -34,6 +34,7 @@ use crate::layout_ui;
 use crate::login;
 use crate::menu::{AppMenu, MenuState};
 use crate::metrics::{self, FrameRecorder};
+use crate::motion::{self, Tokens};
 use crate::platform;
 use crate::router::{Route, Router, SIDEBAR};
 use crate::scenario::Run;
@@ -472,6 +473,19 @@ pub struct Bench {
     pub sidebar_px: f32,
     pub sidebar_probe: Option<SidebarProbe>,
     reduce_motion: Option<bool>,
+    /// The motion tokens of the theme in effect, and the Reduce Motion state the themes were last
+    /// built for.
+    pub motion: Tokens,
+    /// `Theme::motion` of the themes handed to cpui (0 with Reduce Motion).
+    pub widget_motion: f32,
+    reduce_applied: bool,
+    /// The banner on screen (its text) and when it appeared; rows that appeared after an empty list.
+    banner_since: Option<(String, Instant)>,
+    rows_fade: Option<Instant>,
+    crash_at: Option<Instant>,
+    had_rows: bool,
+    /// Presented-frame count when Reduce Motion was last read from the system.
+    reduce_polled: u64,
     /// A panic on a background thread, shown as a banner until dismissed (`crash.rs`).
     pub crash: Option<PanicReport>,
     /// The first presented frame that drew the banner, and the one before drawing it.
@@ -658,6 +672,14 @@ impl Bench {
             },
             sidebar_probe: None,
             reduce_motion: None,
+            motion: Tokens::from_json(theme::LIGHT),
+            widget_motion: cpui::Theme::light().motion,
+            reduce_applied: false,
+            banner_since: None,
+            rows_fade: None,
+            crash_at: None,
+            had_rows: false,
+            reduce_polled: 0,
             crash: None,
             crash_visible: None,
             crash_drawn: false,
@@ -1012,12 +1034,43 @@ impl Bench {
                 self.theme_dirty = true;
             }
         }
+        // Reduce Motion in System Settings: read about every half second (it has no event here).
+        if self.frame_count >= self.reduce_polled + 30 {
+            self.reduce_polled = self.frame_count;
+            self.reduce_motion = None;
+        }
+        let reduce = self.reduce_now();
+        if reduce != self.reduce_applied {
+            self.reduce_applied = reduce;
+            self.theme_dirty = true;
+        }
         if std::mem::take(&mut self.theme_dirty) {
-            let palette =
+            let mut palette =
                 theme::palette(self.theme_choice, self.custom_theme.as_deref(), self.accent);
+            self.motion = Tokens::from_json(self.custom_theme.as_deref().unwrap_or(
+                match (self.theme_choice, palette.appearance) {
+                    (ThemeChoice::HighContrast, _) => theme::HIGH_CONTRAST,
+                    (_, Appearance::Dark) => theme::DARK,
+                    _ => theme::LIGHT,
+                },
+            ));
+            // cpui animates its widgets over `Theme::motion`; 0 turns every one of them off.
+            if reduce {
+                palette.light.motion = 0.0;
+                palette.dark.motion = 0.0;
+            }
+            self.widget_motion = palette.light.motion;
             ui.set_themes(palette.light, palette.dark);
             ui.set_appearance(palette.appearance);
         }
+    }
+
+    /// Reduce Motion is on (System Settings, or `--reduce-motion`).
+    pub fn reduce_now(&mut self) -> bool {
+        self.cfg.reduce_motion
+            || *self
+                .reduce_motion
+                .get_or_insert_with(platform::reduce_motion)
     }
 
     /// The checked View > Theme item: none while a token file is the active theme.
@@ -2024,7 +2077,8 @@ impl Bench {
         let reduce_motion = *self
             .reduce_motion
             .get_or_insert_with(platform::reduce_motion);
-        let motion = Motion::new(if reduce_motion { 0.0 } else { SIDEBAR_SECONDS });
+        let motion = Motion::new(if reduce_motion { 0.0 } else { SIDEBAR_SECONDS })
+            .easing(motion::TOKEN_CURVE);
         let slide = ui.animate_with("sidebar", sidebar_target, motion);
         if (slide - sidebar_target).abs() > 0.001 {
             ui.request_repaint();
@@ -2041,6 +2095,43 @@ impl Bench {
         let fraction = if busy { self.work_fraction() } else { None };
         let banner = self.banner();
         let empty = self.empty_state();
+        // Animations of this pass (docs/design.md "Motion"): a banner slides down and fades in,
+        // rows fade in when a list replaces the empty state. Reduce Motion drops the slide and
+        // keeps a short fade.
+        let reduce = self.reduce_now();
+        let slide_px = if reduce { 0.0 } else { 8.0 };
+        let fade_s = if reduce {
+            self.motion.fast
+        } else {
+            self.motion.normal
+        };
+        match (&banner, &self.banner_since) {
+            (Some((message, _)), Some((shown, _))) if message == shown => {}
+            (Some((message, _)), _) => self.banner_since = Some((message.clone(), Instant::now())),
+            (None, _) => self.banner_since = None,
+        }
+        let banner_t = self
+            .banner_since
+            .as_ref()
+            .map_or(1.0, |(_, at)| motion::progress(*at, fade_s, false));
+        let showing_rows = empty.is_none();
+        if showing_rows && !self.had_rows && self.source.len() > 0 {
+            self.rows_fade = Some(Instant::now());
+        }
+        self.had_rows = showing_rows;
+        let rows_t = self
+            .rows_fade
+            .map_or(1.0, |at| motion::progress(at, fade_s, false));
+        if banner_t < 1.0 || rows_t < 1.0 {
+            ui.request_repaint();
+        }
+        let work_progress = fraction.map(|fraction| {
+            ui.animate_with(
+                "work-progress",
+                fraction as f32,
+                Motion::new(self.motion.normal).easing(motion::TOKEN_CURVE),
+            )
+        });
         ui.column().fill().children(|ui| {
             // Title bar (40 px): the native one is hidden and its area belongs to the content.
             // The traffic lights sit in the left inset; the bar drags the window and a double
@@ -2164,8 +2255,12 @@ impl Bench {
                                                     commands.push(Cmd::LoadDb);
                                                 }
                                                 if ui
-                                                    .button("Insert 10,000 Rows")
-                                                    .disabled(insert_busy)
+                                                    .button(if insert_busy {
+                                                        "Inserting\u{2026}"
+                                                    } else {
+                                                        "Insert 10,000 Rows"
+                                                    })
+                                                    .loading(insert_busy)
                                                     .clicked()
                                                 {
                                                     commands.push(Cmd::InsertRows);
@@ -2193,20 +2288,26 @@ impl Bench {
                                             });
                                         });
                                     if let Some((message, action)) = banner {
-                                        ui.row().w_fill().px(16).pb(8).children(|ui| {
-                                            ui.row().w_fill().gap(12).items_center().children(
-                                                |ui| {
-                                                    ui.alert(message.as_str()).danger();
-                                                    if ui.button(action).clicked() {
-                                                        if message.contains("database") {
-                                                            choose_database = true;
-                                                        } else {
-                                                            retry = true;
+                                        ui.row()
+                                            .w_fill()
+                                            .px(16)
+                                            .pb(8)
+                                            .opacity(banner_t)
+                                            .offset(0, -slide_px * (1.0 - banner_t))
+                                            .children(|ui| {
+                                                ui.row().w_fill().gap(12).items_center().children(
+                                                    |ui| {
+                                                        ui.alert(message.as_str()).danger();
+                                                        if ui.button(action).clicked() {
+                                                            if message.contains("database") {
+                                                                choose_database = true;
+                                                            } else {
+                                                                retry = true;
+                                                            }
                                                         }
-                                                    }
-                                                },
-                                            );
-                                        });
+                                                    },
+                                                );
+                                            });
                                     }
                                     ui.separator();
                                     // Data grid, or the empty state that replaces it.
@@ -2230,109 +2331,131 @@ impl Bench {
                                             }
                                         });
                                     } else {
-                                        let mut columns: Vec<TableColumn> = (0..grid::TITLES.len())
-                                            .map(|column| {
-                                                let base = TableColumn::new(grid::TITLES[column])
-                                                    .sortable()
-                                                    .resizable();
-                                                let base = match grid::WIDTHS.get(column) {
-                                                    Some(width) => base.w(*width),
-                                                    None => base.w_fill(),
-                                                };
-                                                // ID and Price are numbers: right-aligned.
-                                                if column == 0 || column == grid::PRICE_COLUMN {
-                                                    base.align(Align::End)
-                                                } else {
-                                                    base
-                                                }
-                                            })
-                                            .collect();
-                                        columns.insert(
-                                            grid::TREND_COLUMN,
-                                            TableColumn::new("Trend").w(120),
-                                        );
-                                        self.charts.set_waker(ui.waker());
-                                        self.charts.ensure_metrics();
-                                        let metrics = self.charts.metrics.clone();
-                                        let accent = theme.accent;
-                                        // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
-                                        // showed puts that row at the bottom edge, which restores the scroll position;
-                                        // then the real selection returns (it is inside that view, so nothing moves).
-                                        if let Some((frames, real)) = self.home_restore {
-                                            match (frames, self.home_saved) {
-                                                (0, _) | (_, None) => {
-                                                    self.selected = real;
-                                                    self.home_restore = None;
-                                                }
-                                                (frames, Some(saved)) => {
-                                                    let last = self.source.len().saturating_sub(1);
-                                                    self.selected = Some(saved.min(last));
-                                                    self.home_restore = Some((frames - 1, real));
-                                                    ui.request_repaint();
-                                                }
-                                            }
-                                        }
-                                        let (source, order) = (&self.source, self.order.as_deref());
-                                        let len = source.len();
-                                        let mut built = (usize::MAX, 0usize);
-                                        let table = ui
-                                            .table(&columns, len)
-                                            .row_height(ROW_HEIGHT)
-                                            .h_fill()
-                                            .selected(&mut self.selected)
-                                            .sort(&mut self.sort)
-                                            .column_widths(&mut self.col_widths)
-                                            .show(|cells, view| {
-                                                let data = match order {
-                                                    Some(order) if order.len() == len => {
-                                                        order[view] as usize
+                                        ui.column().w_fill().h_fill().opacity(rows_t).children(
+                                            |ui| {
+                                                let mut columns: Vec<TableColumn> = (0
+                                                    ..grid::TITLES.len())
+                                                    .map(|column| {
+                                                        let base =
+                                                            TableColumn::new(grid::TITLES[column])
+                                                                .sortable()
+                                                                .resizable();
+                                                        let base = match grid::WIDTHS.get(column) {
+                                                            Some(width) => base.w(*width),
+                                                            None => base.w_fill(),
+                                                        };
+                                                        // ID and Price are numbers: right-aligned.
+                                                        if column == 0
+                                                            || column == grid::PRICE_COLUMN
+                                                        {
+                                                            base.align(Align::End)
+                                                        } else {
+                                                            base
+                                                        }
+                                                    })
+                                                    .collect();
+                                                columns.insert(
+                                                    grid::TREND_COLUMN,
+                                                    TableColumn::new("Trend").w(120),
+                                                );
+                                                self.charts.set_waker(ui.waker());
+                                                self.charts.ensure_metrics();
+                                                let metrics = self.charts.metrics.clone();
+                                                let accent = theme.accent;
+                                                // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
+                                                // showed puts that row at the bottom edge, which restores the scroll position;
+                                                // then the real selection returns (it is inside that view, so nothing moves).
+                                                if let Some((frames, real)) = self.home_restore {
+                                                    match (frames, self.home_saved) {
+                                                        (0, _) | (_, None) => {
+                                                            self.selected = real;
+                                                            self.home_restore = None;
+                                                        }
+                                                        (frames, Some(saved)) => {
+                                                            let last =
+                                                                self.source.len().saturating_sub(1);
+                                                            self.selected = Some(saved.min(last));
+                                                            self.home_restore =
+                                                                Some((frames - 1, real));
+                                                            ui.request_repaint();
+                                                        }
                                                     }
-                                                    _ => view,
-                                                };
-                                                built = (built.0.min(view), built.1.max(view));
-                                                let Some(row) = source.row(data) else { return };
-                                                cells.text(row.id).mono();
-                                                cells.text(row.name());
-                                                cells.text(row.category());
-                                                cells.text(format_args!("{:.2}", row.price));
-                                                let spark =
-                                                    metrics.as_ref().and_then(|m| m.spark(row.id));
-                                                cells.cell(|ui| {
-                                                    charts_ui::sparkline(ui, spark, accent)
+                                                }
+                                                let (source, order) =
+                                                    (&self.source, self.order.as_deref());
+                                                let len = source.len();
+                                                let mut built = (usize::MAX, 0usize);
+                                                let table = ui
+                                                    .table(&columns, len)
+                                                    .row_height(ROW_HEIGHT)
+                                                    .h_fill()
+                                                    .selected(&mut self.selected)
+                                                    .sort(&mut self.sort)
+                                                    .column_widths(&mut self.col_widths)
+                                                    .show(|cells, view| {
+                                                        let data = match order {
+                                                            Some(order) if order.len() == len => {
+                                                                order[view] as usize
+                                                            }
+                                                            _ => view,
+                                                        };
+                                                        built =
+                                                            (built.0.min(view), built.1.max(view));
+                                                        let Some(row) = source.row(data) else {
+                                                            return;
+                                                        };
+                                                        cells.text(row.id).mono();
+                                                        cells.text(row.name());
+                                                        cells.text(row.category());
+                                                        cells
+                                                            .text(format_args!("{:.2}", row.price));
+                                                        let spark = metrics
+                                                            .as_ref()
+                                                            .and_then(|m| m.spark(row.id));
+                                                        cells.cell(|ui| {
+                                                            charts_ui::sparkline(ui, spark, accent)
+                                                        });
+                                                        cells.text(grid::format_created(
+                                                            row.created_at(),
+                                                        ));
+                                                    });
+                                                self.table_rect = Some(table.response().rect());
+                                                self.selected_seen = self.selected;
+                                                if built.0 != usize::MAX
+                                                    && self.home_restore.is_none()
+                                                {
+                                                    self.home_rows = Some(built.1);
+                                                }
+                                                if table.sort_changed() {
+                                                    sort_clicked = true;
+                                                }
+                                                if let Some(view) = table.activated() {
+                                                    // A double click opens the detail route; Enter opens a child window.
+                                                    if ui.input().keys.contains(&cpui::Key::Enter) {
+                                                        activated_row = Some(view);
+                                                    } else {
+                                                        detail_row = Some(view);
+                                                    }
+                                                }
+                                                let selection = self.selected;
+                                                ui.context_menu(&table.response()).children(|ui| {
+                                                    if ui.menu_item("Copy Name").clicked() {
+                                                        row_action = selection.map(|view| {
+                                                            (view, RowAction::CopyName)
+                                                        });
+                                                    }
+                                                    if ui.menu_item("Copy as JSON").clicked() {
+                                                        row_action = selection.map(|view| {
+                                                            (view, RowAction::CopyJson)
+                                                        });
+                                                    }
+                                                    if ui.menu_item("Delete Row").clicked() {
+                                                        row_action = selection
+                                                            .map(|view| (view, RowAction::Delete));
+                                                    }
                                                 });
-                                                cells.text(grid::format_created(row.created_at()));
-                                            });
-                                        self.table_rect = Some(table.response().rect());
-                                        self.selected_seen = self.selected;
-                                        if built.0 != usize::MAX && self.home_restore.is_none() {
-                                            self.home_rows = Some(built.1);
-                                        }
-                                        if table.sort_changed() {
-                                            sort_clicked = true;
-                                        }
-                                        if let Some(view) = table.activated() {
-                                            // A double click opens the detail route; Enter opens a child window.
-                                            if ui.input().keys.contains(&cpui::Key::Enter) {
-                                                activated_row = Some(view);
-                                            } else {
-                                                detail_row = Some(view);
-                                            }
-                                        }
-                                        let selection = self.selected;
-                                        ui.context_menu(&table.response()).children(|ui| {
-                                            if ui.menu_item("Copy Name").clicked() {
-                                                row_action = selection
-                                                    .map(|view| (view, RowAction::CopyName));
-                                            }
-                                            if ui.menu_item("Copy as JSON").clicked() {
-                                                row_action = selection
-                                                    .map(|view| (view, RowAction::CopyJson));
-                                            }
-                                            if ui.menu_item("Delete Row").clicked() {
-                                                row_action =
-                                                    selection.map(|view| (view, RowAction::Delete));
-                                            }
-                                        });
+                                            },
+                                        );
                                     }
                                     // Status bar (28 px): counts, source and last operation on the left; a progress bar
                                     // on the right only while work runs.
@@ -2347,8 +2470,8 @@ impl Bench {
                                         .children(|ui| {
                                             ui.text(status.as_str()).muted().text_sm();
                                             ui.spacer();
-                                            if let Some(fraction) = fraction {
-                                                ui.progress(fraction).w(120);
+                                            if let Some(shown) = work_progress {
+                                                ui.progress(f64::from(shown)).w(120);
                                             }
                                         });
                                 }
@@ -2512,10 +2635,26 @@ impl Bench {
         self.crash_drawn |= self.crash_visible.is_none();
         let detail = format!("{}: {}", report.thread, report.message);
         let mut dismiss = false;
+        let reduce = self.reduce_now();
+        let seconds = if reduce {
+            self.motion.fast
+        } else {
+            self.motion.normal
+        };
+        let t = motion::progress(
+            *self.crash_at.get_or_insert_with(Instant::now),
+            seconds,
+            false,
+        );
+        if t < 1.0 {
+            ui.request_repaint();
+        }
         ui.row()
             .w_fill()
             .px(16)
             .py(8)
+            .opacity(t)
+            .offset(0, if reduce { 0.0 } else { -8.0 * (1.0 - t) })
             .gap(12)
             .items_center()
             .children(|ui| {
@@ -2529,6 +2668,7 @@ impl Bench {
         ui.separator();
         if dismiss {
             self.crash = None;
+            self.crash_at = None;
         }
     }
 
@@ -2551,9 +2691,24 @@ impl Bench {
             }
             _ => None,
         };
+        // Opening: the content fades in and rises 8 px (Reduce Motion: a short fade only).
+        let reduce = self.reduce_now();
+        let first = self.child_first_ui[slot].unwrap_or_else(Instant::now);
+        let seconds = if reduce {
+            self.motion.fast
+        } else {
+            self.motion.normal
+        };
+        let open_t = motion::progress(first, seconds, false);
+        if open_t < 1.0 {
+            ui.request_repaint();
+        }
+        let rise = if reduce { 0.0 } else { 8.0 * (1.0 - open_t) };
         // Rounded, translucent fill over the (blurred) backdrop; the window itself is frameless.
         ui.column()
             .fill()
+            .opacity(open_t)
+            .offset(0, rise)
             .bg(theme.background.alpha(0.6))
             .rounded(theme.radius_lg)
             .border(1, theme.border)

@@ -51,7 +51,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 9   | Single instance and deep link         | todo           | partial KI-114 | partial KI-116 |
 | 10  | Dock and autostart                    | todo           | partial KI-115 | partial KI-117 |
 | 11  | Secure storage                        | todo           | done           | done           |
-| 12  | Animation                             | todo           | todo           | partial KI-118 |
+| 12  | Animation                             | todo           | partial KI-119 | partial KI-118 |
 | 13  | Web view                              | todo           | partial KI-109 | partial KI-113 |
 | 14  | Crash handling                        | done KI-100    | done           | done           |
 | 15  | Routing                               | done           | partial KI-052 | done KI-058    |
