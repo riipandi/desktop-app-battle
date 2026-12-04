@@ -12,6 +12,7 @@ mod platform;
 mod tests;
 mod theme;
 mod tray;
+mod ui;
 mod update;
 
 use std::io::Write;
@@ -158,11 +159,13 @@ fn register_global_hotkey(handle: &rune::AppHandle<State>) {
     };
     let toggle = handle.clone();
     if let Err(e) = handle.register_shortcut(shortcut, move |_, _| {
-        if toggle.is_visible() {
+        let hide = toggle.is_visible();
+        if hide {
             toggle.hide();
         } else {
             show_window(&toggle);
         }
+        toggle.update(move |s, _| s.main_shown = !hide);
     }) {
         eprintln!("rune-bench: global hotkey unavailable: {e}");
     }
@@ -208,7 +211,7 @@ fn main() -> ExitCode {
         on_key: Some(app::main_on_key),
         min_size: Some((640.0, 420.0)),
         ..AppSpec::new(
-            "Rune Bench",
+            "Battle Rune",
             (1024.0, 768.0),
             || State::new(Arc::default(), None),
             app::view,

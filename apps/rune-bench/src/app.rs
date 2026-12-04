@@ -7,24 +7,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use std::borrow::Cow;
-
-use rune::tok::{self, Theme};
 use rune::{
-    Align, AppHandle, Color, ColorScheme, Cx, El, Family, KeyEvent, Latest, MenuItem, PopupItem,
-    PopupMenu, SharedWindowSpec, SystemMaterial, TextEdit, TextStyle, Titlebar, Tx, WindowHandle,
-    WindowOptions, col, el, row, text, text_input,
+    AppHandle, ColorScheme, KeyEvent, Latest, MenuItem, PopupItem, PopupMenu, SharedWindowSpec,
+    TextEdit, Titlebar, Tx, WindowHandle, WindowOptions,
 };
 
 use crate::bench::{self, Run};
 use crate::db::{self, Row};
 use crate::keymap;
+use crate::ui::sort_order;
+use crate::ui::{fmt_count, fmt_duration};
 use crate::{http, update};
-use rune_kit::{Cell as GridCell, Kit, SortDir, Table, TableColumn, TableState, TableStyle};
+use rune_kit::{SortDir, TableState};
 
 pub const ROW_H: f32 = 28.0;
 pub const MAX_CHILDREN: usize = 5;
-pub const CHILD_BAR_H: f32 = 34.0;
+/// Rows of the seed `items` table, for the load progress bar.
+const LOAD_ROWS: usize = 100_000;
+pub const CHILD_BAR_H: f32 = 32.0;
 
 /// Command line configuration (see `main.rs`).
 #[derive(Clone, Debug)]
@@ -60,6 +60,15 @@ impl Default for Config {
 pub struct Child {
     pub key: String,
     pub handle: WindowHandle,
+    /// Request to first presented frame, once the window is on screen.
+    pub open_ms: Option<f64>,
+}
+
+/// What the error banner says (docs/design.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    Database,
+    Server,
 }
 
 /// The answer to one search request.
@@ -92,12 +101,16 @@ pub struct State {
     pub applied_query: String,
     /// When the worker of the answer last taken finished.
     pub last_answer_done: Option<Instant>,
+    /// Left side of the status bar (docs/design.md "Labels").
     pub status: String,
-    pub http_status: String,
-    pub update_status: String,
+    /// Result of the last update check, shown in the status bar.
+    pub notice: String,
+    /// The error banner above the grid.
+    pub error: Option<ErrorKind>,
+    /// A database chosen with "Choose Database…" (replaces `--db`).
+    pub db_override: Option<PathBuf>,
     pub children: Vec<Child>,
     pub fonts_open: bool,
-    pub shared_counter: u32,
     pub db_total: Option<u64>,
     pub loading: bool,
     pub writing: bool,
@@ -126,8 +139,8 @@ pub struct State {
     pub tray_forced: bool,
     /// "Hide from Dock": the app runs with the accessory activation policy (macOS).
     pub hide_dock: bool,
-    /// The checkmark the tray menu was last drawn with.
-    pub tray_hide_dock: bool,
+    /// Whether the main window is shown, for the tray's Show/Hide label.
+    pub main_shown: bool,
     /// The open About window (one at a time) and its decoded icon.
     pub about: Option<WindowHandle>,
     pub about_icon: Option<rune::Pixels>,
@@ -160,11 +173,11 @@ impl State {
             applied_query: String::new(),
             last_answer_done: None,
             status: "No data loaded".into(),
-            http_status: String::new(),
-            update_status: String::new(),
+            notice: String::new(),
+            error: None,
+            db_override: None,
             children: Vec::new(),
             fonts_open: false,
-            shared_counter: 0,
             db_total: None,
             loading: false,
             writing: false,
@@ -186,7 +199,7 @@ impl State {
             progress: 0.0,
             tray_forced: false,
             hide_dock,
-            tray_hide_dock: hide_dock,
+            main_shown: true,
             about: None,
             about_icon: None,
             about_copied: false,
@@ -209,6 +222,26 @@ impl State {
             Some(order) => &base[order[i] as usize],
             None => &base[i],
         }
+    }
+
+    /// "Choose Database…": a file dialog; the chosen file replaces `--db` and loads its rows.
+    pub fn choose_database(&mut self, tx: &mut Tx) {
+        tx.open_file(
+            crate::ui::database_dialog(),
+            |s: &mut State, picked, _tx: &mut Tx| {
+                if let Ok(Some(path)) = picked {
+                    s.db_override = Some(path);
+                    s.error = None;
+                    s.source = Arc::new(Vec::new());
+                    s.start_initial_load();
+                }
+            },
+        );
+    }
+
+    /// The database in use: the one chosen in the app, else `--db`.
+    pub fn db_path(&self) -> Option<PathBuf> {
+        self.db_override.clone().or_else(|| self.cfg.db.clone())
     }
 
     fn replace_source(&mut self, rows: Vec<Row>) {
@@ -269,13 +302,14 @@ impl State {
 
     // ---- initial data ---------------------------------------------------------------------
 
-    fn start_initial_load(&mut self) {
-        let Some(path) = self.cfg.db.clone() else {
+    pub fn start_initial_load(&mut self) {
+        let Some(path) = self.db_path() else {
             return;
         };
         let Some(handle) = self.handle.clone() else {
-            if let Ok(rows) = db::first_rows(&path, db::INITIAL_ROWS) {
-                self.source = Arc::new(rows);
+            match db::first_rows(&path, db::INITIAL_ROWS) {
+                Ok(rows) => self.source = Arc::new(rows),
+                Err(_) => self.error = Some(ErrorKind::Database),
             }
             return;
         };
@@ -286,18 +320,23 @@ impl State {
             handle.update(move |s, tx| {
                 tx.instant();
                 // A "Load" or a fetch that finished first wins.
-                if let (Ok(rows), true) = (rows, s.source.is_empty() && !s.loading) {
-                    s.status = format!(
-                        "Loaded from SQLite in {:.0} ms",
-                        took.as_secs_f64() * 1000.0
-                    );
-                    s.replace_source(rows);
-                    s.resort();
+                match rows {
+                    Ok(rows) if s.source.is_empty() && !s.loading => {
+                        s.status = format!(
+                            "{} rows · Loaded from SQLite in {}",
+                            fmt_count(rows.len()),
+                            fmt_duration(took.as_secs_f64() * 1000.0)
+                        );
+                        s.replace_source(rows);
+                        s.resort();
+                    }
+                    Err(_) => s.error = Some(ErrorKind::Database),
+                    _ => {}
                 }
             });
         });
         if let Err(e) = result {
-            self.status = format!("cannot start task: {e}");
+            self.status = format!("Could not start the task: {e}");
         }
     }
 
@@ -308,12 +347,14 @@ impl State {
         if self.loading {
             return;
         }
-        let (Some(path), Some(handle)) = (self.cfg.db.clone(), self.handle.clone()) else {
-            self.status = "Load needs --db=<path>".into();
+        let (Some(path), Some(handle)) = (self.db_path(), self.handle.clone()) else {
+            self.error = Some(ErrorKind::Database);
             return;
         };
         self.loading = true;
-        self.status = "Loading...".into();
+        self.error = None;
+        self.progress = 0.0;
+        self.status = "Loading 100,000 rows…".into();
         let started = Instant::now();
         let result = rune::task::spawn("db-load", move || {
             let mut first = true;
@@ -340,16 +381,22 @@ impl State {
         } else {
             Arc::make_mut(&mut self.source).extend(chunk);
         }
-        self.status = format!("Loading... {} rows", self.source.len());
+        self.progress = (self.source.len() as f32 / LOAD_ROWS as f32).min(1.0);
     }
 
     fn finish_load(&mut self, result: Result<usize, String>, took: Duration, tx: &mut Tx) {
         tx.instant();
         self.loading = false;
-        self.status = match result {
-            Ok(n) => format!("Loaded {n} rows in {:.0} ms", took.as_secs_f64() * 1000.0),
-            Err(e) => format!("Load failed: {e}"),
-        };
+        match result {
+            Ok(n) => {
+                self.status = format!(
+                    "{} rows · Loaded from SQLite in {}",
+                    fmt_count(n),
+                    fmt_duration(took.as_secs_f64() * 1000.0)
+                );
+            }
+            Err(_) => self.error = Some(ErrorKind::Database),
+        }
         if let Some(b) = self.bench.as_mut() {
             b.load_finished = Some(Instant::now());
             b.load_db_ms = Some(took.as_secs_f64() * 1000.0);
@@ -362,12 +409,13 @@ impl State {
         if self.writing {
             return;
         }
-        let (Some(path), Some(handle)) = (self.cfg.db.clone(), self.handle.clone()) else {
-            self.status = "Insert needs --db=<path>".into();
+        let (Some(path), Some(handle)) = (self.db_path(), self.handle.clone()) else {
+            self.error = Some(ErrorKind::Database);
             return;
         };
         self.writing = true;
-        self.status = "Inserting 10,000 rows...".into();
+        self.error = None;
+        self.status = "Inserting 10,000 rows…".into();
         self.progress = 0.0;
         let trigger = Instant::now();
         let result = rune::task::spawn("db-write", move || {
@@ -384,8 +432,10 @@ impl State {
                     Ok(done) => {
                         s.db_total = Some(done.total);
                         s.status = format!(
-                            "Inserted {} rows in {:.0} ms; table now has {} rows",
-                            done.rows, done.write_ms, done.total
+                            "{} rows · Inserted {} rows in {}",
+                            fmt_count(s.source.len()),
+                            fmt_count(done.rows),
+                            fmt_duration(done.write_ms)
                         );
                         if let Some(b) = s.bench.as_mut() {
                             b.write_ms = Some(done_ms);
@@ -394,13 +444,13 @@ impl State {
                         }
                         bench::mark_rows_landed();
                     }
-                    Err(e) => s.status = format!("Insert failed: {e}"),
+                    Err(_) => s.error = Some(ErrorKind::Database),
                 }
             });
         });
         if let Err(e) = result {
             self.writing = false;
-            self.status = format!("cannot start task: {e}");
+            self.status = format!("Could not start the task: {e}");
         }
     }
 
@@ -416,8 +466,8 @@ impl State {
             self.resort();
             return;
         }
-        let Some(path) = self.cfg.db.clone() else {
-            self.status = "Search needs --db=<path>".into();
+        let Some(path) = self.db_path() else {
+            self.error = Some(ErrorKind::Database);
             return;
         };
         self.search.request(query, move |q| {
@@ -441,10 +491,9 @@ impl State {
         match answer.rows {
             Ok(rows) => {
                 self.status = format!(
-                    "{} rows match \"{}\" ({:.0} ms)",
-                    rows.len(),
-                    answer.query,
-                    answer.query_ms
+                    "{} rows · Search finished in {}",
+                    fmt_count(rows.len()),
+                    fmt_duration(answer.query_ms)
                 );
                 self.filtered = Some(Arc::new(rows));
                 self.order = None;
@@ -453,7 +502,7 @@ impl State {
                 self.resort();
                 bench::mark_rows_landed();
             }
-            Err(e) => self.status = format!("Search failed: {e}"),
+            Err(_) => self.error = Some(ErrorKind::Database),
         }
         true
     }
@@ -464,7 +513,7 @@ impl State {
         match (self.cfg.http_base.clone(), self.handle.clone()) {
             (Some(base), Some(handle)) => Some((base.trim_end_matches('/').to_string(), handle)),
             _ => {
-                self.http_status = "Fetch needs --http-base=<url>".into();
+                self.error = Some(ErrorKind::Server);
                 None
             }
         }
@@ -479,7 +528,8 @@ impl State {
             return;
         };
         self.fetching = true;
-        self.http_status = "Fetching items.json...".into();
+        self.error = None;
+        self.status = "Fetching items…".into();
         let cancel = self.cancel.clone();
         let started = Instant::now();
         self.progress = 0.0;
@@ -497,10 +547,10 @@ impl State {
                 s.fetching = false;
                 match result {
                     Ok(rows) => {
-                        s.http_status = format!(
-                            "Fetched {} rows in {:.0} ms",
-                            rows.len(),
-                            took.as_secs_f64() * 1000.0
+                        s.status = format!(
+                            "{} rows · Loaded from the server in {}",
+                            fmt_count(rows.len()),
+                            fmt_duration(took.as_secs_f64() * 1000.0)
                         );
                         if let Some(b) = s.bench.as_mut() {
                             b.http_ms = Some(took.as_secs_f64() * 1000.0);
@@ -512,7 +562,7 @@ impl State {
                         bench::mark_rows_landed();
                     }
                     Err(e) => {
-                        s.http_status = format!("Fetch failed: {e}");
+                        s.error = Some(ErrorKind::Server);
                         if let Some(b) = s.bench.as_mut() {
                             b.error = Some(e);
                         }
@@ -522,7 +572,7 @@ impl State {
         });
         if let Err(e) = result {
             self.fetching = false;
-            self.http_status = format!("cannot start task: {e}");
+            self.status = format!("Could not start the task: {e}");
         }
     }
 
@@ -537,7 +587,8 @@ impl State {
         self.fetching = true;
         self.http_done = 0;
         self.progress = 0.0;
-        self.http_status = format!("Fetching 0/{}", http::MANY);
+        self.error = None;
+        self.status = "Fetching items…".into();
         let trigger = Instant::now();
         let progress: Arc<dyn Fn(http::Progress) + Send + Sync> = Arc::new(move |p| {
             let done_ms = trigger.elapsed().as_secs_f64() * 1000.0;
@@ -547,18 +598,20 @@ impl State {
                 s.progress = p.done as f32 / http::MANY as f32;
                 if p.finished {
                     s.fetching = false;
-                    s.http_status = if p.cancelled {
-                        format!("Cancelled at {}/{}", p.done, http::MANY)
-                    } else {
-                        format!("Fetched {} ok, {} failed", p.ok, p.errors)
-                    };
+                    if p.errors > 0 && p.ok == 0 {
+                        s.error = Some(ErrorKind::Server);
+                    } else if !p.cancelled {
+                        s.status = format!(
+                            "{} requests · Fetched from the server in {}",
+                            fmt_count(p.ok),
+                            fmt_duration(done_ms)
+                        );
+                    }
                     if let Some(b) = s.bench.as_mut() {
                         b.many = Some((p.ok, p.errors));
                         b.http_ms = Some(done_ms);
                         b.http_finished = Some(Instant::now());
                     }
-                } else {
-                    s.http_status = format!("Fetching {}/{}", p.done, http::MANY);
                 }
             });
         });
@@ -575,16 +628,16 @@ impl State {
     /// `verify_payload`: also download the payload and verify its signature (scenario only).
     pub fn start_update_check_with(&mut self, verify_payload: bool) {
         let (Some(url), Some(handle)) = (self.cfg.update_url.clone(), self.handle.clone()) else {
-            self.update_status = "Check needs --update-url=<url>".into();
+            self.notice = "Could not check for updates.".into();
             return;
         };
         let pubkey = self.cfg.update_pubkey.clone();
-        self.update_status = "Checking for updates...".into();
+        self.notice = "Checking for updates…".into();
         let result = rune::task::spawn("update-check", move || {
             let outcome = update::check(&url, &pubkey, verify_payload);
             handle.update(move |s, tx| {
                 tx.instant();
-                s.update_status = outcome.summary();
+                s.notice = outcome.summary();
                 if let Some(b) = s.bench.as_mut() {
                     b.update = Some(outcome.clone());
                     b.update_finished = Some(Instant::now());
@@ -593,7 +646,7 @@ impl State {
             });
         });
         if let Err(e) = result {
-            self.update_status = format!("cannot start task: {e}");
+            self.notice = format!("Could not start the task: {e}");
         }
     }
 
@@ -603,19 +656,19 @@ impl State {
         let (Some(update), Some(handle)) = (self.update.clone(), self.handle.clone()) else {
             return;
         };
-        self.update_status = "Downloading update...".into();
+        self.notice = "Downloading the update…".into();
         let result = rune::task::spawn("update-install", move || {
             let outcome = update::download_verify_install(&update, true);
             handle.update(move |s, tx| match outcome {
                 Ok(_) => {
-                    s.update_status = "Installed, relaunching".into();
+                    s.notice = "Update installed. Restarting…".into();
                     tx.relaunch();
                 }
-                Err(e) => s.update_status = format!("install failed: {e}"),
+                Err(_) => s.notice = "The update signature is not valid.".into(),
             });
         });
         if let Err(e) = result {
-            self.update_status = format!("cannot start task: {e}");
+            self.notice = format!("Could not start the task: {e}");
         }
     }
 
@@ -635,7 +688,7 @@ impl State {
         let key = format!("child-{n}");
         let mut spec = SharedWindowSpec::new(
             key.clone(),
-            format!("Child {}", n + 1),
+            format!("Window {}", n + 1),
             (400.0, 300.0),
             child_view,
         )
@@ -651,9 +704,22 @@ impl State {
         .on_close(on_child_close);
         bench::child_presented_reset(&key);
         let presented_key = key.clone();
+        let presented_handle = self.handle.clone();
+        let requested = Instant::now();
         spec = spec.on_frame_presented(move |p| {
-            if let Some(at) = p.presented_at() {
-                bench::child_presented(&presented_key, at);
+            if let Some(at) = p.presented_at()
+                && bench::child_presented(&presented_key, at)
+                && let Some(handle) = &presented_handle
+            {
+                let (key, ms) = (
+                    presented_key.clone(),
+                    at.saturating_duration_since(requested).as_secs_f64() * 1000.0,
+                );
+                handle.update(move |s, _| {
+                    if let Some(c) = s.children.iter_mut().find(|c| c.key == key) {
+                        c.open_ms = Some(ms);
+                    }
+                });
             }
         });
         if let Some(handle) = self.handle.clone() {
@@ -666,6 +732,7 @@ impl State {
         self.children.push(Child {
             key,
             handle: window,
+            open_ms: None,
         });
         true
     }
@@ -736,7 +803,7 @@ impl State {
             }
             "open_child" => {
                 self.open_child(tx);
-                self.note_recent("Open child");
+                self.note_recent("New Window");
             }
             "load" => {
                 self.start_load();
@@ -970,7 +1037,7 @@ pub fn menu_items(
             "Help",
         ),
         app_menu(menu_action("Settings\u{2026}", "settings"), "File"),
-        menu_action("Open child", "open_child").menu("File"),
+        menu_action("New Window", "open_child").menu("File"),
         menu_action("Load from DB", "load").menu("File"),
         menu_action("Fetch from HTTP", "fetch").menu("File"),
         MenuItem::with_action("Insert 10k", |s: &mut State, tx: &mut Tx| {
@@ -1053,6 +1120,11 @@ pub fn window_on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     s.handle_chord(ev, tx)
 }
 
+/// The search box changed (kept as a free function for the view's `fn` handler).
+pub fn search_changed(s: &mut State) {
+    s.on_query_changed();
+}
+
 pub fn main_on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     s.handle_key(ev, tx)
 }
@@ -1074,10 +1146,7 @@ pub fn on_main_close(s: &mut State, _tx: &mut Tx) {
 /// Called every frame of the main window.
 pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     s.sync_menu();
-    if s.hide_dock != s.tray_hide_dock {
-        s.tray_hide_dock = s.hide_dock;
-        crate::tray::set_hide_dock(s.hide_dock);
-    }
+    crate::tray::set_menu_state(s.hide_dock, s.main_shown);
     crate::tray::tick(s.writing || s.fetching || s.tray_forced, s.progress, tx);
     let mut changed = s.take_answer();
     changed |= bench::state_step(s, tx);
@@ -1085,436 +1154,4 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-// ---- Views ------------------------------------------------------------------------------
-
-pub(crate) fn ui(z: f32) -> TextStyle {
-    TextStyle::new(13.0 * z, 400.0)
-}
-
-pub(crate) fn label(t: &Theme, z: f32, content: impl Into<String>) -> El {
-    text(content).font(ui(z)).color(t.text)
-}
-
-pub(crate) fn button(t: &Theme, z: f32, key: &'static str, caption: &str) -> El {
-    el().key(key)
-        .role("button")
-        .label(caption)
-        .focusable(true)
-        .h(30.0 * z)
-        .px(14.0)
-        .radius(6.0)
-        .fill(t.control_track)
-        .hover_fill(t.hover)
-        .center()
-        .child(
-            text(caption.to_string())
-                .font(TextStyle::new(13.0 * z, 500.0))
-                .color(t.text),
-        )
-}
-
-/// Sorted row indices for `column` (ties by id). Pure, so it runs on a task thread.
-pub fn sort_order(rows: &[Row], column: &str, dir: SortDir) -> Vec<u32> {
-    let mut order: Vec<u32> = (0..rows.len() as u32).collect();
-    let key = |a: &Row, b: &Row| match column {
-        "name" => a.name.cmp(&b.name),
-        "category" => a.category.cmp(&b.category),
-        "price" => a.price.total_cmp(&b.price),
-        "created" => a.created_at.cmp(&b.created_at),
-        _ => a.id.cmp(&b.id),
-    };
-    order.sort_by(|&i, &j| {
-        let (a, b) = (&rows[i as usize], &rows[j as usize]);
-        dir.apply(key(a, b)).then(a.id.cmp(&b.id))
-    });
-    order
-}
-
-/// The data grid: Rune-kit's `Table` (sticky header, sort, resizable columns, virtualized rows,
-/// keyboard navigation, selection) over the loaded rows; 80 / 240 / 140 / 110 / flexible columns.
-fn grid(s: &State, dark: bool, _accent: Color, z: f32) -> El {
-    let t = crate::theme::tokens(dark);
-    let body = TextStyle::new(t.font_md * z, 400.0);
-    let style = TableStyle {
-        row_height: t.row_height * z,
-        header_height: 28.0 * z,
-        cell_pad: t.space_md,
-        font: body,
-        mono: body.family(Family::Mono).features("'tnum' 1"),
-        header_font: TextStyle::new(t.font_sm * z, 500.0),
-        text: t.text,
-        muted: t.text_muted,
-        header_text: t.text_muted,
-        rule: t.border,
-        selected: t.selection,
-        stripe: t.surface,
-    };
-    let kit = Kit::neutral(dark);
-    Table::new(
-        |s: &State| &s.table,
-        |s: &mut State| &mut s.table,
-        |s: &State| s.visible_len(),
-        |s: &State, i| Cow::Owned(s.row(i).id.to_string()),
-    )
-    .column(
-        TableColumn::new("id", "ID")
-            .width(80.0)
-            .min(48.0)
-            .align(Align::End)
-            .sortable(),
-    )
-    .column(
-        TableColumn::new("name", "Name")
-            .width(240.0)
-            .min(80.0)
-            .sortable(),
-    )
-    .column(
-        TableColumn::new("category", "Category")
-            .width(140.0)
-            .min(80.0)
-            .sortable(),
-    )
-    .column(
-        TableColumn::new("price", "Price")
-            .width(110.0)
-            .min(64.0)
-            .align(Align::End)
-            .sortable(),
-    )
-    .column(
-        TableColumn::new("created", "Created")
-            .flex(1.0)
-            .min(140.0)
-            .sortable(),
-    )
-    .cell(|s: &State, i, column| {
-        let r = s.row(i);
-        match column {
-            "id" => GridCell::text(r.id.to_string()).mono(),
-            "name" => GridCell::text(&r.name),
-            "category" => GridCell::text(&r.category),
-            "price" => GridCell::text(r.price_text()),
-            _ => GridCell::text(r.created_text()),
-        }
-    })
-    .row(|s: &State, i, row| {
-        let id = s.row(i).id;
-        row.on_secondary_press(move |s: &mut State, press, tx| {
-            if !s.table.is_selected(&id.to_string()) {
-                s.table.select(id.to_string());
-            }
-            s.row_context_menu(tx, id, press);
-        })
-    })
-    .on_sort(|s: &mut State, column, dir, _| s.start_sort(column, dir))
-    .on_open(|s: &mut State, id, tx| s.open_row(id, tx))
-    .zebra(true)
-    .style(style)
-    .name("Items")
-    .build(s, &kit)
-    .key("list")
-    .grow(1.0)
-    .min_h(0.0)
-}
-
-/// The search box: Obel Mono (the `Mono` font slot), single line.
-fn search_box(s: &State, t: &Theme) -> El {
-    text_input(&s.query, TextStyle::new(13.0, 400.0).family(Family::Mono))
-        .key("search")
-        .single_line()
-        .on_edit(|s: &mut State| &mut s.query)
-        .on_input_change(|s: &mut State, _| s.on_query_changed())
-        .label("Search")
-        .placeholder("search name (LIKE)", t.text_secondary)
-        .w(300.0)
-        .h(30.0)
-        .px(8.0)
-        .radius(6.0)
-        .fill(t.control_track)
-        .border(1.0, t.card_border)
-}
-
-pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    // Follows the system appearance (the view re-runs when it flips) unless the View menu forced
-    // light or dark.
-    let system_dark = cx.system_dark();
-    s.seen_dark.set(system_dark);
-    let dark = match s.scheme {
-        ColorScheme::Dark => true,
-        ColorScheme::Light => false,
-        _ => system_dark,
-    };
-    let z = s.zoom;
-    let t = tok::theme(dark);
-    let insets = cx.chrome_insets();
-    let custom_bar = insets.height > 0.0;
-
-    // Custom titlebar: app title + search box, 40 px, drags the window (a double press zooms),
-    // clear of the traffic lights on the leading edge.
-    let bar = row()
-        .key("titlebar")
-        .window_drag()
-        .w_full()
-        .h(TITLEBAR_H)
-        .items_center()
-        .gap(14.0)
-        .pl(insets.leading.max(12.0) + 4.0)
-        .pr(insets.trailing.max(12.0))
-        .child(
-            text("Rune Bench")
-                .font(TextStyle::new(15.0, 700.0))
-                .color(t.text),
-        )
-        .child(el().grow(1.0))
-        .child(search_box(s, &t));
-
-    let mut header = row().items_center().gap(10.0);
-    if !custom_bar {
-        header = header
-            .child(
-                text("Rune Bench")
-                    .font(TextStyle::new(18.0, 700.0))
-                    .color(t.text),
-            )
-            .child(el().grow(1.0));
-    } else {
-        header = header.child(el().grow(1.0));
-    }
-    header = header
-        .child(
-            button(&t, z, "open-child", "Open child").on_press_tx(|s: &mut State, tx| {
-                s.open_child(tx);
-            }),
-        )
-        .child(
-            button(&t, z, "open-fonts", "Fonts").on_press_tx(|s: &mut State, tx| s.open_fonts(tx)),
-        )
-        .child(
-            button(&t, z, "check-update", "Check for updates")
-                .on_press(|s: &mut State| s.start_update_check()),
-        );
-    if s.update.is_some() {
-        header = header.child(
-            button(&t, z, "install-update", "Install update")
-                .on_press(|s: &mut State| s.start_install()),
-        );
-    }
-
-    let mut db_row = row()
-        .items_center()
-        .gap(10.0)
-        .child(label(&t, z, "SQLite"))
-        .child(button(&t, z, "db-load", "Load").on_press(|s: &mut State| s.start_load()))
-        .child(button(&t, z, "db-insert", "Insert 10k").on_press(|s: &mut State| s.start_insert()));
-    if !custom_bar {
-        db_row = db_row.child(search_box(s, &t));
-    }
-
-    let http_row = row()
-        .items_center()
-        .gap(10.0)
-        .child(label(&t, z, "HTTP"))
-        .child(button(&t, z, "http-fetch", "Fetch").on_press(|s: &mut State| s.start_fetch(None)))
-        .child(
-            button(&t, z, "http-fetch-100", "Fetch 100")
-                .on_press(|s: &mut State| s.start_fetch_many()),
-        )
-        .child(
-            text(s.http_status.clone())
-                .font(ui(z))
-                .color(t.text_secondary),
-        );
-
-    let mut status = row()
-        .items_center()
-        .gap(14.0)
-        .child(text(s.status.clone()).font(ui(z)).color(t.text_secondary));
-    if !s.update_status.is_empty() {
-        status = status.child(
-            text(s.update_status.clone())
-                .font(ui(z))
-                .color(t.text_secondary),
-        );
-    }
-    if s.bench.is_some() {
-        status = status.child(
-            text(format!("frame tick {}", s.beat))
-                .font(ui(z))
-                .color(t.text_secondary),
-        );
-    }
-
-    let list = grid(s, dark, cx.accent(), z);
-
-    let body = col()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(12.0)
-        .gap(10.0)
-        .child(header)
-        .child(db_row)
-        .child(http_row)
-        .child(status)
-        .child(list);
-
-    let mut root = col().w_full().h_full().min_h(0.0).fill(t.bg);
-    if custom_bar {
-        root = root.child(bar);
-    }
-    root.child(body)
-}
-
-/// A round caption button for the frameless child windows.
-fn caption_button(t: &Theme, key: &'static str, glyph: &str, label_text: &str) -> El {
-    el().key(key)
-        .role("button")
-        .label(label_text)
-        .focusable(true)
-        .size(22.0, 22.0)
-        .radius(11.0)
-        .fill(t.control_track)
-        .hover_fill(t.hover)
-        .center()
-        .child(
-            text(glyph.to_string())
-                .font(TextStyle::new(13.0, 600.0))
-                .color(t.text),
-        )
-}
-
-pub(crate) fn dark_for(s: &State, cx: &Cx<State>) -> bool {
-    match s.scheme {
-        ColorScheme::Dark => true,
-        ColorScheme::Light => false,
-        _ => cx.system_dark(),
-    }
-}
-
-pub fn child_view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tok::theme(dark_for(s, cx));
-    let z = s.zoom;
-    let bar = row()
-        .key("child-bar")
-        .window_drag()
-        .w_full()
-        .h(CHILD_BAR_H)
-        .items_center()
-        .gap(8.0)
-        .px(12.0)
-        .child(
-            text("Child window")
-                .font(TextStyle::new(14.0, 700.0))
-                .color(t.text),
-        )
-        .child(el().grow(1.0))
-        .child(
-            caption_button(&t, "child-minimize", "-", "Minimize")
-                .on_press_tx(|_: &mut State, tx| tx.minimize()),
-        )
-        .child(
-            caption_button(&t, "child-close", "x", "Close")
-                .on_press_tx(|_: &mut State, tx| tx.close_window()),
-        );
-    let body = col()
-        .grow(1.0)
-        .padding(16.0)
-        .gap(10.0)
-        .child(label(&t, z, format!("Open children: {}", s.children.len())))
-        .child(label(
-            &t,
-            z,
-            format!("Shared counter: {}", s.shared_counter),
-        ))
-        .child(label(
-            &t,
-            z,
-            format!("Rows in the main list: {}", s.visible_len()),
-        ))
-        .child(
-            button(&t, z, "child-increment", "Increment shared counter")
-                .on_press(|s: &mut State| s.shared_counter += 1),
-        );
-    // Translucent fill over the system material: vibrancy on macOS, blur where the platform
-    // offers it, the plain fill elsewhere. Rounded corners are the element's own radius.
-    col()
-        .w_full()
-        .h_full()
-        .radius(12.0)
-        .fill(t.bg.alpha(0.78))
-        .system_material(SystemMaterial::Popover)
-        .child(bar)
-        .child(body)
-}
-
-pub fn fonts_view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tok::theme(dark_for(s, cx));
-    let families: [(&str, Family); 4] = [
-        ("Allo (embedded sans)", Family::Named("Allo")),
-        ("Obel Mono (embedded mono)", Family::Named("Obel Mono")),
-        ("Helvetica Neue (system)", Family::Named("Helvetica Neue")),
-        ("Menlo (system)", Family::Named("Menlo")),
-    ];
-    let weights: [(&str, f32); 3] = [("Regular", 400.0), ("Medium", 500.0), ("Bold", 700.0)];
-    let mut root = col()
-        .w_full()
-        .h_full()
-        .fill(t.bg)
-        .padding(16.0)
-        .gap(6.0)
-        .child(
-            text("Fonts")
-                .font(TextStyle::new(18.0, 700.0))
-                .color(t.text),
-        );
-    for (name, family) in families {
-        root = root.child(
-            text(name)
-                .font(TextStyle::new(12.0, 400.0))
-                .color(t.text_secondary),
-        );
-        for (weight_name, weight) in weights {
-            root = root.child(
-                text(format!(
-                    "{weight_name} {weight:.0}: The quick brown fox 0123456789 ÅÉÎõü"
-                ))
-                .key(format!("font-{name}-{weight_name}"))
-                .font(TextStyle::new(15.0, weight).family(family))
-                .color(t.text),
-            );
-        }
-    }
-    root
-}
-
-pub fn settings_view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tok::theme(dark_for(s, cx));
-    let z = s.zoom;
-    col()
-        .w_full()
-        .h_full()
-        .fill(t.bg)
-        .padding(16.0)
-        .gap(10.0)
-        .child(
-            text("Settings")
-                .font(TextStyle::new(18.0, 700.0))
-                .color(t.text),
-        )
-        .child(label(
-            &t,
-            z,
-            format!(
-                "Database: {}",
-                s.cfg
-                    .db
-                    .as_ref()
-                    .map_or("(none)".into(), |p| p.display().to_string())
-            ),
-        ))
-        .child(label(&t, z, format!("Zoom: {:.0}%", z * 100.0)))
-        .child(
-            button(&t, z, "settings-dark", "Toggle dark mode")
-                .on_press_tx(|s: &mut State, tx| s.toggle_dark(tx)),
-        )
-}
+pub use crate::ui::{child_view, fonts_view, settings_view, view};

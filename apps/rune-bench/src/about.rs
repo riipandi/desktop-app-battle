@@ -3,15 +3,16 @@
 //! focuses it), not resizable, closed by Esc (`window_on_key`) and Cmd+W (Close Window).
 //! Opt+click on the menu item opens the standard macOS panel instead.
 
-use rune::tok;
 use rune::{
     Chrome, Cx, El, Pixels, ScrollSpec, SharedWindowSpec, TextStyle, Tx, WindowOptions, col, el,
     row, text,
 };
 
-use crate::app::{State, button, dark_for, label, window_on_key};
+use crate::app::{State, window_on_key};
 use crate::bench;
 use crate::platform;
+use crate::theme::{Tokens, tokens};
+use crate::ui::{button, dark_for, label, muted, title};
 
 pub const TITLE: &str = "About Battle Rune";
 const SIZE: (f32, f32) = (380.0, 560.0);
@@ -90,16 +91,25 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.about = Some(tx.open_shared_window(spec));
 }
 
-fn link(t: &tok::Theme, z: f32, key: &'static str, caption: &str, url: &'static str) -> El {
-    button(t, z, key, caption).on_press_tx(move |_: &mut State, tx| {
+fn link(
+    t: &Tokens,
+    accent: rune::Color,
+    z: f32,
+    key: &'static str,
+    caption: &str,
+    url: &'static str,
+) -> El {
+    button(t, accent, z, key, caption, true).on_press_tx(move |_: &mut State, tx| {
         let _ = tx.open_url(url);
     })
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tok::theme(dark_for(s, cx));
+    let t = tokens(dark_for(s, cx));
+    let accent = cx.accent();
     let z = s.zoom;
-    let small = TextStyle::new(11.0, 400.0);
+    let small = TextStyle::new(t.font_sm, 400.0);
+    let rev = env!("BENCH_RUNE_REV");
     let mut icon = el().size(96.0, 96.0).radius(20.0);
     if let Some(pixels) = &s.about_icon {
         icon = icon.pixels(pixels);
@@ -111,7 +121,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else {
             text(line.to_string())
                 .font(small)
-                .color(t.text_secondary)
+                .color(t.text_muted)
                 .wrap()
                 .w_full()
         });
@@ -120,60 +130,60 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .key("credits")
         .w_full()
         .focusable(true)
+        .label("Credits and licenses")
+        .focus_ring(2.0, 1.0, accent)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
         .h(250.0)
-        .padding(8.0)
-        .radius(6.0)
-        .fill(t.control_track)
+        .padding(t.space_sm)
+        .radius(t.radius_md)
+        .fill(t.surface)
         .child(lines);
     let copy_caption = if s.about_copied {
         "Copied"
     } else {
-        "Copy version info"
+        "Copy Version Info"
     };
     col()
         .w_full()
         .h_full()
-        .fill(t.bg)
-        .padding(16.0)
-        .gap(8.0)
+        .fill(t.background)
+        .padding(t.space_lg)
+        .gap(t.space_sm)
         .items_center()
         .child(icon.key("about-icon").label("Battle Rune icon"))
-        .child(
-            text("Battle Rune")
-                .font(TextStyle::new(20.0, 700.0))
-                .color(t.text),
-        )
+        .child(title(t, z, "Battle Rune"))
         .child(label(
-            &t,
+            t,
             z,
             format!(
-                "Version {} (build {})",
+                "Version {} ({})",
                 env!("CARGO_PKG_VERSION"),
                 env!("BENCH_GIT_SHA")
             ),
         ))
-        .child(label(
-            &t,
-            z,
-            format!(
-                "Built with Rune @ {}",
-                &env!("BENCH_RUNE_REV")[..8.min(env!("BENCH_RUNE_REV").len())]
-            ),
-        ))
+        .child(muted(t, z, format!("Rune {}", &rev[..7.min(rev.len())])))
         .child(
             row()
-                .gap(8.0)
-                .child(link(&t, z, "about-rune", "Rune on GitHub", RUNE_URL))
-                .child(link(&t, z, "about-repo", "Benchmark repository", REPO_URL)),
+                .gap(t.space_sm)
+                .child(link(t, accent, z, "about-rune", "Rune on GitHub", RUNE_URL))
+                .child(link(
+                    t,
+                    accent,
+                    z,
+                    "about-repo",
+                    "Benchmark Repository",
+                    REPO_URL,
+                )),
         )
         .child(credits)
         .child(
-            button(&t, z, "about-copy", copy_caption).on_press_tx(|s: &mut State, tx| {
-                tx.copy(version_info());
-                s.about_copied = true;
-            }),
+            button(t, accent, z, "about-copy", copy_caption, true).on_press_tx(
+                |s: &mut State, tx| {
+                    tx.copy(version_info());
+                    s.about_copied = true;
+                },
+            ),
         )
 }

@@ -196,9 +196,9 @@ fn apply(effect: Effect, progress: f32) {
         }
         // The title is macOS-only (text next to the icon); the tooltip works everywhere.
         let (title, tooltip) = match effect {
-            Effect::Frame(_) => (format!("{percent}%"), format!("Rune Bench: {percent}%")),
-            Effect::Badge => (String::new(), "Rune Bench: done".to_string()),
-            Effect::Idle => (String::new(), "Rune Bench".to_string()),
+            Effect::Frame(_) => (format!("{percent}%"), format!("Battle Rune: {percent}%")),
+            Effect::Badge => (String::new(), "Battle Rune: done".to_string()),
+            Effect::Idle => (String::new(), "Battle Rune".to_string()),
         };
         if cfg!(target_os = "macos") {
             tray.set_title(title);
@@ -207,27 +207,39 @@ fn apply(effect: Effect, progress: f32) {
     });
 }
 
-fn menu(hide_dock: bool) -> Vec<TrayItem> {
+/// The tray menu (design.md "Tray menu"): one Show/Hide item whose label follows the window.
+fn menu(hide_dock: bool, shown: bool) -> Vec<TrayItem> {
+    let toggle = if shown {
+        "Hide Battle Rune"
+    } else {
+        "Show Battle Rune"
+    };
     let mut items = vec![
-        TrayItem::action("show", "Show"),
-        TrayItem::action("hide", "Hide"),
-        TrayItem::action("child", "Open child"),
-        TrayItem::action("update", "Check for updates"),
-        TrayItem::Separator,
+        TrayItem::action("toggle", toggle),
+        TrayItem::action("child", "Open Window"),
+        TrayItem::action("update", "Check for Updates…"),
     ];
     if cfg!(target_os = "macos") {
         items.push(TrayItem::check("hide_dock", "Hide from Dock", hide_dock));
-        items.push(TrayItem::Separator);
     }
-    items.push(TrayItem::action("quit", "Quit"));
+    items.push(TrayItem::Separator);
+    items.push(TrayItem::action("quit", "Quit Battle Rune"));
     items
 }
 
-/// Re-draws the tray menu with the current "Hide from Dock" checkmark. UI thread only.
-pub fn set_hide_dock(hide_dock: bool) {
+thread_local! {
+    /// What the tray menu was last drawn with: (Hide from Dock, window shown).
+    static DRAWN: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, true)) };
+}
+
+/// Re-draws the tray menu when the checkmark or the Show/Hide label changed. UI thread only.
+pub fn set_menu_state(hide_dock: bool, shown: bool) {
+    if DRAWN.with(|d| d.replace((hide_dock, shown))) == (hide_dock, shown) {
+        return;
+    }
     TRAY.with(|t| {
         if let Some(tray) = t.borrow().as_ref() {
-            tray.set_menu(menu(hide_dock));
+            tray.set_menu(menu(hide_dock, shown));
         }
     });
 }
@@ -239,14 +251,27 @@ pub fn create(handle: AppHandle<State>, hide_dock: bool) {
         Ok(icon) => icon,
         Err(e) => return eprintln!("rune-bench: tray icon: {e}"),
     };
-    let spec = TraySpec::new("dev.bench.rune", "Rune Bench", icon)
-        .tooltip("Rune Bench")
-        .menu(menu(hide_dock));
+    DRAWN.with(|d| d.set((hide_dock, true)));
+    let spec = TraySpec::new("dev.battle.rune", "Battle Rune", icon)
+        .tooltip("Battle Rune")
+        .menu(menu(hide_dock, true));
     let result = Tray::new(spec, move |event| match event {
-        TrayEvent::Activate { .. } => crate::show_window(&handle),
+        TrayEvent::Activate { .. } => {
+            crate::show_window(&handle);
+            handle.update(|s, _| s.main_shown = true);
+        }
         TrayEvent::Menu(id) => match id.as_str() {
-            "show" => crate::show_window(&handle),
-            "hide" => handle.hide(),
+            "toggle" => {
+                let h = handle.clone();
+                handle.update(move |s, _| {
+                    if s.main_shown {
+                        h.hide();
+                    } else {
+                        crate::show_window(&h);
+                    }
+                    s.main_shown = !s.main_shown;
+                });
+            }
             "child" => handle.update(|s, tx| {
                 s.open_child(tx);
             }),

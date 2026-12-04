@@ -32,9 +32,12 @@ pub struct Outcome {
 impl Outcome {
     pub fn summary(&self) -> String {
         match (&self.error, self.available, &self.version) {
-            (Some(e), _, _) => format!("update check failed: {e}"),
-            (None, true, Some(v)) => format!("update available: v{v}"),
-            _ => "up to date".to_string(),
+            (Some(_), _, _) => "Could not check for updates.".to_string(),
+            (None, true, _) if self.verify_ok == Some(false) => {
+                "The update signature is not valid.".to_string()
+            }
+            (None, true, Some(v)) => format!("Version {v} is available."),
+            _ => "You\u{2019}re up to date.".to_string(),
         }
     }
 }

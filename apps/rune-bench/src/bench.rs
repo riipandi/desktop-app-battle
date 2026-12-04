@@ -201,13 +201,21 @@ pub fn set_first_frame(ms: f64) {
     *FIRST_FRAME_MS.lock().unwrap_or_else(|e| e.into_inner()) = Some(ms);
 }
 
-pub fn child_presented(key: &str, at: Instant) {
-    CHILD_PRESENTED
+/// Records a child's first presented frame. True when this was the first.
+pub fn child_presented(key: &str, at: Instant) -> bool {
+    use std::collections::hash_map::Entry;
+    match CHILD_PRESENTED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
         .entry(key.to_string())
-        .or_insert(at);
+    {
+        Entry::Vacant(v) => {
+            v.insert(at);
+            true
+        }
+        Entry::Occupied(_) => false,
+    }
 }
 
 /// Forgets a child's first presented frame (called when its window is requested).

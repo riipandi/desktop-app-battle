@@ -146,11 +146,17 @@ fn clicking_open_child_opens_a_window_up_to_five() {
         "capped at five"
     );
     // The child reads the state it shares with the main window.
-    rt.state.shared_counter = 7;
+    rt.state.detail = Some(db::Row {
+        id: 7,
+        name: "bravo-000007".into(),
+        category: "books".into(),
+        price: 1.5,
+        created_at: "2024-01-01 00:00:00".into(),
+    });
     rt.frame(DT);
     let seen = rt.with_window("child-0", |child| {
         child.frame(DT);
-        child.find("child-increment").is_some()
+        child.find("child-close-button").is_some()
     });
     assert_eq!(seen, Some(true));
 }
@@ -435,7 +441,7 @@ fn tray_only_flag_starts_hidden_from_dock() {
         ..Config::default()
     };
     let mut s = State::new(Arc::new(cfg), None);
-    assert!(s.hide_dock && s.tray_hide_dock);
+    assert!(s.hide_dock);
     s.set_hide_dock(false);
     assert!(!s.hide_dock);
     assert!(!State::new(Arc::default(), None).hide_dock);
