@@ -27,7 +27,7 @@ Use the `Key` column everywhere: folder names, file names, CSV columns.
 | Idle CPU              | Average CPU % over 10 s with no input                                                                                                                                                                                         |
 | GPU usage             | Per-process GPU time (ms/s) and GPU power (mW), idle and during scroll: `sudo powermetrics --samplers gpu_power,tasks --show-process-gpu`                                                                                     |
 | Graphics memory       | `footprint -p <pid>` categories IOAccelerator / IOSurface / graphics, idle and with 5 child windows                                                                                                                           |
-| Energy                | Combined CPU+GPU power (mW) from `powermetrics` over the same scenario — CPU-rendered and GPU-rendered frameworks are compared on total cost, not GPU alone                                                                   |
+| Energy                | Combined CPU+GPU power (mW) from `powermetrics` over the same scenario. CPU-rendered and GPU-rendered frameworks are compared on total cost, not GPU alone                                                                    |
 | Render stress         | Scroll a 10,000-row list; frame time p50/p95/p99, dropped frames                                                                                                                                                              |
 | Multi-window overhead | RSS and open time for 1 main + 5 child windows                                                                                                                                                                                |
 | Build time            | Clean release build and incremental build after a 1-line change                                                                                                                                                               |
@@ -79,13 +79,16 @@ framework executor, async runtime) in `docs/research/<key>.md`.
 
 ### B. Size (measured, bytes)
 
-| Metric       | How                                                                          |
-| ------------ | ---------------------------------------------------------------------------- |
-| Binary size  | Release binary with the shared release profile below, after `strip`          |
-| Bundle size  | Final distributable: `.app` folder and `.dmg` (macOS); note others if built  |
-| Dependencies | Number of crates in `cargo tree --prefix none -e normal \| sort -u \| wc -l` |
+| Metric       | How                                                                                    |
+| ------------ | -------------------------------------------------------------------------------------- |
+| Binary size  | Release binary built with the shared release profile (see "Release profile"), stripped |
+| Bundle size  | Final distributable: `.app` folder and `.dmg` (macOS); note others if built            |
+| Dependencies | Number of crates in `cargo tree --prefix none -e normal \| sort -u \| wc -l`           |
 
 ### C. Features (yes / partial / no, with evidence)
+
+Every feature claim needs evidence: a file path and line in the framework repo, a documentation
+link, or a working example in `apps/`. Write "unverified" when there is no evidence.
 
 - **Multi-window**: open child windows from the main window, parent/child
   relationship (modal, always on top of parent, closes with parent), passing
@@ -196,7 +199,7 @@ framework executor, async runtime) in `docs/research/<key>.md`.
 - **Maturity**: license, latest release, commit activity, documentation,
   examples, crates.io availability.
 
-### D. Developer experience (subjective, scored 1–5)
+### D. Developer experience (subjective, scored 1 to 5)
 
 Scored per framework after its bench app is built. Each score needs a short justification with
 concrete examples (code snippets, error messages, time lost). Objective proxies are recorded next to
@@ -209,16 +212,16 @@ the score where they exist.
 | Learning curve   | Time from zero to a working window with a list and a button                  | Minutes, from the friction log                      |
 | Compiler errors  | Type and macro errors are understandable and point to the cause              | Worst error message, quoted                         |
 | Iteration speed  | Edit → see result loop; hot reload or not                                    | Edit-to-screen time (criteria A)                    |
-| Debugging        | Inspector, layout debug overlay, logging, panics with useful context         | Tools available                                     |
+| Debugging        | Inspector, layout debug overlay, logging                                     | Tools available                                     |
 | Async and state  | Background work and shared state across windows without fighting it          | Workarounds needed                                  |
 | Stability        | Crashes, API churn, breaking changes between commits                         | Crashes hit while building                          |
 | Ecosystem        | Ready widgets (text input, list, menu), third-party crates, community        | Widgets that had to be written by hand              |
 | AI-assistant fit | How often an AI coding agent wrote wrong/invented APIs and needed correction | Count from the friction log                         |
-| Runtime errors   | Panics and runtime errors point to the cause; inspector or debug overlay     | Examples quoted                                     |
+| Runtime errors   | Panics and runtime errors point to the cause                                 | Examples quoted                                     |
 | Architecture fit | State and logic can live outside the UI and be tested without it             | Lines of logic testable without the framework       |
 | Upgrade cost     | Effort to move to a newer framework version                                  | Lines changed in an upgrade (e.g. gpui git → 0.2.2) |
 
-The executor keeps a **friction log** in `docs/research/<key>.md` under "DX notes" while building:
+The executor keeps a friction log in `docs/research/<key>.md` under "DX notes" while building:
 each entry is what was attempted, what went wrong, and how long it took. Scores are assigned from
 that log at report time, by one reviewer for all three frameworks so the scale is consistent.
 
@@ -247,10 +250,6 @@ that log at report time, by one reviewer for all three frameworks so the scale i
 Collected by `scripts/project-health.sh` (uses `gh` and the crates.io API) into
 `results/<date>/<key>-health.json`.
 
-Every feature claim needs evidence: a file path and line in the framework repo,
-a documentation link, or a working example in `apps/`. Write "unverified"
-when there is no evidence. Do not guess.
-
 ## Repository layout
 
 ```text
@@ -265,7 +264,7 @@ assets/icon/, assets/dmg/ App icon (.icns + PNG sizes) and DMG background/licens
 vendor/                   Framework clones for source reading (gitignored)
 ```
 
-Each app is a **separate crate**, not a workspace member. The three frameworks
+Each app is a separate crate, not a workspace member. The three frameworks
 pull large and possibly conflicting dependency trees; a shared workspace would
 mix their builds and distort build-time and dependency numbers.
 
@@ -274,7 +273,7 @@ mix their builds and distort build-time and dependency numbers.
 Every `apps/<key>-bench` implements the same behavior:
 
 1. Main window 1024×768 with a title, a button, and a 10,000-row virtual list. The main window
-   uses a **custom titlebar**: native titlebar hidden, content drawn into the titlebar area (app
+   uses a custom titlebar: native titlebar hidden, content drawn into the titlebar area (app
    title plus the search box), native macOS traffic lights kept and repositioned to fit a 40 px
    bar, the bar drags the window, and double-click zooms (follows the system setting).
    `--native-titlebar` switches back to the standard titlebar (for comparison).
@@ -364,7 +363,7 @@ Every `apps/<key>-bench` implements the same behavior:
 
 ### Test app, phase 2
 
-Built after phase 1 (items 1–10) works and is verified. Same rules: identical behavior in every
+Built after phase 1 (items 1 to 10) works and is verified. Same rules: identical behavior in every
 app, gaps recorded instead of faked.
 
 1. **Editor window** (File → Open Editor, Cmd+E): two tabs.
@@ -446,7 +445,7 @@ After phase 2, each app is packaged for macOS with the same branding:
 ### Screenshots
 
 The report shows the same screens for every app, light and dark, captured with the
-**Screendrop MCP server** (`screendrop`, configured locally in Claude Code). The `tester` agent
+Screendrop MCP server (`screendrop`, configured locally in Claude Code). The `tester` agent
 starts the app with `--state=<name> --theme=<light|dark>`, waits for `STATE_READY`, captures the
 window named by `WINDOW_ID` (window only, 2×, same display for all apps), and saves it to the path
 below. Menus, the tray menu, and the mounted DMG are captured as a screen region. Screendrop
@@ -474,17 +473,6 @@ Output: `docs/screenshots/<key>/<state>-<light|dark>.png`, committed (PNG, lossl
 framework cannot show get a placeholder entry in the report, not a fake image. The report places the
 three apps side by side per state.
 
-Shared release profile (copy into each `Cargo.toml`):
-
-```toml
-[profile.release]
-opt-level = 3
-lto = "thin"
-codegen-units = 1
-strip = true
-debug = false
-```
-
 ## Workflow
 
 1. **Research** (`researcher` agent): read the source and docs of each framework,
@@ -494,7 +482,7 @@ debug = false
    `results/<date>/`, record machine info (`sw_vers`, `uname -m`, `rustc -V`,
    CPU, RAM, power source).
 4. **Report**: write `docs/REPORT.md` from the raw results. Each number must link to its raw
-   file. The report always includes a **time cost** table per framework: clean release build,
+   file. The report always includes a time cost table per framework: clean release build,
    incremental build, test build, test run, total build + test, and edit-to-screen (with and
    without hot reload), and the screenshots per state side by side (see "Screenshots").
 
@@ -508,11 +496,12 @@ builds or other measurements.
 - Laptop on AC power, other heavy apps closed, display not sleeping.
 - Warm-up 3 runs, then at least 20 measured runs. Report median and p95, not
   only the mean.
-- `powermetrics` needs `sudo`; agents never run `sudo`. GPU/energy runs are
-  started by the user (script prints the exact command), other metrics are not.
+- `powermetrics` and `purge` need `sudo`, and agents never run `sudo`. The script prints the
+  exact command and the user runs the GPU, energy, and cold-start measurements. Scripts run every
+  other metric without `sudo`.
 - Never edit raw results by hand. If a run is bad, rerun it and note why.
-- Pin each framework to a specific git commit or version in `Cargo.toml` and
-  record it in the report.
+- Record each framework's pinned version or git commit in the report (pinning rules are in
+  "Conventions").
 
 ## Conventions
 
@@ -529,7 +518,7 @@ builds or other measurements.
 - Docs and code comments in English. Markdown is checked with `rumdl` (`.rumdl.toml`): run
   `make fmt-md` before committing docs.
 - Commit messages: Conventional Commits (`feat(gpui): ...`, `docs: ...`).
-- **Atomic commits**: every agent commits its own work as it goes, one logical change per
+- Atomic commits: every agent commits its own work as it goes, one logical change per
   commit:
   - One concern per commit: one feature, fix, script, or doc topic. Do not mix frameworks
     (`apps/gpui-bench` and `apps/rune-bench` never share a commit), and do not mix code with
@@ -548,11 +537,26 @@ builds or other measurements.
 - Do not commit build output, `vendor/`, or `.dmg`/`.app` files. Commit sizes
   and numbers instead.
 
+### Release profile
+
+Copy into each app's `Cargo.toml`:
+
+```toml
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+debug = false
+```
+
 ## Required tools
 
-`rustup`, `cargo`, `hyperfine`, `jq`, `gh`, `sqlite3`, `python3` (fixture server), `rumdl`
-(Markdown lint/format). macOS: Xcode Command Line Tools. Run `make prepare` to install missing
-tools.
+`rustup`, `cargo`, `hyperfine`, `jq`, `gh`, `sqlite3`, `python3` (fixture server and asset
+generators), `rumdl` (Markdown lint and format), `shellcheck`, `cargo-packager`, `cargo-audit`,
+`cargo-deny`, and `cargo-geiger`. On macOS: Xcode Command Line Tools, plus full Xcode for the
+Metal shader compiler that GPUI needs. Screenshots need the Screendrop app and its MCP server.
+Run `make prepare` to install the missing command-line tools.
 
 ## Claude Code agents
 

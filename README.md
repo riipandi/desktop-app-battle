@@ -1,8 +1,8 @@
 # desktop-app-battle
 
-Which Rust desktop UI framework should you build a real app with? This project builds the **same
-test app** in three frameworks and compares them on measured performance, size, features, and
-developer experience.
+This project builds the same test app in three Rust desktop UI frameworks and compares them on
+measured performance, size, features, and developer experience, to decide which one to build a
+real app with.
 
 | Key    | Framework                                                           | Version used       | Rendering          |
 | ------ | ------------------------------------------------------------------- | ------------------ | ------------------ |
@@ -22,7 +22,7 @@ developer experience.
   system, themes, screen routing, web view (WebGL test page), accessibility, IME and i18n, clipboard
   and drag and drop, dialogs, packaging with custom icon and DMG, auto-update, testing support.
 - **Developer experience**: API ergonomics, docs, compiler and runtime errors, debugging, how
-  often an AI agent guessed the API wrong; scored 1–5 from a friction log kept while building.
+  often an AI agent guessed the API wrong; scored 1 to 5 from a friction log kept while building.
 - **Quality and project health**: `cargo audit`/`deny`, unsafe code, notarization, bus factor,
   release cadence, issue response time.
 
@@ -57,8 +57,9 @@ Early findings from the research, before any measurement:
 - **GPUI** is the most mature, but the last crates.io release is from October 2025 and newer
   work lives only in the Zed repo. Tray and global hotkeys need external crates.
 - **Rune** is the only one with a built-in tray; it is pre-release and git-only.
-- **CPUI** renders on the CPU, is immediate-mode, and is a few weeks old; it has no tray or
-  built-in executor, and points to `cargo-packager` for bundling.
+- **CPUI** renders on the CPU, is immediate-mode, and its repository was created on
+  2026-11-28. It has no tray or built-in executor, and its docs point to `cargo-packager` for
+  bundling.
 
 Results will be published in `docs/REPORT.md`.
 
