@@ -347,7 +347,11 @@ fn launch(
                     window.activate_window();
                     if let Some(link) = integration::parse_deep_link(&message) {
                         view.open_deep_link(link, window, cx);
+                    } else if let Some(path) = integration::file_from_url(&message) {
+                        view.open_in_files(path, window, cx);
                     }
+                    // For scripts: what the link or file did.
+                    println!("OPENED={message} ROUTE={}", view.router.current().path());
                 })
                 .ok();
             });

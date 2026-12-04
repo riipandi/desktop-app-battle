@@ -46,6 +46,29 @@ pub fn parse_deep_link(url: &str) -> Option<DeepLink> {
     })
 }
 
+/// The path in a `file://` URL (what macOS passes for a file opened with the app), with
+/// `%XX` escapes decoded. Anything else is `None`.
+pub fn file_from_url(url: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    // `file://localhost/x` and `file:///x` both name `/x`.
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = rest.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let path = PathBuf::from(String::from_utf8(out).ok()?);
+    path.is_absolute().then_some(path)
+}
+
 /// The socket the first instance listens on (one per user).
 pub fn socket_path() -> PathBuf {
     std::env::temp_dir().join(format!("battle-gpui-{}.sock", unsafe { libc::getuid() }))
@@ -212,6 +235,21 @@ mod tests {
             "",
         ] {
             assert_eq!(parse_deep_link(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn file_urls_become_paths() {
+        assert_eq!(
+            file_from_url("file:///tmp/a%20b/data.csv"),
+            Some(PathBuf::from("/tmp/a b/data.csv"))
+        );
+        assert_eq!(
+            file_from_url("file://localhost/tmp/doc.md"),
+            Some(PathBuf::from("/tmp/doc.md"))
+        );
+        for bad in ["battle://row/1", "file://relative", "file:///tmp/%zz", ""] {
+            assert_eq!(file_from_url(bad), None, "{bad}");
         }
     }
 
