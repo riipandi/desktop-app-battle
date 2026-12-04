@@ -18,10 +18,11 @@ flowchart LR
 
 - Phase 1 of the test app is built in all three apps, on the shared scenario schema and design
   spec, with gaps recorded.
-- Phase 2 batch B (routing, themes, editor, layout, images, accessibility, IME, clipboard and
-  drag and drop, dialogs, notifications, crash handling) was started in all three apps and
-  stopped part way; the ledger shows which items landed. Each app's research note has a "Next
-  steps" line where the agent stopped.
+- Phase 2 batch B (routing, themes, editor, layout, images, accessibility, IME, clipboard and drag
+  and drop, dialogs, notifications, crash handling) was started in all three apps and stopped part
+  way: gpui has routing, themes, editor, layout, and crash handling; cpui has routing, themes,
+  editor, and layout; rune has routing. The ledger shows each cell. Each app's research note has a
+  "Next steps" line where the agent stopped.
 - Preliminary benchmark and initial report: `results/2026-12-04-prelim/`,
   [`reports/2026-12-04-initial.md`](reports/2026-12-04-initial.md).
 
