@@ -296,3 +296,51 @@ fn scenario_json_explains_null_frame_intervals() {
             .is_some_and(|notes| !notes.is_empty())
     );
 }
+
+#[gpui::test]
+fn ui_about_window_opens_once_and_closes_on_escape(cx: &mut TestAppContext) {
+    use crate::about::AboutView;
+    use gpui::Action as _;
+    let (main, visual) = open_main(cx, None);
+    for _ in 0..3 {
+        main.update(visual, |view, _, cx| view.open_about(cx))
+            .expect("open about");
+        visual.run_until_parked();
+    }
+    assert_eq!(
+        visual.windows().len(),
+        2,
+        "a second request must not open another window"
+    );
+    let about = visual
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<AboutView>())
+        .expect("about window");
+    // The view maps CloseChild (bound to Escape in the Child key context) to closing.
+    about
+        .update(visual, |_, window, cx| {
+            window.dispatch_action(actions::CloseChild.boxed_clone(), cx)
+        })
+        .expect("dispatch");
+    visual.run_until_parked();
+    assert_eq!(visual.windows().len(), 1);
+    main.update(visual, |view, _, cx| view.open_about(cx))
+        .expect("reopen");
+    visual.run_until_parked();
+    assert_eq!(
+        visual.windows().len(),
+        2,
+        "it can be opened again after closing"
+    );
+}
+
+#[test]
+fn about_framework_version_matches_cargo_toml() {
+    let manifest = include_str!("../Cargo.toml");
+    assert!(
+        manifest.contains(&format!("gpui = \"={}\"", crate::about::FRAMEWORK_VERSION)),
+        "update about::FRAMEWORK_VERSION to the pinned gpui version"
+    );
+    assert!(crate::about::version_info().contains("GPUI 0.2.2"));
+}

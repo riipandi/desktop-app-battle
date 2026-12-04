@@ -324,7 +324,6 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &OpenDocumentation, cx| cx.open_url(DOCUMENTATION_URL));
-    cx.on_action(|_: &About, _| crate::platform::show_about_panel());
     cx.on_action(|_: &BringAllToFront, _| crate::platform::bring_all_to_front());
     cx.on_action(|_: &Noop, _| {});
 
@@ -381,6 +380,14 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
         })
         .ok();
         note_recent(cx, "Open child");
+    });
+    // Opt+click (or Opt+menu key) opens the standard macOS panel, a plain click the custom one.
+    cx.on_action(move |_: &About, cx| {
+        if crate::platform::option_key_down() {
+            crate::platform::show_about_panel();
+        } else {
+            main.update(cx, |view, _, cx| view.open_about(cx)).ok();
+        }
     });
     cx.on_action(move |_: &ShowFonts, cx| {
         main.update(cx, |view, _, cx| view.open_fonts(cx)).ok();

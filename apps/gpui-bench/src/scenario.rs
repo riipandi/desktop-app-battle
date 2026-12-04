@@ -458,7 +458,7 @@ fn visible_ms(report: &OpReport) -> f64 {
     elapsed_ms(report.started, report.done_visible)
 }
 
-pub const STATES: [&str; 8] = [
+pub const STATES: [&str; 9] = [
     "main",
     "main-native",
     "children",
@@ -467,6 +467,7 @@ pub const STATES: [&str; 8] = [
     "menu-file",
     "tray",
     "context",
+    "about",
 ];
 
 async fn next_frame(this: &WeakEntity<MainView>, cx: &mut AsyncWindowContext) -> Result<()> {
@@ -500,6 +501,9 @@ pub async fn prepare_state(
         }
         "fonts" => {
             this.update(cx, |view, cx| view.open_fonts(cx))?;
+        }
+        "about" => {
+            this.update(cx, |view, cx| view.open_about(cx))?;
         }
         "context" => {
             this.update(cx, |view, cx| {

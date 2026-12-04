@@ -134,6 +134,7 @@ pub struct Shared {
     pub counter: u32,
     pub children: Vec<WindowId>,
     pub fonts_window: Option<WindowId>,
+    pub about_window: Option<WindowId>,
     pub next_child: usize,
     pub tray_clicks: u32,
 }
@@ -379,6 +380,46 @@ impl MainView {
         if let Ok(handle) = handle {
             self.shared.update(cx, |shared, _| {
                 shared.fonts_window = Some(handle.window_id());
+            });
+        }
+    }
+
+    /// Opens the custom About window, or brings it to the front when it is already open.
+    pub fn open_about(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.shared.read(cx).about_window
+            && let Some(existing) = cx.windows().into_iter().find(|w| w.window_id() == id)
+        {
+            existing
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+            return;
+        }
+        let bounds = Bounds::centered(
+            None,
+            size(
+                px(crate::about::WINDOW_WIDTH),
+                px(crate::about::WINDOW_HEIGHT),
+            ),
+            cx,
+        );
+        let handle = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(format!("About {}", actions::APP_NAME).into()),
+                    ..Default::default()
+                }),
+                is_resizable: false,
+                ..Default::default()
+            },
+            |window, cx| {
+                platform::announce_window(window, "about");
+                cx.new(|cx| crate::about::AboutView::new(window, cx))
+            },
+        );
+        if let Ok(handle) = handle {
+            self.shared.update(cx, |shared, _| {
+                shared.about_window = Some(handle.window_id());
             });
         }
     }
@@ -1112,6 +1153,9 @@ pub fn open_main_window(
             shared.children.retain(|child| open.contains(child));
             if shared.fonts_window.is_some_and(|id| !open.contains(&id)) {
                 shared.fonts_window = None;
+            }
+            if shared.about_window.is_some_and(|id| !open.contains(&id)) {
+                shared.about_window = None;
             }
             cx.notify();
         });

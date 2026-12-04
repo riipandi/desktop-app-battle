@@ -1,6 +1,7 @@
 //! GPUI benchmark app. See AGENTS.md ("Test app") for the behavior shared by all apps and
 //! docs/research/gpui.md ("Bench app implementation") for the measurement definitions.
 
+mod about;
 mod actions;
 mod bench;
 mod db;
@@ -32,7 +33,7 @@ const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
 [--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|http-load|http-concurrent|http-slow|update-check>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
-[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context>] [--theme=light|dark]";
+[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=light|dark]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClientKind {

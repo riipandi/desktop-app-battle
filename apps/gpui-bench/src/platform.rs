@@ -90,6 +90,18 @@ mod mac {
         }
     }
 
+    /// True while the Option key is held (`NSEvent.modifierFlags`).
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn option_key_down() -> bool {
+        let Some(event) = AnyClass::get(c"NSEvent") else {
+            return false;
+        };
+        // SAFETY: class method with no arguments, callable from any thread.
+        let flags: usize = unsafe { msg_send![event, modifierFlags] };
+        // NSEventModifierFlagOption = 1 << 19.
+        flags & (1 << 19) != 0
+    }
+
     pub fn show_about_panel() {
         let Some(application) = AnyClass::get(c"NSApplication") else {
             return;
@@ -228,6 +240,18 @@ pub fn announce_activation_policy() {
             "regular"
         }
     );
+}
+
+/// True while the Option key is held. Always false where unsupported.
+pub fn option_key_down() -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac::option_key_down()
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        false
+    }
 }
 
 /// Shows the standard About panel (macOS); elsewhere GPUI has nothing to call.
