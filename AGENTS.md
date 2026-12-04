@@ -261,6 +261,7 @@ docs/REPORT.md            Final comparison report
 assets/fonts/             Embedded fonts (Allo, Obel Mono), shared by all apps
 assets/themes/            Shared theme tokens (light, dark, high-contrast)
 assets/icon/, assets/dmg/ App icon (.icns + PNG sizes) and DMG background/license (`make icon`)
+assets/tray/              Tray icons: macOS template images, Windows .ico, Linux PNGs (`make icon`)
 vendor/                   Framework clones for source reading (gitignored)
 ```
 
@@ -283,8 +284,12 @@ Every `apps/<key>-bench` implements the same behavior:
    translucent (vibrancy/blur) background where supported. The UI follows the system light/dark
    appearance and switches live when it changes.
 
-3. Tray icon with a menu: Show, Hide, Open child, Quit. Application menu bar, same structure
-   everywhere (shortcuts shown for macOS; use Ctrl instead of Cmd on Windows/Linux):
+3. Tray icon with a menu: Show, Hide, Open child, Quit. The icon comes from `assets/tray/` (see its
+   README): on macOS the 18/36 px template image marked as a template so the system tints it;
+   `tray.ico` on Windows; the color PNGs on Linux. Never use the app icon or an ad-hoc image in the
+   tray. The icon switches to the `busy` variant while a DB write or HTTP fetch runs. Application
+   menu bar, same structure everywhere (shortcuts shown for macOS; use Ctrl instead of Cmd on
+   Windows/Linux):
    - **App menu (macOS only, titled with the app name)**: About <App>, Check for Updates…,
      Settings… (Cmd+,), Services submenu (system-provided), Hide <App> (Cmd+H), Hide Others
      (Opt+Cmd+H), Show All, Quit <App> (Cmd+Q). On Windows/Linux, About and Check for Updates
