@@ -192,6 +192,9 @@ pub struct State {
     pub terminal: crate::terminal_ui::Terminal,
     /// The web view (wry) and its toolbar.
     pub web: crate::web::WebState,
+    /// What the Dock badge shows now, and what Settings knows about the login item.
+    pub dock_badge: u32,
+    pub login: crate::dock::Login,
     /// The sidebar's open state and width (kept across routes and windows).
     pub sidebar: crate::sidebar::Pane,
     /// Reduce Motion as the main view last saw it (a handler cannot ask).
@@ -221,7 +224,10 @@ impl State {
         match state.route() {
             Route::Item(id) => state.load_item(id),
             Route::Editor => state.ensure_editor(),
-            Route::Settings => state.read_notification_permission(),
+            Route::Settings => {
+                state.read_notification_permission();
+                state.read_login_status();
+            }
             _ => {}
         }
         state
@@ -297,6 +303,8 @@ impl State {
             charts: crate::charts::Charts::new(),
             terminal: crate::terminal_ui::Terminal::new(),
             web: crate::web::WebState::new(),
+            dock_badge: 0,
+            login: crate::dock::Login::Unknown,
             crash: None,
             sidebar: crate::sidebar::Pane::new(!cfg_collapsed),
             reduced_motion: Cell::new(false),
@@ -405,6 +413,7 @@ impl State {
                 self.settings_draft = self.zoom;
                 self.settings_builds += 1;
                 self.read_notification_permission();
+                self.read_login_status();
             }
             Route::About => crate::about::load_icon(self),
             Route::Item(id) => self.load_item(id),
@@ -1083,6 +1092,7 @@ impl State {
         }
         self.settings_open = true;
         self.read_notification_permission();
+        self.read_login_status();
         let spec = SharedWindowSpec::new("settings", "Settings", (420.0, 260.0), settings_view)
             .min_size((300.0, 180.0))
             .chrome(rune::Chrome {
@@ -1441,6 +1451,7 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     changed |= s.charts_poll(tx);
     changed |= s.terminal_poll();
     changed |= s.web.poll();
+    s.sync_dock();
     changed |= bench::state_step(s, tx);
     changed |= bench::step(s, tx);
     changed

@@ -18,6 +18,8 @@ pub const APP_ID: &str = "dev.battle.rune";
 pub enum Link {
     Row(i64),
     Route(Route),
+    /// `battle://action/open-window` (the Dock menu).
+    OpenWindow,
 }
 
 /// `battle://row/42` and `battle://route/<path>`; anything else (another scheme, a missing or bad id,
@@ -29,6 +31,7 @@ pub fn parse(url: &str) -> Option<Link> {
     match kind {
         "row" => tail.trim_matches('/').parse().ok().map(Link::Row),
         "route" => Route::parse(tail).map(Link::Route),
+        "action" => (tail.trim_matches('/') == "open-window").then_some(Link::OpenWindow),
         _ => None,
     }
 }
@@ -39,11 +42,13 @@ pub fn open_url(s: &mut State, url: &str, tx: &mut Tx) {
         s.notice = "Could not open the link.".into();
         return;
     };
-    let route = match link {
-        Link::Row(id) => Route::Item(id),
-        Link::Route(route) => route,
-    };
-    s.navigate(route, tx);
+    match link {
+        Link::Row(id) => s.navigate(Route::Item(id), tx),
+        Link::Route(route) => s.navigate(route, tx),
+        Link::OpenWindow => {
+            s.open_child(tx);
+        }
+    }
     if let Some(handle) = s.handle.clone() {
         crate::show_window(&handle);
     }
@@ -59,6 +64,7 @@ mod tests {
         assert_eq!(parse("battle://row/42/"), Some(Link::Row(42)));
         assert_eq!(parse("battle://row/7?x=1#top"), Some(Link::Row(7)));
         assert_eq!(parse("battle://route/data"), Some(Link::Route(Route::Data)));
+        assert_eq!(parse("battle://action/open-window"), Some(Link::OpenWindow));
         assert_eq!(
             parse("battle://route/item/9"),
             Some(Link::Route(Route::Item(9)))
@@ -68,6 +74,7 @@ mod tests {
             "battle://row/",
             "battle://route/nowhere",
             "battle://other/1",
+            "battle://action/format-disk",
             "other://row/1",
             "battle:row/1",
             "",

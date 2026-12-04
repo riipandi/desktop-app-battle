@@ -929,6 +929,26 @@ fn settings_system_rows(
             |s, tx| s.choose_export_folder(tx),
         )))
         .child(notifications)
+        .child(launch_at_login(s, t, accent, z))
+}
+
+/// "Launch at Login": a switch, and what the system says about it.
+fn launch_at_login(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
+    let kit = theme::kit(t, accent);
+    let mut switch = rune_kit::Switch::new(s.login.is_on())
+        .label("Launch at Login")
+        .hide_label()
+        .on_toggle(|s: &mut State| s.set_launch_at_login(!s.login.is_on()));
+    if !s.login.can_toggle() {
+        switch = switch.disabled(true);
+    }
+    row()
+        .key("launch-at-login")
+        .gap(t.space_md)
+        .items_center()
+        .child(label(t, z, "Launch at Login"))
+        .child(switch.build(&kit))
+        .child(muted(t, z, s.login.text()))
 }
 
 /// `/item/<id>`: one row, with a Back button.

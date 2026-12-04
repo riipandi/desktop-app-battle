@@ -1545,6 +1545,29 @@ format.
 - Tests: the link parser (every shape accepted and refused) and a headless test that a row link, a
   route link and a bad link move the router (`deep_link.rs`).
 
+## Dock and autostart
+
+`dock.rs`, with Rune's own calls for all three.
+
+- **Dock badge.** `WindowHandle::set_taskbar(Taskbar::new().badge(n, ..))` on the main window: on
+  macOS it sets `NSDockTile.badgeLabel` (summed over the app's windows). The app sets it from `poll`
+  when the number of open child windows changes. Read back through System Events: with one child
+  open the Dock tile's `AXStatusLabel` was `1`.
+- **Dock menu.** `rune::set_jump_list(JumpList::new().task(JumpItem::new("Open Window", ..)))`
+  becomes the Dock icon's menu on macOS (the app's own menus put nothing there); a pick arrives as
+  the link the entry carries, `battle://action/open-window`, through `App::on_open_url`, so it
+  shares the deep link path of item 9. Set once the window is ready. The menu was not opened and
+  clicked (KI-131).
+- **Launch at login.** `rune::login_item_status()` and `rune::set_login_item(bool)` (blocking, so
+  they run on a task thread); the Settings page and window show a `Switch` and the status as a
+  sentence. Unbundled, macOS reports `NotFound` (no service registration to make), so the switch is
+  disabled with "Needs the installed app". With a bundle Rune registers through the login-items
+  service (`SMAppService`), which may answer `RequiresApproval` until the person agrees in System
+  Settings; not exercised.
+- Tests: the badge count, the status text and which states allow the switch (`dock.rs`); a headless
+  test of the switch against Rune's in-memory login item, and one that Settings has the row. A unit
+  test outside a runtime would talk to the real system, so the switch test uses `Runtime`.
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1841,6 +1864,13 @@ history; the other agents were compiling at the same time on this machine.
     and the module doc says what an unbundled process gets (the socket).
   - Build (about 30 min): the first end-to-end check passed. `parse_cli` rejects unknown arguments,
     so a `battle://` argument needed an explicit skip.
+  - AI-assistant fit: 0 invented APIs.
+- **Dock and autostart (item 10).**
+  - Checking Rune first (about 10 min): `set_taskbar` (Dock badge), `set_jump_list` (Dock menu,
+    picks return as links) and `login_item` all exist; the docs say where each one stops on macOS.
+  - Build (about 1 h): a first unit test of the login switch failed because outside a headless
+    runtime `set_login_item` goes to the real system (it returned an error here, nothing was
+    registered); the test moved into a `Runtime`, where Rune keeps the state in memory.
   - AI-assistant fit: 0 invented APIs.
 
 ## Next steps

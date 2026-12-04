@@ -1769,3 +1769,28 @@ fn the_web_view_window_has_a_toolbar_and_an_empty_area_for_the_page() {
     // No view yet: nothing to go back or reload, and the toolbar says the page is loading.
     assert!(!rt.state.web.has_view());
 }
+
+// ---- Dock and login item ------------------------------------------------------------------
+
+#[test]
+fn the_launch_at_login_switch_registers_and_removes_the_login_item() {
+    // A headless runtime keeps login items in memory: the real login items are not touched.
+    let mut rt = headless(Some(temp_db("login")));
+    rt.state.set_launch_at_login(true);
+    assert!(rt.state.login.is_on(), "{:?}", rt.state.login);
+    rt.state.read_login_status();
+    assert!(rt.state.login.is_on());
+    rt.state.set_launch_at_login(false);
+    assert_eq!(
+        rt.state.login,
+        crate::dock::Login::Status(rune::LoginItemStatus::Disabled)
+    );
+}
+
+#[test]
+fn settings_has_the_launch_at_login_row() {
+    let mut rt = headless(Some(temp_db("login-row")));
+    rt.state.navigate(Route::Settings, &mut Tx::default());
+    settle(&mut rt);
+    assert!(rt.find("launch-at-login").is_some());
+}

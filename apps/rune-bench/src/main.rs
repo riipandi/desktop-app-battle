@@ -15,6 +15,7 @@ mod charts;
 mod crash;
 mod db;
 mod deep_link;
+mod dock;
 mod editor;
 mod files;
 mod http;
@@ -397,6 +398,7 @@ fn main() -> ExitCode {
                 }
             });
             register_global_hotkey(&handle);
+            State::set_dock_menu();
             crash::set_handle(handle.clone());
             if notify {
                 // A click on the notification or its Show button brings the list back.
