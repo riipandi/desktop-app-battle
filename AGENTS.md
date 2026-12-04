@@ -577,9 +577,12 @@ builds or other measurements.
 
 ## Conventions
 
-- Dependencies: every crate in every `Cargo.toml` (normal, dev, and build dependencies) uses an
-  exact version, `"=x.y.z"` (e.g. `gpui = "=0.2.2"`, `rusqlite = { version = "=x.y.z", ... }`).
-  Git dependencies use a full commit `rev`, never a branch. Commit each app's `Cargo.lock`.
+- Dependencies: pin only the framework itself to an exact version: `gpui = "=0.2.2"`, and `rune`
+  and `cpui` by full git `rev` (never a branch). Supporting crates (`rusqlite`, `ureq`,
+  `tray-icon`, `rio-vt`, and the rest) use normal version requirements (`"0.37"`); the committed
+  `Cargo.lock` fixes the exact versions. A supporting crate shared by the apps must resolve to the
+  same version in every app's `Cargo.lock` (check with `cargo tree -i <crate>`). Commit each app's
+  `Cargo.lock`.
 - Rust stable (see `rust-toolchain.toml`). Run `cargo fmt` and
   `cargo clippy -- -D warnings` in each app before committing.
 - Scripts: `bash` with `set -euo pipefail`; check that required tools exist.

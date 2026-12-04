@@ -70,21 +70,22 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 
 ## Decisions
 
-| Date       | Decision                                                                                    | Why                                                                                         |
-| ---------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| 2026-12-04 | Each app is a standalone crate, not a workspace member                                      | The frameworks' dependency trees would mix and distort build-time and crate-count numbers   |
-| 2026-12-04 | GPUI from crates.io `=0.2.2`, not the Zed git repo                                          | Chosen by the user: the version most users can depend on; newer APIs are recorded as gaps   |
-| 2026-12-04 | Rune and CPUI as git dependencies pinned to a commit                                        | Rune is not on crates.io; CPUI's crates.io 0.1.3 lacks the APIs the app needs               |
-| 2026-12-04 | Exact versions (`=x.y.z`) for every dependency                                              | Requested by the user; keeps builds reproducible                                            |
-| 2026-12-04 | Same `rusqlite`, `ureq`, `cargo-packager-updater`, `syntect`, `pulldown-cmark` in every app | The comparison measures the framework, not the library choice                               |
-| 2026-12-04 | HTTP benchmarks hit a local fixture server only                                             | Removes network noise; the web view test is the one exception                               |
-| 2026-12-04 | Global hotkey Ctrl+Opt+Cmd+B instead of Ctrl+Opt+Space                                      | macOS reserves Ctrl+Opt+Space (KI-033)                                                      |
-| 2026-12-04 | Charts drawn with each framework's own drawing API                                          | A chart library would measure the library, not the framework                                |
-| 2026-12-04 | Embedded terminal uses Rio-VT by default, libghostty-vt as fallback                         | Rio-VT is Rust and includes a PTY; libghostty-vt needs a Zig/C build and a separate PTY     |
-| 2026-12-04 | One scenario JSON schema (`docs/scenario-schema.md`)                                        | The preliminary run showed the apps defined the same metrics differently (KI-002)           |
-| 2026-12-04 | Screenshots with `screencapture`; interaction demos from Screendrop recordings              | Chosen by the user: Screendrop's MCP server reads recordings but cannot capture             |
-| 2026-12-04 | Terminal engine: `rio-vt = "=0.5.32"` from crates.io, not git HEAD                          | Exact-version rule and reproducible builds; HEAD's split reader/writer is tracked as KI-027 |
-| 2026-12-04 | One key and mouse encoder file, copied unchanged into each app                              | `rio-vt` 0.5.32 has no input encoders (KI-026); identical code keeps the comparison fair    |
+| Date       | Decision                                                                                                                                                   | Why                                                                                          |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 2026-12-04 | Each app is a standalone crate, not a workspace member                                                                                                     | The frameworks' dependency trees would mix and distort build-time and crate-count numbers    |
+| 2026-12-04 | GPUI from crates.io `=0.2.2`, not the Zed git repo                                                                                                         | Chosen by the user: the version most users can depend on; newer APIs are recorded as gaps    |
+| 2026-12-04 | Rune and CPUI as git dependencies pinned to a commit                                                                                                       | Rune is not on crates.io; CPUI's crates.io 0.1.3 lacks the APIs the app needs                |
+| 2026-12-04 | Exact versions (`=x.y.z`) for every dependency (superseded below)                                                                                          | Requested by the user; keeps builds reproducible                                             |
+| 2026-12-04 | Same `rusqlite`, `ureq`, `cargo-packager-updater`, `syntect`, `pulldown-cmark` in every app                                                                | The comparison measures the framework, not the library choice                                |
+| 2026-12-04 | HTTP benchmarks hit a local fixture server only                                                                                                            | Removes network noise; the web view test is the one exception                                |
+| 2026-12-04 | Global hotkey Ctrl+Opt+Cmd+B instead of Ctrl+Opt+Space                                                                                                     | macOS reserves Ctrl+Opt+Space (KI-033)                                                       |
+| 2026-12-04 | Charts drawn with each framework's own drawing API                                                                                                         | A chart library would measure the library, not the framework                                 |
+| 2026-12-04 | Embedded terminal uses Rio-VT by default, libghostty-vt as fallback                                                                                        | Rio-VT is Rust and includes a PTY; libghostty-vt needs a Zig/C build and a separate PTY      |
+| 2026-12-04 | One scenario JSON schema (`docs/scenario-schema.md`)                                                                                                       | The preliminary run showed the apps defined the same metrics differently (KI-002)            |
+| 2026-12-04 | Screenshots with `screencapture`; interaction demos from Screendrop recordings                                                                             | Chosen by the user: Screendrop's MCP server reads recordings but cannot capture              |
+| 2026-12-04 | Terminal engine: `rio-vt` 0.5.32 from crates.io, not git HEAD                                                                                              | Released version with the APIs needed; HEAD's split reader/writer is tracked as KI-027       |
+| 2026-12-04 | One key and mouse encoder file, copied unchanged into each app                                                                                             | `rio-vt` 0.5.32 has no input encoders (KI-026); identical code keeps the comparison fair     |
+| 2026-12-04 | Exact pins only for the frameworks (`gpui =0.2.2`, `rune` and `cpui` by git rev); supporting crates use normal requirements and the committed `Cargo.lock` | Requested by the user; same shared-crate versions across apps are kept through the lockfiles |
 
 ## Work log
 
