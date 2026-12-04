@@ -653,6 +653,10 @@ builds or other measurements.
   - Stage explicit paths only (`git add <path>...`, or `git add -p`), never `git add -A`,
     `git add .`, or `git commit -a`: several agents share this working tree, and you must not
     commit someone else's half-done files. Check `git diff --cached --stat` before committing.
+  - Use the shared index only: no `GIT_INDEX_FILE`, no private index. A commit made through a
+    private index leaves the shared index holding old file versions, and the next agent's commit
+    can silently revert that work. If `git diff --cached` shows changes you did not stage,
+    unstage them with `git restore --staged <path>` before committing.
   - If `.git/index.lock` exists, another agent is committing: wait a few seconds and retry; never
     delete the lock.
   - Do not push, amend, rebase, or force anything unless the user asks. The main session pushes.
