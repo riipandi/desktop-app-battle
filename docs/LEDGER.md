@@ -96,6 +96,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 2026-12-04 | Every scrollable area has a macOS-style scrollbar that follows the system "Show scroll bars" setting                                                       | Requested by the user                                                                                     |
 | 2026-12-04 | Micro-animations for hover, press, focus, toggles, selection, tooltips, banners, progress, with `motion` theme tokens                                      | Requested by the user; consistent motion across the three apps                                            |
 | 2026-12-05 | CSV parsed with the `csv` crate in every app                                                                                                               | gpui had its own parser; the same parser keeps `csv-load` about the framework                             |
+| 2026-12-05 | DMG license page stays a gap (KI-031); no custom `hdiutil` step                                                                                            | Chosen by the user; `cargo-packager` 0.11.8 has no license option                                         |
 
 ## Work log
 
