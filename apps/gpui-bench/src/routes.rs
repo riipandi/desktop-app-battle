@@ -78,6 +78,10 @@ impl MainView {
             Route::About if self.about_page.is_none() => {
                 self.about_page = Some(cx.new(|cx| crate::about::AboutView::new(window, cx, true)));
             }
+            Route::Editor if self.editor_panel.is_none() => {
+                let tab = self.editor_tab;
+                self.editor_panel = Some(cx.new(|cx| crate::editor::EditorPanel::new(tab, cx)));
+            }
             Route::Item(id) => self.load_item(id, window, cx),
             _ => {}
         }
@@ -167,7 +171,10 @@ impl MainView {
             Route::Home => self.render_home(theme, query, cx),
             Route::Data => self.render_data_page(theme, zoom, cx),
             Route::Files => self.render_files_page(theme),
-            Route::Editor => self.render_editor_page(theme, cx),
+            Route::Editor => match self.editor_panel.clone() {
+                Some(panel) => panel.into_any_element(),
+                None => div().into_any_element(),
+            },
             Route::Settings => match self.settings_page.clone() {
                 Some(page) => page.into_any_element(),
                 None => div().into_any_element(),
@@ -318,17 +325,6 @@ impl MainView {
                 button("files-open", "Open File\u{2026}", 130.0, 1, theme),
                 false,
             )),
-        )
-    }
-
-    /// Editor: filled in by the editor commit; until then it points at the window.
-    fn render_editor_page(&self, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let _ = cx;
-        empty_page(
-            theme,
-            "No document open",
-            "Open the editor to edit a plain text file or a Rust file.",
-            None::<Div>,
         )
     }
 

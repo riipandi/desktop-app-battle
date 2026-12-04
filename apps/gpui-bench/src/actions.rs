@@ -67,6 +67,7 @@ actions!(
         ThemeLight,
         ThemeDark,
         ThemeHighContrast,
+        OpenEditor,
     ]
 );
 
@@ -129,6 +130,7 @@ macro_rules! entry {
 fn table() -> Vec<Entry> {
     vec![
         entry!("open_child", "cmd-n", None, OpenChild),
+        entry!("open_editor", "cmd-e", None, OpenEditor),
         entry!("load_from_db", "cmd-o", None, LoadFromDb),
         entry!("fetch_http", "shift-cmd-o", None, FetchHttp),
         entry!("close_window", "cmd-w", None, CloseWindow),
@@ -196,6 +198,7 @@ pub fn bind_keys(cx: &mut App, overrides: &HashMap<String, String>) {
     }
     cx.clear_key_bindings();
     cx.bind_keys(text_input::key_bindings());
+    cx.bind_keys(crate::editor::key_bindings());
     let bindings: Vec<KeyBinding> = table()
         .into_iter()
         .filter_map(|(name, default, context, build)| {
@@ -229,6 +232,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
     ];
     let mut file = vec![
         menu_item("Open child", OpenChild),
+        menu_item("Open Editor", OpenEditor),
         menu_item("Load from DB", LoadFromDb),
         menu_item("Fetch from HTTP", FetchHttp),
         // Enabled only while the main window handles `InsertRows`, which it stops doing
@@ -447,6 +451,10 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
         } else {
             on_main(cx, main, |view, _, cx| view.open_about(cx));
         }
+    });
+    cx.on_action(move |_: &OpenEditor, cx| {
+        on_main(cx, main, |view, _, cx| view.open_editor_window(cx));
+        note_recent(cx, "Open Editor");
     });
     cx.on_action(move |_: &ShowFonts, cx| {
         on_main(cx, main, |view, _, cx| view.open_fonts(cx));

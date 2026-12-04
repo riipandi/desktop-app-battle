@@ -39,7 +39,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 
 | #   | Item (AGENTS.md "Test app, phase 2")  | rune | cpui           | gpui           |
 | --- | ------------------------------------- | ---- | -------------- | -------------- |
-| 1   | Editor window (textarea, code editor) | todo | partial KI-010 | todo           |
+| 1   | Editor window (textarea, code editor) | todo | partial KI-010 | partial KI-066 |
 | 2   | Layout window                         | todo | todo           | todo           |
 | 3   | Images window                         | todo | todo           | todo           |
 | 4   | Accessibility                         | todo | todo           | todo           |

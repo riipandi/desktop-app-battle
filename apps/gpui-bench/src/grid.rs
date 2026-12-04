@@ -320,6 +320,9 @@ impl MainView {
                     this.context_menu = None;
                     window.focus(&this.list_focus);
                     cx.notify();
+                    if let Some(signal) = this.click_signal.take() {
+                        signal.try_send(()).ok();
+                    }
                     // Double click opens the item page.
                     if event.click_count() == 2 {
                         this.navigate(crate::router::Route::Item(item_id), window, cx);

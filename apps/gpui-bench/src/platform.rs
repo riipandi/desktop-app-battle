@@ -102,6 +102,68 @@ mod mac {
         flags & (1 << 19) != 0
     }
 
+    /// A point as AppKit passes it (`NSPoint`).
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NsPoint {
+        x: f64,
+        y: f64,
+    }
+
+    // SAFETY: the layout and the encoding match `CGPoint` (two doubles).
+    unsafe impl objc2::Encode for NsPoint {
+        const ENCODING: objc2::Encoding =
+            objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+    }
+
+    /// Posts a left mouse down and up to the application's event queue, at `(x, y)` in window
+    /// coordinates (origin at the top left). AppKit then delivers them to the window like a
+    /// real click, so the framework's own event path runs (`input-latency`).
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn post_click(window: &Window, x: f64, y_from_top: f64, height: f64) -> bool {
+        let Some(number) = window_number(window) else {
+            return false;
+        };
+        let (Some(event_class), Some(application), Some(process)) = (
+            AnyClass::get(c"NSEvent"),
+            AnyClass::get(c"NSApplication"),
+            AnyClass::get(c"NSProcessInfo"),
+        ) else {
+            return false;
+        };
+        let location = NsPoint {
+            x,
+            y: height - y_from_top,
+        };
+        // SAFETY: class methods with matching argument types; the events are autoreleased and
+        // retained by the event queue.
+        unsafe {
+            let info: *mut AnyObject = msg_send![process, processInfo];
+            let uptime: f64 = msg_send![info, systemUptime];
+            let shared: *mut AnyObject = msg_send![application, sharedApplication];
+            // NSEventTypeLeftMouseDown = 1, NSEventTypeLeftMouseUp = 2.
+            for (kind, number_of_event) in [(1usize, 0isize), (2usize, 1isize)] {
+                let event: *mut AnyObject = msg_send![
+                    event_class,
+                    mouseEventWithType: kind,
+                    location: location,
+                    modifierFlags: 0usize,
+                    timestamp: uptime,
+                    windowNumber: number as isize,
+                    context: std::ptr::null_mut::<AnyObject>(),
+                    eventNumber: number_of_event,
+                    clickCount: 1isize,
+                    pressure: 1.0f32
+                ];
+                if event.is_null() {
+                    return false;
+                }
+                let _: () = msg_send![shared, postEvent: event, atStart: false];
+            }
+        }
+        true
+    }
+
     #[cfg_attr(test, allow(dead_code))]
     /// `NSColor.controlAccentColor` converted to sRGB, as `(red, green, blue)` in 0 to 1.
     pub fn accent() -> Option<(f32, f32, f32)> {
@@ -367,6 +429,25 @@ pub fn increase_contrast() -> bool {
     }
     #[cfg(any(not(target_os = "macos"), test))]
     {
+        false
+    }
+}
+
+/// Posts a left click at a window position through AppKit's event queue (macOS only; false
+/// elsewhere).
+pub fn post_click(window: &Window, position: gpui::Point<gpui::Pixels>) -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac::post_click(
+            window,
+            f64::from(f32::from(position.x)),
+            f64::from(f32::from(position.y)),
+            f64::from(f32::from(window.viewport_size().height)),
+        )
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        let _ = (window, position);
         false
     }
 }

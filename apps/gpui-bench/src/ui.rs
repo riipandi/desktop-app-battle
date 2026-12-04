@@ -37,11 +37,9 @@ pub use crate::theme::Theme;
 /// Fixed geometry of the main window controls. Fixed sizes keep the layout independent of
 /// the font in use, which lets the tests click at known positions.
 pub mod layout {
-    #[cfg(test)]
     use gpui::{Pixels, Point, point, px};
 
     pub const WINDOW_WIDTH: f32 = 1024.0;
-    #[cfg(test)]
     pub const SIDEBAR: f32 = crate::routes::SIDEBAR_WIDTH;
     pub const WINDOW_HEIGHT: f32 = 768.0;
     pub const MIN_WIDTH: f32 = 800.0;
@@ -82,8 +80,21 @@ pub mod layout {
 
     /// Height of the toolbar at the default window size: next to the sidebar the content is
     /// 824 px wide, so the third group wraps onto a second row (8 + 28 + 8 + 28 + 8).
-    #[cfg(test)]
     pub const TOOLBAR_WRAPPED: f32 = 80.0;
+
+    /// Center of grid row `ix` at the default window size: below the titlebar, the wrapped
+    /// toolbar, the 2 px focus frame and the header, in the content next to the sidebar.
+    pub fn grid_row(ix: usize) -> Point<Pixels> {
+        point(
+            px(SIDEBAR + 300.0),
+            px(TITLEBAR
+                + TOOLBAR_WRAPPED
+                + 2.0
+                + crate::grid::HEADER_HEIGHT
+                + ix as f32 * super::ROW_HEIGHT
+                + super::ROW_HEIGHT / 2.0),
+        )
+    }
 
     /// Center of "Open Window", the first button of the second toolbar row.
     #[cfg(test)]
@@ -117,6 +128,7 @@ pub struct Shared {
     pub children: Vec<WindowId>,
     pub fonts_window: Option<WindowId>,
     pub about_window: Option<WindowId>,
+    pub editor_window: Option<WindowId>,
     pub next_child: usize,
     pub tray_clicks: u32,
 }
@@ -159,6 +171,9 @@ pub enum RecordMode {
         to: f32,
         seconds: f64,
     },
+    /// Redraw at every vsync while the code editor scrolls by wall-clock time
+    /// (`editor-scroll`).
+    EditorScroll,
     /// Do not force anything; count the frames the app draws by itself (`idle`).
     Passive,
 }
@@ -247,6 +262,7 @@ pub struct MainView {
     pub(crate) recorder: FrameRecorder,
     pub(crate) recording: bool,
     pub(crate) scroll_started: Option<Instant>,
+    pub(crate) editor_scroll_started: Option<Instant>,
     pub(crate) resize_anim: Option<ResizeAnim>,
     pub(crate) startup_task: Option<Task<()>>,
     pub(crate) router: Router,
@@ -254,7 +270,12 @@ pub struct MainView {
     pub(crate) settings_page: Option<Entity<crate::routes::SettingsView>>,
     pub(crate) item: Option<ItemPage>,
     pub(crate) item_task: Option<Task<()>>,
+    pub(crate) editor_panel: Option<Entity<crate::editor::EditorPanel>>,
+    /// Tab the Editor route opens with.
+    pub(crate) editor_tab: crate::editor::Kind,
     pub(crate) selected: Option<usize>,
+    /// Told when a grid row handled a click (`input-latency` waits for it).
+    pub(crate) click_signal: Option<async_channel::Sender<()>>,
     pub(crate) context_menu: Option<(usize, Point<Pixels>)>,
     root_focus: FocusHandle,
     pub(crate) list_focus: FocusHandle,
@@ -318,6 +339,7 @@ impl MainView {
             recorder: FrameRecorder::default(),
             recording: false,
             scroll_started: None,
+            editor_scroll_started: None,
             resize_anim: None,
             startup_task: None,
             router: Router::new(start_route),
@@ -325,7 +347,10 @@ impl MainView {
             settings_page: None,
             item: None,
             item_task: None,
+            editor_panel: None,
+            editor_tab: crate::editor::Kind::Plain,
             selected: None,
+            click_signal: None,
             context_menu: None,
             root_focus: cx.focus_handle(),
             list_focus: cx.focus_handle().tab_index(20).tab_stop(true),
@@ -471,6 +496,48 @@ impl MainView {
         }
     }
 
+    /// File > Open Editor: the editor in its own window (one instance; a second request
+    /// brings it to the front).
+    pub fn open_editor_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.shared.read(cx).editor_window
+            && let Some(existing) = cx.windows().into_iter().find(|w| w.window_id() == id)
+        {
+            existing
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+            return;
+        }
+        let bounds = Bounds::centered(None, size(px(900.), px(640.)), cx);
+        let handle = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Editor".into()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(px(480.), px(320.))),
+                ..Default::default()
+            },
+            |window, cx| {
+                platform::announce_window(window, "editor");
+                let panel = cx.new(|cx| {
+                    cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                        .detach();
+                    crate::editor::EditorPanel::new(crate::editor::Kind::Plain, cx)
+                });
+                if let Some(editor) = panel.read(cx).current() {
+                    window.focus(editor.read(cx).focus_handle_ref());
+                }
+                panel
+            },
+        );
+        if let Ok(handle) = handle {
+            self.shared.update(cx, |shared, _| {
+                shared.editor_window = Some(handle.window_id());
+            });
+        }
+    }
+
     /// Opens the custom About window, or brings it to the front when it is already open.
     pub fn open_about(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.shared.read(cx).about_window
@@ -522,6 +589,7 @@ impl MainView {
             .start(refresh_ms, matches!(mode, RecordMode::Passive));
         self.recording = true;
         self.scroll_started = matches!(mode, RecordMode::Scroll).then(Instant::now);
+        self.editor_scroll_started = matches!(mode, RecordMode::EditorScroll).then(Instant::now);
         self.resize_anim = match mode {
             RecordMode::Resize {
                 column,
@@ -561,6 +629,15 @@ impl MainView {
             let elapsed = now.duration_since(started).as_secs_f64();
             let row = (elapsed * SCROLL_ROWS_PER_SECOND) as usize % self.rows.len().max(1);
             self.scroll.scroll_to_item(row, ScrollStrategy::Top);
+        }
+        if let Some(started) = self.editor_scroll_started
+            && let Some(editor) = self
+                .editor_panel
+                .as_ref()
+                .and_then(|panel| panel.read(cx).current())
+        {
+            let row = (now.duration_since(started).as_secs_f64() * SCROLL_ROWS_PER_SECOND) as usize;
+            editor.read(cx).scroll_to_line(row);
         }
         if let Some(resize) = self.resize_anim {
             let t = (now.duration_since(resize.started).as_secs_f64() / resize.seconds).min(1.0);
@@ -1516,6 +1593,9 @@ pub fn open_main_window(
             }
             if shared.about_window.is_some_and(|id| !open.contains(&id)) {
                 shared.about_window = None;
+            }
+            if shared.editor_window.is_some_and(|id| !open.contains(&id)) {
+                shared.editor_window = None;
             }
             cx.notify();
         });

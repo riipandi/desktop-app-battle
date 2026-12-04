@@ -4,10 +4,13 @@
 mod about;
 mod actions;
 mod bench;
+mod buffer;
 mod db;
+mod editor;
 mod fonts;
 mod format;
 mod grid;
+mod highlight;
 mod net;
 mod ops;
 mod platform;
@@ -41,7 +44,7 @@ const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
 [--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim|routes>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
-[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
+[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--fixtures=<dir>] [--keymap=<file.json>] [--state=<editor|main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClientKind {
@@ -63,6 +66,7 @@ struct Cli {
     tray_only: bool,
     keymap: Option<PathBuf>,
     route: Route,
+    fixtures: Option<PathBuf>,
     state: Option<String>,
     theme: Option<ThemeChoice>,
     theme_file: Option<PathBuf>,
@@ -83,6 +87,7 @@ fn parse_cli() -> Result<Cli, String> {
         tray_only: false,
         keymap: None,
         route: Route::Home,
+        fixtures: None,
         state: None,
         theme: None,
         theme_file: None,
@@ -114,6 +119,7 @@ fn parse_cli() -> Result<Cli, String> {
             Some(("--update-url", url)) => cli.update_url = Some(url.to_string()),
             Some(("--update-pubkey", key)) => cli.update_pubkey = Some(key.to_string()),
             Some(("--keymap", path)) => cli.keymap = Some(PathBuf::from(path)),
+            Some(("--fixtures", dir)) => cli.fixtures = Some(PathBuf::from(dir)),
             Some(("--route", path)) => {
                 cli.route = Route::parse(path).ok_or_else(|| format!("unknown route '{path}'"))?
             }
@@ -204,6 +210,9 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
     if cli.tray_only {
         platform::set_hide_from_dock(true);
         platform::announce_activation_policy();
+    }
+    if let Some(dir) = cli.fixtures.clone() {
+        editor::set_fixtures_dir(dir);
     }
     let overrides = match &cli.keymap {
         Some(path) => actions::load_keymap(path).unwrap_or_else(|error| {

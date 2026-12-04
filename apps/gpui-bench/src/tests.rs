@@ -676,3 +676,136 @@ fn ui_theme_choice_reaches_every_window(cx: &mut TestAppContext) {
     let choice = visual.update(|_, cx| cx.global::<UiState>().theme);
     assert_eq!(choice, ThemeChoice::HighContrast);
 }
+
+fn open_editor_view<'a>(
+    cx: &'a mut TestAppContext,
+    kind: crate::editor::Kind,
+    text: &str,
+) -> (
+    WindowHandle<crate::editor::EditorView>,
+    &'a mut VisualTestContext,
+) {
+    cx.update(|cx| {
+        cx.set_global(Fonts::system());
+        cx.set_global(UiState::default());
+        actions::bind_keys(cx, &Default::default());
+    });
+    let text = text.to_string();
+    let window = cx.update(|cx| {
+        cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+            let view = cx.new(|cx| crate::editor::EditorView::new_for_test(kind, &text, cx));
+            window.focus(view.read(cx).focus_handle_ref());
+            view
+        })
+        .expect("open window")
+    });
+    let visual = VisualTestContext::from_window(window.into(), cx).into_mut();
+    visual.run_until_parked();
+    (window, visual)
+}
+
+fn editor_text(
+    window: WindowHandle<crate::editor::EditorView>,
+    visual: &mut VisualTestContext,
+) -> String {
+    window
+        .read_with(visual, |view, _| view.text())
+        .expect("read")
+}
+
+#[gpui::test]
+fn ui_editor_types_breaks_lines_and_undoes(cx: &mut TestAppContext) {
+    use crate::editor::Kind;
+    let (window, visual) = open_editor_view(cx, Kind::Code, "fn main() {}");
+    visual.simulate_keystrokes("cmd-down");
+    visual.simulate_input("!");
+    visual.simulate_keystrokes("enter");
+    visual.simulate_input("x");
+    assert_eq!(editor_text(window, visual), "fn main() {}!\nx");
+    visual.simulate_keystrokes("cmd-z");
+    assert_eq!(editor_text(window, visual), "fn main() {}!\n");
+    visual.simulate_keystrokes("shift-cmd-z");
+    assert_eq!(editor_text(window, visual), "fn main() {}!\nx");
+    visual.simulate_keystrokes("backspace backspace");
+    assert_eq!(editor_text(window, visual), "fn main() {}!");
+}
+
+#[gpui::test]
+fn ui_editor_select_all_delete_and_undo_restore_every_line(cx: &mut TestAppContext) {
+    use crate::editor::Kind;
+    let text = (0..2_000)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (window, visual) = open_editor_view(cx, Kind::Plain, &text);
+    visual.simulate_keystrokes("cmd-a backspace");
+    assert_eq!(editor_text(window, visual), "");
+    visual.simulate_keystrokes("cmd-z");
+    assert_eq!(editor_text(window, visual), text);
+    assert_eq!(
+        window
+            .read_with(visual, |view, _| view.line_count())
+            .expect("read"),
+        2_000
+    );
+}
+
+#[gpui::test]
+fn ui_editor_arrow_keys_and_word_jumps_move_the_caret(cx: &mut TestAppContext) {
+    use crate::buffer::Pos;
+    use crate::editor::Kind;
+    let (window, visual) = open_editor_view(cx, Kind::Plain, "one two\nthree");
+    let caret = |visual: &mut VisualTestContext| {
+        window
+            .read_with(visual, |view, _| view.cursor())
+            .expect("read")
+    };
+    visual.simulate_keystrokes("alt-right");
+    assert_eq!(caret(visual), Pos::new(0, 3));
+    visual.simulate_keystrokes("down");
+    assert_eq!(caret(visual), Pos::new(1, 3));
+    visual.simulate_keystrokes("cmd-right left");
+    assert_eq!(caret(visual), Pos::new(1, 4));
+    visual.simulate_keystrokes("cmd-up");
+    assert_eq!(caret(visual), Pos::new(0, 0));
+}
+
+#[gpui::test]
+fn ui_editor_accepts_input_method_composition(cx: &mut TestAppContext) {
+    use crate::editor::Kind;
+    use gpui::EntityInputHandler as _;
+    let (window, visual) = open_editor_view(cx, Kind::Code, "");
+    // A Japanese composition: marked text is replaced while it is composed, then committed.
+    window
+        .update(visual, |view, window, cx| {
+            view.replace_and_mark_text_in_range(None, "\u{306b}", Some(1..1), window, cx);
+            assert_eq!(view.marked_text_range(window, cx), Some(0..1));
+            view.replace_and_mark_text_in_range(None, "\u{306b}\u{307b}", Some(2..2), window, cx);
+            assert_eq!(view.marked_text_range(window, cx), Some(0..2));
+            view.replace_text_in_range(None, "\u{65e5}\u{672c}", window, cx);
+            assert_eq!(view.marked_text_range(window, cx), None);
+        })
+        .expect("update");
+    assert_eq!(editor_text(window, visual), "\u{65e5}\u{672c}");
+    // Arabic (right to left) goes in through the same path.
+    window
+        .update(visual, |view, window, cx| {
+            view.replace_text_in_range(None, " \u{645}\u{631}\u{62d}\u{628}\u{627}", window, cx)
+        })
+        .expect("update");
+    assert_eq!(
+        editor_text(window, visual),
+        "\u{65e5}\u{672c} \u{645}\u{631}\u{62d}\u{628}\u{627}"
+    );
+}
+
+#[gpui::test]
+fn ui_open_editor_action_opens_one_editor_window(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    for _ in 0..3 {
+        visual.dispatch_action(actions::OpenEditor);
+        visual.run_until_parked();
+    }
+    assert_eq!(visual.windows().len(), 2, "one editor window, not three");
+}

@@ -4,11 +4,13 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
-use gpui::{AsyncWindowContext, WeakEntity, Window};
+use gpui::{AsyncWindowContext, Entity, WeakEntity, Window};
 use serde_json::{Map, Value, json};
 
 use crate::actions::{self, UiState};
 use crate::bench::{FrameStats, cpu_seconds, percentile, r2, rss_bytes};
+use crate::buffer::Pos;
+use crate::editor::{EditorView, Kind};
 use crate::grid::Column;
 use crate::net;
 use crate::ops::{OpReport, elapsed_ms};
@@ -27,6 +29,11 @@ const SETTLE_SECONDS: f64 = 1.0;
 const RESIZE_SECONDS: f64 = 1.0;
 /// Passes over all routes in `routes` (the first one is the cold pass).
 const ROUTE_PASSES: usize = 100;
+/// Keystrokes of the typing scenarios, and their rate.
+const TYPE_KEYS: usize = 300;
+const TYPE_KEYS_PER_S: f64 = 30.0;
+/// Clicks and keystrokes of `input-latency`.
+const LATENCY_EVENTS: usize = 100;
 /// Theme changes in `theme-switch`.
 const THEME_SWITCHES: usize = 20;
 /// Text typed one character at a time by `db-search`.
@@ -49,6 +56,11 @@ pub enum Scenario {
     TrayAnim,
     Routes,
     ThemeSwitch,
+    TextareaType,
+    EditorOpen,
+    EditorType,
+    EditorScroll,
+    InputLatency,
 }
 
 impl Scenario {
@@ -69,6 +81,11 @@ impl Scenario {
             "tray-anim" => Self::TrayAnim,
             "routes" => Self::Routes,
             "theme-switch" => Self::ThemeSwitch,
+            "textarea-type" => Self::TextareaType,
+            "editor-open" => Self::EditorOpen,
+            "editor-type" => Self::EditorType,
+            "editor-scroll" => Self::EditorScroll,
+            "input-latency" => Self::InputLatency,
             _ => return None,
         })
     }
@@ -90,6 +107,11 @@ impl Scenario {
             Self::TrayAnim => "tray-anim",
             Self::Routes => "routes",
             Self::ThemeSwitch => "theme-switch",
+            Self::TextareaType => "textarea-type",
+            Self::EditorOpen => "editor-open",
+            Self::EditorType => "editor-type",
+            Self::EditorScroll => "editor-scroll",
+            Self::InputLatency => "input-latency",
         }
     }
 
@@ -97,6 +119,8 @@ impl Scenario {
     pub fn default_duration(self) -> f64 {
         match self {
             Self::TrayAnim => 60.0,
+            // 8,000 of the 10,000 lines: scrolling past the end would replay cached colors.
+            Self::EditorScroll => 4.0,
             _ => 10.0,
         }
     }
@@ -113,6 +137,7 @@ impl Scenario {
                 | Self::TableSort
                 | Self::TableResize
                 | Self::Routes
+                | Self::InputLatency
         )
     }
 }
@@ -685,6 +710,147 @@ pub async fn run(
             );
             measured
         }
+        Scenario::TextareaType | Scenario::EditorType => {
+            let kind = if scenario == Scenario::TextareaType {
+                Kind::Plain
+            } else {
+                Kind::Code
+            };
+            let (editor, ..) = open_editor(&this, cx, kind).await?;
+            // Type in the middle of the file, with the view following the caret.
+            let lines = editor.update(cx, |editor, cx| {
+                editor.set_cursor(Pos::new(5_000, 0), cx);
+                editor.line_count()
+            })?;
+            let focus = editor.update(cx, |editor, _| editor.focus_handle_ref().clone())?;
+            this.update_in(cx, |_, window, _| window.focus(&focus))?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let each = type_keys(&this, cx, &editor).await?;
+            extra.insert("lines".into(), json!(lines));
+            extra.insert("keystrokes".into(), json!(each.len()));
+            extra.insert("keys_per_s".into(), json!(TYPE_KEYS_PER_S));
+            extra.extend(percentiles("key_to_frame_ms", &each, true));
+            if kind == Kind::Code {
+                // Select all and delete, then undo, each timed to the frame that shows it.
+                let delete = timed_frame(
+                    &this,
+                    cx,
+                    |window_editor, cx| {
+                        window_editor.update(cx, |editor, cx| {
+                            editor.select_all_text(cx);
+                            editor.delete_selection_or(true, cx);
+                        })
+                    },
+                    &editor,
+                )
+                .await?;
+                let undo = timed_frame(
+                    &this,
+                    cx,
+                    |window_editor, cx| window_editor.update(cx, |editor, cx| editor.undo_edit(cx)),
+                    &editor,
+                )
+                .await?;
+                let restored = editor.update(cx, |editor, _| editor.line_count())?;
+                extra.insert("bulk_delete_visible_ms".into(), json!(r2(delete)));
+                extra.insert("bulk_undo_visible_ms".into(), json!(r2(undo)));
+                if restored != lines {
+                    notes.push(format!("undo restored {restored} lines, expected {lines}"));
+                }
+            }
+            notes.push(
+                "keys go through the input-method path at the fixed rate into the middle of the file \
+                 (line 5,001), each timed to the first presented frame that shows it (two next-frame \
+                 callbacks, so up to one refresh interval late); the main window redraws at every vsync"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::EditorOpen => {
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let (editor, done_ms, visible_ms) = open_editor(&this, cx, Kind::Code).await?;
+            let lines = editor.update(cx, |editor, _| editor.line_count())?;
+            extra.insert("lines".into(), json!(lines));
+            extra.insert("open_done_ms".into(), json!(r2(done_ms)));
+            extra.insert("open_visible_ms".into(), json!(r2(visible_ms)));
+            notes.push(
+                "the trigger is a navigation to the Editor route, which reads sample.rs, builds the buffer \
+                 and colors the first 60 lines; the window opening itself is not part of it (see multiwindow)"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::EditorScroll => {
+            let (editor, ..) = open_editor(&this, cx, Kind::Code).await?;
+            let lines = editor.update(cx, |editor, _| editor.line_count())?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::EditorScroll)?;
+            sleep(cx, duration_seconds).await;
+            extra.insert("lines".into(), json!(lines));
+            extra.insert("lines_per_s".into(), json!(SCROLL_ROWS_PER_SECOND));
+            extra.insert("duration_s".into(), json!(duration_seconds));
+            notes.push(
+                "the first view of each line is colored while scrolling (lines are parsed once and cached); \
+                 the scroll stops at the last line"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::InputLatency => {
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let mut clicks = Vec::new();
+            for i in 0..LATENCY_EVENTS {
+                let row = i % 8;
+                let (signal, handled) = async_channel::bounded(1);
+                this.update(cx, |view, _| view.click_signal = Some(signal))?;
+                let start = Instant::now();
+                let posted = cx.update(|window, _| {
+                    platform::post_click(window, crate::ui::layout::grid_row(row))
+                })?;
+                if !posted {
+                    return Err(anyhow!("could not post a mouse click to the window"));
+                }
+                recv_within(cx, &handled, 2.0, "the click was not delivered").await?;
+                let presented =
+                    this.update_in(cx, |_, window, _| crate::ui::frame_presented(window))?;
+                clicks.push(elapsed_ms(
+                    start,
+                    presented.recv().await.context("no frame")?,
+                ));
+                let selected = this.update(cx, |view, _| view.selected)?;
+                if selected != Some(row) {
+                    return Err(anyhow!("click on row {row} selected {selected:?}"));
+                }
+                sleep(cx, 0.02).await;
+            }
+            let mut keys = Vec::new();
+            for i in 0..LATENCY_EVENTS {
+                let text = ((b'a' + (i % 26) as u8) as char).to_string();
+                let (start, presented) = this.update_in(cx, |view, window, cx| {
+                    let start = Instant::now();
+                    let input = view.search.clone();
+                    input.update(cx, |input, cx| input.type_text(&text, window, cx));
+                    (start, crate::ui::frame_presented(window))
+                })?;
+                keys.push(elapsed_ms(
+                    start,
+                    presented.recv().await.context("no frame")?,
+                ));
+                sleep(cx, 0.02).await;
+            }
+            extra.insert("clicks".into(), json!(clicks.len()));
+            extra.insert("keystrokes".into(), json!(keys.len()));
+            extra.extend(percentiles("click_to_frame_ms", &clicks, false));
+            extra.extend(percentiles("key_to_frame_ms", &keys, false));
+            notes.push(
+                "clicks are mouse down and up events sent through the window's input pipeline onto \
+                 grid rows; keys go through the input-method path into the search box; each is timed \
+                 to the first presented frame (two next-frame callbacks, so up to one refresh interval late)"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
@@ -740,6 +906,117 @@ async fn last_frame(receivers: Vec<async_channel::Receiver<Instant>>) -> Result<
     last.context("no windows")
 }
 
+/// Waits for `receiver` at most `seconds`; an error says what did not happen.
+async fn recv_within<T>(
+    cx: &mut AsyncWindowContext,
+    receiver: &async_channel::Receiver<T>,
+    seconds: f64,
+    what: &str,
+) -> Result<T> {
+    use futures::future::{Either, select};
+    let timer = cx
+        .background_executor()
+        .timer(Duration::from_secs_f64(seconds));
+    match select(Box::pin(receiver.recv()), Box::pin(timer)).await {
+        Either::Left((value, _)) => value.map_err(|_| anyhow!("{what}: channel closed")),
+        Either::Right(_) => Err(anyhow!("{what}: nothing after {seconds} s")),
+    }
+}
+
+/// Percentiles of `values` as `<prefix>_p50/_p95/_p99/_max` (the p95, p99 and max only when
+/// `all` is set; input-latency reports p50, p95 and p99).
+fn percentiles(prefix: &str, values: &[f64], all: bool) -> Map<String, Value> {
+    let mut map = Map::new();
+    for (name, percent) in [("p50", 50.0), ("p95", 95.0), ("p99", 99.0)] {
+        map.insert(
+            format!("{prefix}_{name}"),
+            json!(r2(percentile(values, percent))),
+        );
+    }
+    if all {
+        map.insert(
+            format!("{prefix}_max"),
+            json!(r2(percentile(values, 100.0))),
+        );
+    }
+    map
+}
+
+/// Navigates to the Editor route with `tab`, waits for its first presented frame and returns
+/// the editor with `open_done_ms` and `open_visible_ms`.
+async fn open_editor(
+    this: &WeakEntity<MainView>,
+    cx: &mut AsyncWindowContext,
+    tab: Kind,
+) -> Result<(Entity<EditorView>, f64, f64)> {
+    let (start, presented) = this.update_in(cx, |view, window, cx| {
+        let start = Instant::now();
+        view.editor_tab = tab;
+        view.navigate(Route::Editor, window, cx);
+        (start, crate::ui::frame_presented(window))
+    })?;
+    let at = presented.recv().await.context("no frame was presented")?;
+    let (editor, opened_at) = this.update(cx, |view, cx| {
+        let editor = view
+            .editor_panel
+            .as_ref()
+            .and_then(|panel| panel.read(cx).current())
+            .context("the editor was not built")?;
+        let opened_at = editor.read(cx).opened_at;
+        Ok::<_, anyhow::Error>((editor, opened_at))
+    })??;
+    Ok((editor, elapsed_ms(start, opened_at), elapsed_ms(start, at)))
+}
+
+/// Runs `action` and returns the milliseconds until the next presented frame.
+async fn timed_frame(
+    this: &WeakEntity<MainView>,
+    cx: &mut AsyncWindowContext,
+    action: impl FnOnce(&Entity<EditorView>, &mut gpui::Context<MainView>),
+    editor: &Entity<EditorView>,
+) -> Result<f64> {
+    let (start, presented) = this.update_in(cx, |_, window, cx| {
+        let start = Instant::now();
+        action(editor, cx);
+        (start, crate::ui::frame_presented(window))
+    })?;
+    let at = presented.recv().await.context("no frame was presented")?;
+    Ok(elapsed_ms(start, at))
+}
+
+/// Types `TYPE_KEYS` characters at `TYPE_KEYS_PER_S` on a fixed schedule (a slow frame does not
+/// delay the next key) and returns the key-to-frame times.
+async fn type_keys(
+    this: &WeakEntity<MainView>,
+    cx: &mut AsyncWindowContext,
+    editor: &Entity<EditorView>,
+) -> Result<Vec<f64>> {
+    const KEYS: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+    let interval = Duration::from_secs_f64(1.0 / TYPE_KEYS_PER_S);
+    let begin = Instant::now();
+    let mut pending = Vec::new();
+    for i in 0..TYPE_KEYS {
+        let due = begin + interval * i as u32;
+        if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            cx.background_executor().timer(wait).await;
+        }
+        let text = (KEYS[i % KEYS.len()] as char).to_string();
+        pending.push(this.update_in(cx, |_, window, cx| {
+            let start = Instant::now();
+            editor.update(cx, |editor, cx| editor.type_text(&text, window, cx));
+            (start, crate::ui::frame_presented(window))
+        })?);
+    }
+    let mut each = Vec::new();
+    for (start, presented) in pending {
+        each.push(elapsed_ms(
+            start,
+            presented.recv().await.context("no frame was presented")?,
+        ));
+    }
+    Ok(each)
+}
+
 /// Navigates to `route` and returns the milliseconds until its first presented frame.
 async fn navigate_visible(
     this: &WeakEntity<MainView>,
@@ -773,7 +1050,8 @@ fn visible_ms(report: &OpReport) -> f64 {
     elapsed_ms(report.started, report.done_visible)
 }
 
-pub const STATES: [&str; 9] = [
+pub const STATES: [&str; 10] = [
+    "editor",
     "main",
     "main-native",
     "children",
@@ -813,6 +1091,23 @@ pub async fn prepare_state(
             for receiver in receivers {
                 receiver.recv().await.context("child never drew")?;
             }
+        }
+        "editor" => {
+            // The code editor tab of the Editor route, with the caret in the middle of the file.
+            this.update_in(cx, |view, window, cx| {
+                view.editor_tab = crate::editor::Kind::Code;
+                view.navigate(Route::Editor, window, cx);
+                if let Some(editor) = view
+                    .editor_panel
+                    .as_ref()
+                    .and_then(|panel| panel.read(cx).current())
+                {
+                    window.focus(editor.read(cx).focus_handle_ref());
+                    editor.update(cx, |editor, cx| {
+                        editor.set_cursor(crate::buffer::Pos::new(120, 0), cx)
+                    });
+                }
+            })?;
         }
         "fonts" => {
             this.update(cx, |view, cx| view.open_fonts(cx))?;
