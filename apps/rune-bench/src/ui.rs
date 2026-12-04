@@ -587,6 +587,9 @@ fn sidebar(s: &State, t: &Tokens, accent: Color) -> El {
 
 /// The content of the current route.
 fn page(s: &State, t: &Tokens, accent: Color, z: f32, win_h: f32) -> El {
+    if s.images.scene {
+        return crate::images::content(s, t, accent, z);
+    }
     match s.route() {
         Route::Home => home_page(s, t, accent, z),
         Route::Data => data_page(s, t, accent, z),

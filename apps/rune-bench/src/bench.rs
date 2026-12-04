@@ -30,6 +30,7 @@ use serde_json::{Map, Value, json};
 
 use crate::app::{MAX_CHILDREN, ROW_H, State};
 use crate::bench_editor::{self, EditorRun};
+use crate::bench_images::{self, ImagesRun};
 use crate::bench_layout::{self, LayoutRun};
 use crate::router::Route;
 use crate::theme::Tokens;
@@ -62,10 +63,11 @@ pub enum Scenario {
     InputLatency,
     LayoutStress,
     Resize,
+    Images,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 22] = [
+    pub const ALL: [Scenario; 23] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -88,6 +90,7 @@ impl Scenario {
         Scenario::InputLatency,
         Scenario::LayoutStress,
         Scenario::Resize,
+        Scenario::Images,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -118,6 +121,7 @@ impl Scenario {
             Scenario::InputLatency => "input-latency",
             Scenario::LayoutStress => "layout-stress",
             Scenario::Resize => "resize",
+            Scenario::Images => "images",
         }
     }
 
@@ -243,6 +247,15 @@ impl Scenario {
                  *_visible_ms ends at its presented timestamp. first: the tree appears; resize: \
                  the window goes from its size to 1200x800 (resize_window_instant); leaf: the \
                  text of one leaf changes"
+            }
+            Scenario::Images => {
+                "per-frame heartbeat; the 1,000 thumbnails (256 px PNG) are requested from \
+                 rune::ImageCache::file_scaled at 96 pt (decoded and downsampled on Rune's decoder \
+                 threads) and the grid replaces the page next to the sidebar; decode_done_ms ends \
+                 at the first poll that finds every image ready (2 ms polls); first_visible_ms \
+                 ends at the presented frame after the first thumbnail was ready; after 1 s the \
+                 grid scrolls 20 rows per second down and back for --duration, which the frame \
+                 fields cover"
             }
             Scenario::Resize => {
                 "per-frame heartbeat; one Tx::resize_window_instant per frame, 60 steps from \
@@ -642,6 +655,7 @@ pub struct Run {
     // editor scenarios
     ed: EditorRun,
     layout: LayoutRun,
+    img: ImagesRun,
     /// The scenario changed state in this step: ask for a frame.
     dirty: bool,
 }
@@ -688,6 +702,13 @@ impl Run {
     pub fn layout_mut(&mut self) -> &mut LayoutRun {
         &mut self.layout
     }
+    pub fn img_mut(&mut self) -> &mut ImagesRun {
+        &mut self.img
+    }
+    /// Trigger to the first presented frame the scenario waited for (`first_visible`), in ms.
+    pub fn first_visible_ms(&self) -> Value {
+        since(self, self.first_visible)
+    }
 
     fn new(scenario: Scenario, duration: Duration) -> Run {
         Run {
@@ -732,6 +753,7 @@ impl Run {
             theme_file: None,
             ed: EditorRun::new(),
             layout: LayoutRun::new(),
+            img: ImagesRun::new(),
             dirty: false,
         }
     }
@@ -807,6 +829,7 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         | Scenario::EditorScroll
         | Scenario::InputLatency => bench_editor::start(s, tx, run),
         Scenario::LayoutStress | Scenario::Resize => bench_layout::start(s, tx, run),
+        Scenario::Images => bench_images::start(s, tx, run),
         Scenario::TrayAnim => {
             rec_start(false);
             run.tray_updates_start =
@@ -949,6 +972,7 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         | Scenario::EditorScroll
         | Scenario::InputLatency => bench_editor::step(s, tx, run),
         Scenario::LayoutStress | Scenario::Resize => bench_layout::step(s, tx, run),
+        Scenario::Images => bench_images::step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
             let t = run.started.elapsed().as_secs_f32().min(1.0);
@@ -1611,6 +1635,7 @@ pub const STATES: &[&str] = &[
     "editor",
     "layout",
     "layout-rtl",
+    "images",
 ];
 
 pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
@@ -1630,6 +1655,7 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
             s.layout_rtl = name == "layout-rtl";
             s.open_layout(tx);
         }
+        "images" => s.open_images(tx),
         "editor" => {
             s.editor.tab = crate::editor::Tab::Code;
             s.open_editor(tx);
@@ -1649,7 +1675,9 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
 
 /// Driven from `poll`: prints `STATE_READY` once the state has settled.
 pub fn state_step(s: &mut State, tx: &mut Tx) -> bool {
-    let loading = s.loading || s.editor.load == crate::editor::Load::Loading;
+    let loading = s.loading
+        || s.editor.load == crate::editor::Load::Loading
+        || s.images.load == crate::images::Load::Decoding;
     let Some(run) = s.state_run.as_mut() else {
         return false;
     };

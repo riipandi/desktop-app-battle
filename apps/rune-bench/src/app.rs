@@ -180,6 +180,7 @@ pub struct State {
     pub layout_open: bool,
     pub layout_rtl: bool,
     pub layout_window: Option<WindowHandle>,
+    pub images: crate::images::Images,
     /// `layout-stress`: the 5,000-element tree shown instead of the app.
     pub stress: Option<crate::layout::Stress>,
     /// The main window's size at its last view (points), for the resize scenarios.
@@ -264,6 +265,7 @@ impl State {
             layout_open: false,
             layout_rtl: false,
             layout_window: None,
+            images: crate::images::Images::new(),
             stress: None,
             win_size: Cell::new((0.0, 0.0)),
         }
@@ -1004,6 +1006,7 @@ impl State {
             "show_fonts" => self.open_fonts(tx),
             "open_editor" => self.open_editor(tx),
             "show_layout" => self.open_layout(tx),
+            "show_images" => self.open_images(tx),
             "hide_dock" => self.set_hide_dock(!self.hide_dock),
             "zoom_in" => self.zoom = (self.zoom * 1.1).min(2.0),
             "zoom_out" => self.zoom = (self.zoom / 1.1).max(0.6),
@@ -1303,6 +1306,7 @@ pub fn menu_items(
     items.push(MenuItem::submenu("Theme", themes).id("theme").menu("View"));
     items.push(menu_action("Show Fonts Window", "show_fonts").menu("View"));
     items.push(menu_action("Layout Demo", "show_layout").menu("View"));
+    items.push(menu_action("Images", "show_images").menu("View"));
     if mac {
         items.push(
             menu_action("Hide from Dock", "hide_dock")
@@ -1365,6 +1369,7 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
         tx.scroll_to_y("list", y);
     }
     let mut changed = s.take_answer();
+    changed |= s.images_poll();
     changed |= bench::state_step(s, tx);
     changed |= bench::step(s, tx);
     changed

@@ -18,7 +18,7 @@ pub const TITLE: &str = "About Battle Rune";
 const SIZE: (f32, f32) = (380.0, 560.0);
 const RUNE_URL: &str = "https://github.com/anomalyco/rune";
 const REPO_URL: &str = "https://github.com/riipandi/desktop-app-battle";
-const ICON: &[u8] = include_bytes!("../../../assets/icon/icon-256.png");
+pub const ICON: &[u8] = include_bytes!("../../../assets/icon/icon-256.png");
 const OFL_ALLO: &str = include_str!("../../../assets/fonts/allo/OFL.txt");
 const OFL_OBEL: &str = include_str!("../../../assets/fonts/obel-mono/OFL.txt");
 

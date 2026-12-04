@@ -49,7 +49,10 @@ fn headless(db: Option<PathBuf>) -> Runtime<State> {
 fn headless_with(cfg: Config) -> Runtime<State> {
     let cfg = Arc::new(cfg);
     let spec = AppSpec::<State> {
-        setup: Some(|s: &mut State, waker| s.search.set_waker(waker)),
+        setup: Some(|s: &mut State, waker| {
+            s.search.set_waker(waker.clone());
+            s.images.waker = Some(waker);
+        }),
         poll: Some(app::poll),
         on_key: Some(app::main_on_key),
         ..AppSpec::new(
@@ -766,4 +769,62 @@ fn the_layout_demo_mirrors_when_the_direction_is_right_to_left() {
     assert!(rtl_x < 380.0, "and at the left edge when mirrored");
     click(&mut rt, "layout-rtl");
     assert!(!rt.state.layout_rtl);
+}
+
+// ---- images -------------------------------------------------------------------------------
+
+fn image_fixtures(tag: &str, count: usize) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rune-bench-{}-{tag}", std::process::id()));
+    let images = dir.join("images");
+    std::fs::create_dir_all(&images).expect("dir");
+    for n in 0..count {
+        std::fs::write(images.join(format!("thumb_{n:04}.png")), crate::about::ICON).expect("png");
+    }
+    dir
+}
+
+#[test]
+fn thumbnails_decode_off_the_ui_thread_and_the_grid_shows_them() {
+    let mut rt = headless_with(Config {
+        fixtures: Some(image_fixtures("images", 24)),
+        ..Config::default()
+    });
+    rt.state.start_images(2.0);
+    assert_eq!(rt.state.images.load, crate::images::Load::Decoding);
+    assert_eq!(rt.state.images.list.len(), 24);
+    wait_for(&mut rt, "every thumbnail decoded", |s| {
+        s.images.load == crate::images::Load::Done
+    });
+    assert_eq!(rt.state.images.ready, 24);
+    assert!(rt.state.images.decode_ms.is_some_and(|ms| ms > 0.0));
+    assert!(rt.state.images.bytes > 0);
+}
+
+#[test]
+fn a_folder_without_thumbnails_shows_the_empty_state() {
+    let mut rt = headless_with(Config {
+        fixtures: Some(image_fixtures("noimages", 0)),
+        ..Config::default()
+    });
+    rt.state.start_images(2.0);
+    rt.state.images.scene = true;
+    rt.invalidate();
+    rt.frame(DT);
+    assert_eq!(rt.state.images.load, crate::images::Load::Empty);
+    assert!(rt.find("images").is_some());
+}
+
+#[test]
+fn list_thumbs_takes_only_thumbnail_pngs_in_order() {
+    let dir = image_fixtures("list", 3);
+    let images = dir.join("images");
+    std::fs::write(images.join("notes.txt"), "x").expect("file");
+    let names: Vec<_> = crate::images::list_thumbs(&images)
+        .iter()
+        .filter_map(|p| p.file_name()?.to_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        names,
+        ["thumb_0000.png", "thumb_0001.png", "thumb_0002.png"]
+    );
 }

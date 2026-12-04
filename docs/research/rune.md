@@ -1051,6 +1051,34 @@ built-ins and nothing is mirrored or placed by hand, unlike the other two apps. 
   the intervals between encode-complete timestamps (KI-087): p50 16.65 ms, p99 18.3 ms, none over
   33.3 ms in a single run. Artifacts (blank or stretched frames) are not counted by the app.
 
+## Images
+
+Verdict: **done with built-in pieces; nothing hand-built except listing the files and counting
+what is ready.** Rune ships an image cache with its own decoder threads, so the app has no decoder,
+no worker pool and no channel, unlike the other two apps. Checked by unit tests (listing, decode of
+24 files to the done state off the UI thread, the empty state), headless UI tests, light and dark
+screenshots, and the `images` scenario through `scripts/bench-scenario.sh` (schema check passes).
+
+- Window: View > Images (`images.rs`, one instance, `--state=images`). `ImageCache::new(waker)`
+  takes the waker `AppSpec::setup` hands over, so a finished decode wakes the loop;
+  `file_scaled(path, 96, scale)` reads the file and decodes it on the process's decoder threads,
+  downsampled to the device size with mipmaps, and returns an `Image` at once (`is_ready()`,
+  `decoded_bytes()`, `pixels()`). The grid is `El::virtual_grid`, Rune's own 2D virtualised wrapped
+  grid (columns derived from the width, only visible tiles built), inside a `scroll` viewport,
+  with tiles drawn by `El::pixels_fit(.., SurfaceFit::Fill)` (cover) and rounded corners. A kit
+  scroll bar was not attached. States follow docs/design.md: decoding (`Decoding 1,000 images…`
+  and a progress bar), done (`1,000 images · Decoded in 175 ms`), empty (`No images found` with the
+  command that creates them).
+- `images` scenario: the grid replaces the page in the main window next to the sidebar.
+  `decode_done_ms` ends at the first poll that finds every image ready (the cache's waker wakes
+  the loop; the scenario also polls every 2 ms); `first_visible_ms` ends at the presented frame
+  after the first thumbnail was ready. After 1 s the grid scrolls 20 rows per second (down and
+  back) for `--duration` seconds with `Tx::scroll_to_y`, and the frame fields cover the scroll.
+  Single runs on a busy machine at 60 Hz (not benchmark results): 1,000 images decoded in 175 to
+  200 ms, first thumbnails visible after 74 ms, RSS 118 MB before and 348 MB after (the decoded
+  mipmaps are 196.6 MB for 1,000 images, 196,600 bytes each), scroll p50 16.67 ms, p99 16.67 ms, no
+  dropped frames over 300 frames.
+
 ## Themes
 
 Verdict: **partial.** Runtime-swappable tokens, View > Theme, a theme file with reload, the system
@@ -1286,6 +1314,14 @@ history; the other agents were compiling at the same time on this machine.
     changes animate.
   - AI-assistant fit: 0 invented APIs; 1 wrong assumption (`.p(...)` is `.padding(...)`, a compile
     error that named the fix).
+- **Images (batch B, item 3).**
+  - Looking for image support (about 10 min): `rune` already has `ImageCache` with decoder threads,
+    `El::pixels_fit` and `El::virtual_grid`; none of them is in the README, I found them by
+    listing `rune-image/src` and `el/virtual_rows.rs`. The first build compiled and the first
+    screenshot was right.
+  - Mistakes of mine: none in the app code; `images_poll` had to be in `poll` (a decode that ends
+    between frames only shows when something polls, which the cache's waker does).
+  - AI-assistant fit: 0 invented APIs.
 
 ## Next steps
 

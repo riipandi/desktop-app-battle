@@ -5,10 +5,12 @@ mod about;
 mod app;
 mod bench;
 mod bench_editor;
+mod bench_images;
 mod bench_layout;
 mod db;
 mod editor;
 mod http;
+mod images;
 mod keymap;
 mod layout;
 mod platform;
@@ -113,7 +115,7 @@ fn parse_cli() -> Result<Cli, String> {
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
                          db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
                          textarea-type, editor-open, editor-type, editor-scroll, input-latency, \
-                         layout-stress, resize)"
+                         layout-stress, resize, images)"
                     )
                 })?);
             }
@@ -235,7 +237,10 @@ fn main() -> ExitCode {
         } else {
             ("Helvetica Neue", "Menlo")
         },
-        setup: Some(|s: &mut State, waker| s.search.set_waker(waker)),
+        setup: Some(|s: &mut State, waker| {
+            s.search.set_waker(waker.clone());
+            s.images.waker = Some(waker);
+        }),
         poll: Some(app::poll),
         on_key: Some(app::main_on_key),
         min_size: Some((640.0, 420.0)),
