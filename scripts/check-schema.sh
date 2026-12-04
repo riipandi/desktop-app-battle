@@ -47,6 +47,8 @@ def extra: {
   "db-search": {keystrokes: "int", query: "str", key_to_visible_ms_p50: "num",
     key_to_visible_ms_max: "num", key_to_done_ms_p50: "num", final_rows: "int"},
   "db-write": {rows_inserted: "int", write_done_ms: "num", rows_visible_ms: "num"},
+  "table-sort": {rows: "int", column: "str", sort_done_ms: "num", rows_visible_ms: "num"},
+  "table-resize": {column: "str", from_px: "num", to_px: "num"},
   "http-load": {rows: "int", fetch_done_ms: "num", rows_visible_ms: "num",
     client: "enum:ureq,native"},
   "http-concurrent": {requests: "int", concurrency: "int", all_done_ms: "num",
