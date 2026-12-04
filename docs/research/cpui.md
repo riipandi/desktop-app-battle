@@ -1410,6 +1410,47 @@ from touching the UI thread.
   through the event loop is unknown. No crash report is written to disk; the hook is the place
   to add one.
 
+## Files
+
+Verdict: **CSV table: built from `Table` plus a worker thread; Markdown: hand-built, cpui has no
+Markdown widget.** The view (`files_ui.rs`) is the Files route and the Files window that
+File > Open File… (Opt+Cmd+O) opens; both show one `FilesState` (`files.rs`). Flags: `--files-dir`,
+`--open=<path>`; states `files-csv` (sorted by score) and `files-md`.
+
+- **CSV**: the `csv` crate (`"1"`) on a worker thread reads the file in a `BufReader`, skips a UTF-8
+  BOM after peeking three bytes, turns each field into text with `from_utf8_lossy` (invalid bytes
+  become U+FFFD and the status bar says so), and sends chunks of rows over an `mpsc` channel: the
+  first 500 rows, then 8,192 at a time, each chunk one `String` plus field offsets. The table shows
+  rows while the rest parse. Short rows are padded, long rows trimmed. The table is `ui.table` with
+  one `TableColumn` per header: numeric columns (first 200 rows all numbers) are right-aligned,
+  header clicks sort on a thread (numbers compare as numbers, ties keep file order), columns
+  resize. cpui's `Table` has no horizontal scroll, so it sits in a horizontal scroll area (KI-095).
+- **Markdown**: `pulldown-cmark` 0.13 (no default features) on the worker produces blocks
+  (heading, paragraph, list item, quote, table, rule, image, code); `syntect` colors code blocks
+  for the light and the dark theme in the same pass, so a theme switch needs no re-parse (TOML has
+  no grammar in syntect's bundled set, so it shows as plain text, the same in every app). Local
+  PNGs are decoded with the `png` crate (cpui's `Bitmap::from_png` keeps the pixels private) and
+  cut into strips one row high; a repeated figure is decoded once. Remote images show as
+  `[image: alt]`. Layout turns blocks into fixed-height rows for the window width (KI-094), runs
+  again on a width change, and `ui.list` draws only the visible rows. A row is one `ui.rich_text`
+  (bold, italic, strike, code, links that open web and mail links only).
+- **Watch**: `notify` 9 on the file's folder (non-recursive, names compared), so a temp file
+  renamed over the file is seen. A change reloads only when size or modification time differ from
+  what was loaded; a change during a load schedules one more load. A Markdown document is swapped
+  in when the new one is ready; a CSV re-streams.
+- **Progress and cancel**: the status bar shows a percent (bytes read for CSV, events consumed
+  for Markdown) and Cancel sets an atomic flag the worker polls; messages of a cancelled load are
+  ignored by a sequence number.
+- **Scenarios**: `csv-load`, `csv-sort`, `md-load`, `md-scroll`, `file-watch` (schema rows in
+  `docs/scenario-schema.md`). Smoke runs on a loaded machine, one run each, not results:
+  `csv-load` parse 45 ms for 21.6 MB, first rows 6.6 ms, all rows shown 46 ms, RSS 172 MB;
+  `csv-sort` 6.1 ms on the thread, 7.8 ms to a frame; `md-load` 18,245 blocks, parsed in about
+  320 ms, first frame 330 ms, RSS 135 to 219 MB; `md-scroll` at 2,000 px/s p50 16.65 ms, p99
+  25.5 ms, one dropped frame in 3 s; `file-watch` 14 ms p50 for a write to a frame with the new
+  heading (about one frame at 60 Hz).
+- **Gaps**: no selection across Markdown rows, no reflow on UI zoom, no frozen CSV column; real
+  Finder drops and the native Open panel were not exercised (KI-096).
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1573,6 +1614,20 @@ Friction log, in the order it happened. Times are rough.
     The live check of the menu relabelling worked at once. I also ran "Insert 10k" against the
     shared `results/tmp/seed.db` during the notification check and had to delete the 10,000 rows
     (`id > 100000`) afterwards.
+37. **Files window** (about 5 h). Three things shaped it. (a) cpui has no Markdown widget and its
+    virtual list takes one row height, so the document became a pre-laid-out list of one-line rows
+    (`markdown.rs`): wrapping from a table of glyph advances measured once, images cut into
+    strips. It worked on the first full run, but only because `ui.rich_text` exists. Worst
+    compile error: none; clippy asked for `as_chunks` over `chunks_exact(3)`. (b) The first CSV
+    screenshot showed the toolbar missing: 12 columns made the table wider than the window and the
+    parent column grew with it (no clipping). The fix was a horizontal `ui.scroll().flex_row()`
+    around a column of the columns' total width, found by reading `container.rs` docs for
+    `scroll`. (c) `notify` was `"8"` here and `"9"` in the other apps, so the Files commit also
+    moves it to 9 (same lockfile version in all three). Time lost: about 20 min on (b).
+38. **AI-assistant fit, Files**: no invented APIs. One wrong guess about `Waker` (assumed
+    `Waker::inert()`; it is `Waker::new(|| {})`, found in `tests.rs`) and one borrow rework
+    (`Table::sort` and `column_widths` borrow `csv.sort` while the row closure borrows `csv`:
+    the fields are copied out and put back). Two corrections.
 
 ## Next steps
 

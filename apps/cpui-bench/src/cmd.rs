@@ -48,6 +48,8 @@ pub enum Cmd {
     ShowLayout,
     /// View > Images.
     ShowImages,
+    /// File > Open File…: choose a CSV or Markdown file for the Files window.
+    OpenFile,
     /// File > Export: save the loaded rows as JSON (save dialog).
     Export,
     /// File > Import: read rows from a JSON file (open dialog).
@@ -82,6 +84,7 @@ impl Cmd {
             "editor" => Cmd::OpenEditor,
             "layout" => Cmd::ShowLayout,
             "images" => Cmd::ShowImages,
+            "open_file" => Cmd::OpenFile,
             "export" => Cmd::Export,
             "import" => Cmd::Import,
             "sidebar" => Cmd::ToggleSidebar,
@@ -123,6 +126,8 @@ cpui::actions! {
         ChordDark = "chord_dark",
         Docs = "docs",
         OpenEditor = "open_editor",
+        /// Choose a file for the Files window (`mod-alt-o`).
+        OpenFile = "open_file",
         /// Back in the route history (`mod-[`).
         GoBack = "go_back",
         /// Forward in the route history (`mod-]`).
@@ -151,6 +156,7 @@ pub fn default_keymap() -> Keymap {
         .bind("mod-,", Command::Settings)
         .bind("mod-f", Command::Find)
         .bind("mod-e", Command::OpenEditor)
+        .bind("mod-alt-o", Command::OpenFile)
         .bind("mod-=", Command::ZoomIn)
         .bind("mod--", Command::ZoomOut)
         .bind("mod-0", Command::ZoomReset)

@@ -54,7 +54,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 13  | Web view                              | todo           | todo           | todo           |
 | 14  | Crash handling                        | todo           | done           | done           |
 | 15  | Routing                               | done           | partial KI-052 | done KI-058    |
-| 16  | Files window (CSV, Markdown, watch)   | todo           | todo           | todo           |
+| 16  | Files window (CSV, Markdown, watch)   | todo           | partial KI-094 | todo           |
 | 15b | Collapsible sidebar                   | todo           | partial KI-086 | partial KI-092 |
 | 17  | Themes                                | partial KI-073 | partial KI-059 | partial KI-060 |
 | 18  | Charts window                         | todo           | todo           | todo           |

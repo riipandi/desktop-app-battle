@@ -646,3 +646,22 @@ pub fn window_number(title: &str) -> Option<i64> {
         None
     }
 }
+
+/// Opens a web or mail link from a document in the default application. Other schemes
+/// (`file:`, custom ones) are ignored: a Markdown file must not start arbitrary programs.
+pub fn open_url(url: &str) {
+    if !["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| url.starts_with(scheme))
+    {
+        return;
+    }
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(program).arg(url).spawn();
+}

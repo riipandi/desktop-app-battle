@@ -17,6 +17,8 @@ use crate::crash::{self, PanicReport};
 use crate::data::{Row, Source};
 use crate::db::{self, DbHandle};
 use crate::editor_ui::{self, EditorState};
+use crate::files::FilesState;
+use crate::files_ui;
 use crate::fonts::{self, HELVETICA_NEUE, MENLO};
 use crate::grid;
 use crate::hotkey::Hotkey;
@@ -102,6 +104,14 @@ pub fn layout_options() -> Options {
     Options::new("Layout Demo")
         .size(900, 680)
         .min_size(480, 360)
+}
+
+pub fn files_window() -> Window {
+    Window::named("files")
+}
+
+pub fn files_options() -> Options {
+    Options::new("Files").size(900, 640).min_size(480, 360)
 }
 
 pub fn images_window() -> Window {
@@ -216,6 +226,8 @@ pub enum DialogKind {
     Export,
     Import,
     Folder,
+    /// Choose a CSV or Markdown file for the Files window.
+    OpenFile,
 }
 
 /// What `App::update` asks the framework to do.
@@ -399,6 +411,8 @@ pub struct Bench {
     pub router: Router,
     pub ed: EditorState,
     pub images: ImagesState,
+    pub files: FilesState,
+    pub files_seen: bool,
     import_tx: Sender<import::Msg>,
     import_rx: Receiver<import::Msg>,
     /// An image pasted into the editor window (shown, never saved).
@@ -523,6 +537,7 @@ impl Bench {
         let start_route = cfg.route.unwrap_or(Route::Home);
         let editor_dir = cfg.editor_dir.clone();
         let images_dir = cfg.images_dir.clone();
+        let files_dir = cfg.files_dir.clone();
         let cfg_sidebar_collapsed = cfg.sidebar_collapsed;
         Bench {
             cfg,
@@ -566,6 +581,8 @@ impl Bench {
             router: Router::new(start_route),
             ed: EditorState::new(editor_dir),
             images: ImagesState::new(images_dir),
+            files: FilesState::new(files_dir),
+            files_seen: false,
             images_seen: false,
             import_tx,
             import_rx,
@@ -692,6 +709,10 @@ impl Bench {
             self.refresh_ms = metrics::refresh_interval_ms();
             self.begin_scenario();
             self.begin_state();
+            if let Some(path) = self.cfg.open.clone() {
+                self.files.set_waker(waker.clone());
+                self.files.open(path);
+            }
             // The grid starts with the first rows of the database; scenarios and screenshot
             // states load what they need themselves.
             if self.cfg.db.is_some() && self.cfg.scenario.is_none() && self.cfg.state.is_none() {
@@ -1154,6 +1175,10 @@ impl Bench {
             Cmd::ShowLayout => host.open(layout_window(), layout_options()),
             Cmd::ShowImages => host.open(images_window(), images_options()),
             Cmd::ToggleSidebar => self.toggle_sidebar(),
+            Cmd::OpenFile => {
+                self.dialog_request = Some(DialogKind::OpenFile);
+                self.nudge();
+            }
             Cmd::Export => {
                 self.dialog_request = Some(DialogKind::Export);
                 self.nudge();
@@ -1237,6 +1262,7 @@ impl Bench {
         self.drain_theme_file();
         self.ed.drain();
         self.images.drain();
+        self.files.drain();
         if self.cfg.watch_panics
             && let Some(report) = crash::take_reports().pop()
         {
@@ -1670,6 +1696,7 @@ impl Bench {
             (Command::ZoomOut, Cmd::ZoomOut),
             (Command::ZoomReset, Cmd::ZoomReset),
             (Command::Docs, Cmd::Docs),
+            (Command::OpenFile, Cmd::OpenFile),
         ] {
             if ui.action(action) {
                 self.apply_cmd(command, ui);
@@ -2287,6 +2314,14 @@ impl Bench {
                 }
                 ui.show_file_dialog("import", dialog);
             }
+            Some(DialogKind::OpenFile) => {
+                ui.show_file_dialog(
+                    "open_file",
+                    cpui::FileDialog::open_file()
+                        .title("Open File")
+                        .filter("CSV and Markdown", &["csv", "md", "markdown"]),
+                );
+            }
             Some(DialogKind::Folder) => {
                 ui.show_file_dialog(
                     "folder",
@@ -2301,6 +2336,11 @@ impl Bench {
         }
         if let Some(path) = first(ui.file_dialog_result("import")) {
             self.start_import(path);
+        }
+        if let Some(path) = first(ui.file_dialog_result("open_file")) {
+            self.files.set_waker(ui.waker());
+            self.files.open(path);
+            ui.open_window(files_window(), files_options());
         }
         if let Some(path) = first(ui.file_dialog_result("folder")) {
             self.export_dir = Some(path);
@@ -2465,14 +2505,19 @@ impl Bench {
         });
     }
 
-    /// Files route: opens CSV and Markdown files (not built yet).
+    /// Files route: the same view as the Files window.
     fn files_ui(&mut self, ui: &mut Ui<'_>) {
-        ui.empty("No file open")
-            .icon(IconName::Folder)
-            .description("Open a CSV or Markdown file to see it here.")
-            .children(|ui| {
-                ui.button("Open File\u{2026}").disabled(true);
-            });
+        let left = self.sidebar_px + 5.0;
+        self.files_view(ui, left);
+    }
+
+    /// The Files view; its buttons send commands (the file dialog), run after it is drawn.
+    fn files_view(&mut self, ui: &mut Ui<'_>, left: f32) {
+        let mut commands = Vec::new();
+        files_ui::show(ui, &mut self.files, left, &mut commands);
+        for command in commands {
+            self.apply_cmd(command, ui);
+        }
     }
 
     /// Editor route: the same view as the Editor window.
@@ -2858,6 +2903,9 @@ impl Bench {
         } else if window == images_window() {
             self.images_seen = true;
             images::show(ui, &mut self.images, 0.0);
+        } else if window == files_window() {
+            self.files_seen = true;
+            self.files_view(ui, 0.0);
         } else if window == editor_window() {
             self.editor_seen = true;
             self.editor_window_ui(ui);
@@ -2890,6 +2938,8 @@ impl Bench {
             ("Layout Demo".to_string(), "layout".to_string())
         } else if window == images_window() {
             ("Images".to_string(), "images".to_string())
+        } else if window == files_window() {
+            ("Files".to_string(), "files".to_string())
         } else if let Some(n) = child_number(window) {
             (child_title(n), format!("child-{n}"))
         } else {
@@ -2931,6 +2981,7 @@ impl Bench {
         }
         self.ed.mark_visible(now);
         self.images.mark_visible(now);
+        self.files.mark_visible(now);
         if let Some(probe) = &mut self.sidebar_probe
             && probe.visible.is_none()
             && (self.sidebar_px - probe.from_px).abs() > 0.5

@@ -1670,3 +1670,139 @@ fn dragging_the_divider_resizes_and_below_120_px_collapses() {
         "reopens at the width before the drag"
     );
 }
+
+// ---- files ---------------------------------------------------------------------------------
+
+fn files_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("cpui-bench-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn files_harness() -> Harness {
+    use crate::app::files_window;
+    let mut harness = Harness::new(bench(None));
+    harness
+        .ctx
+        .set_windows(files_window(), &[Window::MAIN, files_window()]);
+    harness.frame();
+    harness
+}
+
+fn files_ready(harness: &mut Harness) {
+    use crate::files::Phase;
+    harness.wait_for("the file", |app| app.files.phase != Phase::Loading);
+}
+
+#[test]
+fn the_files_window_starts_empty_and_shows_a_csv_in_a_table() {
+    let dir = files_dir("csv");
+    let path = dir.join("people.csv");
+    std::fs::write(&path, "name,age\nAda,36\nGrace,45\n").unwrap();
+    let mut harness = files_harness();
+    assert!(harness.has_label("No file open"));
+    harness.app.files.open(path);
+    harness.update();
+    files_ready(&mut harness);
+    assert!(!harness.has_label("No file open"));
+    assert!(harness.has_label("Ada") && harness.has_label("Grace"));
+    assert!(harness.has_label("name"), "the header row");
+    assert!(
+        harness
+            .app
+            .files
+            .status()
+            .starts_with("2 rows \u{b7} 2 columns")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_header_click_sorts_the_csv_rows_off_the_ui_thread() {
+    let dir = files_dir("csv-sort");
+    let path = dir.join("n.csv");
+    std::fs::write(&path, "k,n\nx,3\ny,1\nz,2\n").unwrap();
+    let mut harness = files_harness();
+    harness.app.files.open(path);
+    harness.update();
+    files_ready(&mut harness);
+    harness.app.files.csv.sort = Some(cpui::Sort::descending(1));
+    harness.app.files.start_sort();
+    harness.wait_for("the sort", |app| app.files.csv.order.is_some());
+    assert_eq!(harness.app.files.csv.order.as_deref(), Some(&[0, 2, 1][..]));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_files_window_renders_markdown_and_reloads_when_the_file_changes() {
+    let dir = files_dir("md");
+    let path = dir.join("doc.md");
+    std::fs::write(&path, "# First title\n\nSome **bold** text.\n").unwrap();
+    let mut harness = files_harness();
+    harness.app.files.open(path.clone());
+    harness.app.files.set_watch(true);
+    harness.update();
+    files_ready(&mut harness);
+    assert!(harness.has_label("First title"));
+    let loads = harness.app.files.loads;
+    // Rewritten next to the file and renamed over it, as an editor saves.
+    let tmp = dir.join("doc.md.tmp");
+    std::fs::write(&tmp, "# Second title\n\nChanged.\n").unwrap();
+    std::fs::rename(&tmp, &path).unwrap();
+    harness.wait_for("the reload", |app| app.files.loads > loads);
+    harness.frame();
+    assert!(harness.has_label("Second title"));
+    assert!(!harness.has_label("First title"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_rows_are_virtual() {
+    let dir = files_dir("md-long");
+    let path = dir.join("long.md");
+    let text: String = (0..3_000)
+        .map(|n| format!("Paragraph number {n}.\n\n"))
+        .collect();
+    std::fs::write(&path, text).unwrap();
+    let mut harness = files_harness();
+    harness.app.files.open(path);
+    harness.update();
+    files_ready(&mut harness);
+    harness.frame();
+    assert!(harness.has_label("Paragraph number 0."));
+    assert!(!harness.has_label("Paragraph number 2999."));
+    let last = harness.app.files.md.row_count() - 1;
+    harness.app.files.scroll_to = Some(last);
+    harness.frame();
+    harness.frame();
+    assert!(harness.has_label("Paragraph number 2999."));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_failed_open_offers_try_again_and_cancel_stops_a_load() {
+    use crate::files::Phase;
+    let mut harness = files_harness();
+    harness
+        .app
+        .files
+        .open(std::env::temp_dir().join("cpui-no-such-file.csv"));
+    harness.update();
+    files_ready(&mut harness);
+    assert!(matches!(harness.app.files.phase, Phase::Failed(_)));
+    assert!(harness.has_label("Could not open the file"));
+    let dir = files_dir("cancel");
+    let path = dir.join("big.csv");
+    std::fs::write(&path, "n\n1\n2\n").unwrap();
+    harness.app.files.open(path);
+    harness.app.files.cancel_load();
+    assert_eq!(harness.app.files.phase, Phase::Cancelled);
+    // Messages of the cancelled load are ignored.
+    std::thread::sleep(Duration::from_millis(50));
+    harness.update();
+    harness.frame();
+    assert_eq!(harness.app.files.phase, Phase::Cancelled);
+    assert!(harness.has_label("Opening was cancelled"));
+    let _ = std::fs::remove_dir_all(dir);
+}

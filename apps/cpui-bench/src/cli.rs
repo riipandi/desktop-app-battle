@@ -32,6 +32,11 @@ pub enum Scenario {
     Images,
     PanicBg,
     SidebarToggle,
+    CsvLoad,
+    CsvSort,
+    MdLoad,
+    MdScroll,
+    FileWatch,
 }
 
 impl Scenario {
@@ -62,6 +67,11 @@ impl Scenario {
             "images" => Scenario::Images,
             "panic-bg" => Scenario::PanicBg,
             "sidebar-toggle" => Scenario::SidebarToggle,
+            "csv-load" => Scenario::CsvLoad,
+            "csv-sort" => Scenario::CsvSort,
+            "md-load" => Scenario::MdLoad,
+            "md-scroll" => Scenario::MdScroll,
+            "file-watch" => Scenario::FileWatch,
             _ => return None,
         })
     }
@@ -93,6 +103,11 @@ impl Scenario {
             Scenario::Images => "images",
             Scenario::PanicBg => "panic-bg",
             Scenario::SidebarToggle => "sidebar-toggle",
+            Scenario::CsvLoad => "csv-load",
+            Scenario::CsvSort => "csv-sort",
+            Scenario::MdLoad => "md-load",
+            Scenario::MdScroll => "md-scroll",
+            Scenario::FileWatch => "file-watch",
         }
     }
 }
@@ -114,6 +129,8 @@ pub enum State {
     Layout,
     LayoutRtl,
     Images,
+    FilesCsv,
+    FilesMd,
 }
 
 impl State {
@@ -133,6 +150,8 @@ impl State {
             "layout" => State::Layout,
             "layout-rtl" => State::LayoutRtl,
             "images" => State::Images,
+            "files-csv" => State::FilesCsv,
+            "files-md" => State::FilesMd,
             _ => return None,
         })
     }
@@ -159,6 +178,10 @@ pub struct Config {
     pub editor_dir: Option<PathBuf>,
     /// Directory with the `thumb_*.png` files (default: `results/tmp/images`).
     pub images_dir: Option<PathBuf>,
+    /// Directory with `data.csv` and `doc.md` (default: `results/tmp/files`).
+    pub files_dir: Option<PathBuf>,
+    /// A CSV or Markdown file to open in the Files view at start (`--open=<path>`).
+    pub open: Option<PathBuf>,
     /// Start with the routing sidebar collapsed (`--sidebar=collapsed`).
     pub sidebar_collapsed: bool,
     /// Take the reports of the panic hook (`crash.rs`). On for the app; the hook's queue is
@@ -197,6 +220,8 @@ impl Default for Config {
             theme_file: None,
             editor_dir: None,
             images_dir: None,
+            files_dir: None,
+            open: None,
             sidebar_collapsed: false,
             watch_panics: false,
             http_base: DEFAULT_HTTP_BASE.to_string(),
@@ -230,6 +255,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--keymap" => config.keymap = Some(PathBuf::from(need(value)?)),
             "--editor-dir" => config.editor_dir = Some(PathBuf::from(need(value)?)),
             "--images-dir" => config.images_dir = Some(PathBuf::from(need(value)?)),
+            "--files-dir" => config.files_dir = Some(PathBuf::from(need(value)?)),
+            "--open" => config.open = Some(PathBuf::from(need(value)?)),
             "--sidebar" => {
                 config.sidebar_collapsed = match need(value)?.as_str() {
                     "collapsed" => true,
@@ -288,6 +315,22 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
     config.placeholder = config.scenario.is_some() && config.db.is_none();
     if config.state == Some(State::TrayOnly) {
         config.tray_only = true;
+    }
+    // The file scenarios and states are about the Files route: start there, so the first frame
+    // is not a Home page that the measured window then replaces.
+    let files_run = matches!(
+        config.scenario,
+        Some(
+            Scenario::CsvLoad
+                | Scenario::CsvSort
+                | Scenario::MdLoad
+                | Scenario::MdScroll
+                | Scenario::FileWatch
+        )
+    ) || matches!(config.state, Some(State::FilesCsv | State::FilesMd))
+        || config.open.is_some();
+    if files_run && config.route.is_none() {
+        config.route = Some(crate::router::Route::Files);
     }
     Ok(config)
 }
@@ -358,6 +401,11 @@ mod tests {
             "images",
             "panic-bg",
             "sidebar-toggle",
+            "csv-load",
+            "csv-sort",
+            "md-load",
+            "md-scroll",
+            "file-watch",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

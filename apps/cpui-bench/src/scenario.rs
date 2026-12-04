@@ -23,6 +23,8 @@ use crate::metrics::{self, ms};
 use crate::router::Route;
 use crate::theme::{self, ThemeChoice};
 
+mod files;
+
 /// Time between the first frame and the first scripted action (the schema's settle time).
 const SETTLE: Duration = Duration::from_secs(1);
 /// `idle` waits this long after the first frame before its window starts.
@@ -278,6 +280,11 @@ impl Bench {
                     } else if self.images.state == images::State::Done
                         && self.images.first_visible.is_some()
                     {
+                        goto(self, 3);
+                    }
+                }
+                Some(state @ (State::FilesCsv | State::FilesMd)) => {
+                    if self.files_state_ready(ui, state) {
                         goto(self, 3);
                     }
                 }
@@ -1769,7 +1776,9 @@ impl Bench {
                     self.finish(Some(ui), extra);
                 }
             }
-            _ => {}
+            _ => {
+                self.files_scenario(ui, kind, stage, settled, now);
+            }
         }
     }
 

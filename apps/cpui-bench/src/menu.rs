@@ -104,6 +104,12 @@ mod mac {
             let fetch = item("fetch", "Fetch from HTTP", keymap, Some(Command::FetchHttp));
             let insert = item("insert", "Insert 10k", keymap, None);
             let editor = item("editor", "Open Editor", keymap, Some(Command::OpenEditor));
+            let open_file = item(
+                "open_file",
+                "Open File\u{2026}",
+                keymap,
+                Some(Command::OpenFile),
+            );
             let export = item("export", "Export\u{2026}", keymap, None);
             let import = item("import", "Import\u{2026}", keymap, None);
             let recent = [0, 1, 2]
@@ -117,6 +123,7 @@ mod mac {
                     &fetch,
                     &insert,
                     &editor,
+                    &open_file,
                     &separator(),
                     &export,
                     &import,
