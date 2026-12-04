@@ -583,6 +583,17 @@ three apps side by side per state.
    incremental build, test build, test run, total build + test, and edit-to-screen (with and
    without hot reload), and the screenshots per state side by side (see "Screenshots").
 
+```mermaid
+flowchart LR
+  research["researcher<br/>docs/research/"] --> build["executor<br/>apps/, scripts/"]
+  build --> measure["tester<br/>results/, screenshots"]
+  measure --> report["report<br/>docs/REPORT.md"]
+  build -. "status" .-> ledger["docs/LEDGER.md"]
+  build -. "problems" .-> issues["KNOWN_ISSUES.md"]
+  measure -. "problems" .-> issues
+  issues --> report
+```
+
 Research and app building may run in parallel across frameworks (separate
 folders). Measurement must run one framework at a time, never in parallel with
 builds or other measurements.

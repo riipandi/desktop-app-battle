@@ -248,6 +248,17 @@ impl Drop for Term { fn drop(&mut self) { let _ = self.tx.send(Msg::Shutdown); }
 `dirty_rows` through `snapshot_visible` was run (rows `[1, 2]` dirty after typing); the struct as a
 whole was not compiled as one unit. The `/tmp/tvt2` program has the tested calls.
 
+Data flow in each app:
+
+```mermaid
+flowchart LR
+  shell["Shell or command"] <--> pty["PTY<br/>(teletypewriter)"]
+  pty --> reader["Reader thread<br/>(Machine)"]
+  reader --> term["Terminal state<br/>grid, scrollback, selection"]
+  term -->|"damage event"| ui["UI thread<br/>draws dirty rows only"]
+  ui -->|"keys and mouse<br/>(shared encoder)"| pty
+```
+
 ## Gotchas
 
 **Threading.**

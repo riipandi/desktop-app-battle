@@ -36,6 +36,19 @@ the work) to the first presented frame that shows the result. A `*_done_ms` fiel
 trigger until the work finishes off the UI thread, before any frame. Report both where the
 scenario lists both; the difference is the framework's cost to get a result on screen.
 
+```mermaid
+sequenceDiagram
+  participant S as Scenario driver
+  participant UI as UI thread
+  participant W as Worker thread
+  participant D as Display
+  S->>UI: trigger (t0)
+  UI->>W: start the work
+  W-->>UI: result ready, t0 + *_done_ms
+  UI->>D: draw a frame with the result
+  D-->>S: frame presented, t0 + *_visible_ms
+```
+
 ## Scenario fields
 
 | Scenario          | Fields                                                                                                                                                                                            |

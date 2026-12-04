@@ -43,6 +43,24 @@ The full list with how each item is measured is in [AGENTS.md](AGENTS.md#evaluat
 - Raw results are kept in `results/<date>/` and every number in the report links to them.
 - Every feature claim cites a source line, a doc link, or a working example.
 
+How the pieces fit:
+
+```mermaid
+flowchart LR
+  spec["Spec<br/>AGENTS.md, docs/design.md,<br/>docs/scenario-schema.md"] --> apps
+  fixtures["Deterministic inputs<br/>SQLite seed, HTTP fixtures,<br/>files, fonts, icons"] --> apps
+  subgraph apps["Same test app in three frameworks"]
+    rune["apps/rune-bench"]
+    cpui["apps/cpui-bench"]
+    gpui["apps/gpui-bench"]
+  end
+  apps -->|"one JSON line per scenario"| scripts["scripts/bench-*.sh<br/>hyperfine, time -l, powermetrics"]
+  scripts --> results["results/&lt;date&gt;/"]
+  apps -->|"gaps, friction log"| notes["docs/research/<br/>KNOWN_ISSUES.md"]
+  results --> report["Report"]
+  notes --> report
+```
+
 ## Status
 
 | Stage                               | State       |
