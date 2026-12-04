@@ -78,6 +78,9 @@ impl MainView {
             Route::About if self.about_page.is_none() => {
                 self.about_page = Some(cx.new(|cx| crate::about::AboutView::new(window, cx, true)));
             }
+            Route::Files if self.files_page.is_none() => {
+                self.files_page = Some(cx.new(|_| crate::files::FilesView::new()));
+            }
             Route::Editor if self.editor_panel.is_none() => {
                 let tab = self.editor_tab;
                 self.editor_panel = Some(cx.new(|cx| crate::editor::EditorPanel::new(tab, cx)));
@@ -127,7 +130,10 @@ impl MainView {
         match self.router.current() {
             Route::Home => self.render_home(theme, query, cx),
             Route::Data => self.render_data_page(theme, zoom, cx),
-            Route::Files => self.render_files_page(theme),
+            Route::Files => match self.files_page.clone() {
+                Some(page) => page.into_any_element(),
+                None => div().into_any_element(),
+            },
             Route::Editor => match self.editor_panel.clone() {
                 Some(panel) => panel.into_any_element(),
                 None => div().into_any_element(),
@@ -272,17 +278,33 @@ impl MainView {
             .into_any_element()
     }
 
-    /// Files: the Files window and its content are phase 2 item 16 (another batch).
-    fn render_files_page(&self, theme: Theme) -> AnyElement {
-        empty_page(
-            theme,
-            "No file open",
-            "Open a CSV or Markdown file to view it here.",
-            Some(enabled_when(
-                button("files-open", "Open File\u{2026}", 130.0, 1, theme),
-                false,
-            )),
-        )
+    /// Shows the Files page and opens `path` in it: a file dropped on the window, a Home list
+    /// drop that is not JSON, or File > Open File.
+    pub fn open_in_files(
+        &mut self,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(files) = self.show_files(window, cx) {
+            files.update(cx, |files, cx| files.open(path, window, cx));
+        }
+    }
+
+    /// File > Open File...: the Files page and its open panel.
+    pub fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(files) = self.show_files(window, cx) {
+            files.update(cx, |files, cx| files.choose_file(window, cx));
+        }
+    }
+
+    fn show_files(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Entity<crate::files::FilesView>> {
+        self.navigate(Route::Files, window, cx);
+        self.files_page.clone()
     }
 
     fn render_item_page(&mut self, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -370,32 +392,6 @@ impl MainView {
             .child(body)
             .into_any_element()
     }
-}
-
-/// A centered title, a line of text and an optional button (docs/design.md "Empty state").
-fn empty_page(
-    theme: Theme,
-    title: &'static str,
-    text: &'static str,
-    action: Option<impl IntoElement>,
-) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .justify_center()
-        .gap(px(theme.spacing_sm))
-        .child(
-            div()
-                .text_size(px(theme.font_lg))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(div().text_color(theme.text_muted).child(text))
-        .children(action.map(|action| div().mt(px(theme.spacing_md)).child(action)))
-        .into_any_element()
 }
 
 /// Mouse navigation buttons and trackpad swipes: GPUI 0.2.2 turns a two-finger swipe (and the

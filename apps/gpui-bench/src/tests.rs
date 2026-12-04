@@ -856,6 +856,33 @@ fn ui_images_action_opens_one_window(cx: &mut TestAppContext) {
     assert_eq!(visual.windows().len(), 2, "one images window, not three");
 }
 
+/// A file dropped on the window (or chosen in the open panel, which a headless test cannot
+/// open) shows the Files page and loads the file there. `ExternalPaths` cannot be built outside
+/// GPUI (KI-077), so the drop handler's target is called directly.
+#[gpui::test]
+fn ui_a_file_opens_on_the_files_page(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("gpui-bench-files-ui-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("t.csv"), "id,name\n1,a\n2,b\n3,c\n").expect("write");
+    let (main, visual) = open_main(cx, None);
+    main.update(visual, |view, window, cx| {
+        view.open_in_files(dir.join("t.csv"), window, cx)
+    })
+    .expect("open");
+    visual.run_until_parked();
+    let (route, rows) = main
+        .read_with(visual, |view, cx| {
+            (
+                view.route(),
+                view.files_page
+                    .as_ref()
+                    .map_or(0, |files| files.read(cx).csv_rows()),
+            )
+        })
+        .expect("read");
+    assert_eq!((route, rows), (crate::router::Route::Files, 3));
+}
+
 fn search_text(main: WindowHandle<MainView>, visual: &mut VisualTestContext) -> String {
     main.read_with(visual, |view, cx| {
         view.search.read(cx).content().to_string()

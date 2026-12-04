@@ -72,6 +72,7 @@ actions!(
         ShowImages,
         ImportFile,
         ExportFile,
+        OpenFile,
         ToggleSidebar,
     ]
 );
@@ -149,6 +150,7 @@ fn table() -> Vec<Entry> {
         entry!("show_layout", "", None, ShowLayout),
         entry!("show_images", "", None, ShowImages),
         entry!("toggle_sidebar", "ctrl-cmd-s", None, ToggleSidebar),
+        entry!("open_file", "alt-cmd-o", None, OpenFile),
         entry!("import", "", None, ImportFile),
         entry!("export", "", None, ExportFile),
         entry!("theme_system", "", None, ThemeSystem),
@@ -249,6 +251,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
     let mut file = vec![
         menu_item("Open child", OpenChild),
         menu_item("Open Editor", OpenEditor),
+        menu_item("Open File\u{2026}", OpenFile),
         menu_item("Load from DB", LoadFromDb),
         menu_item("Fetch from HTTP", FetchHttp),
         // Enabled only while the main window handles `InsertRows`, which it stops doing
@@ -490,6 +493,10 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     });
     cx.on_action(move |_: &ToggleSidebar, cx| {
         on_main(cx, main, |view, _, cx| view.toggle_sidebar(cx));
+    });
+    cx.on_action(move |_: &OpenFile, cx| {
+        on_main(cx, main, |view, window, cx| view.choose_file(window, cx));
+        note_recent(cx, "Open File");
     });
     cx.on_action(move |_: &ImportFile, cx| {
         on_main(cx, main, |view, window, cx| view.choose_import(window, cx));

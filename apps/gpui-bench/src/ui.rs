@@ -181,6 +181,8 @@ pub enum RecordMode {
     EditorScroll,
     /// Redraw at every vsync while the thumbnail grid scrolls by wall-clock time (`images`).
     ImagesScroll,
+    /// Redraw at every vsync while the Markdown document scrolls by block (`md-scroll`).
+    FilesScroll,
     /// Redraw at every vsync while the window is resized one step per frame from `from` to
     /// `to` and back (`resize`).
     WindowResize {
@@ -278,6 +280,8 @@ pub struct MainView {
     pub(crate) scroll_started: Option<Instant>,
     pub(crate) editor_scroll_started: Option<Instant>,
     pub(crate) images_scroll_started: Option<Instant>,
+    /// Time of the previous frame while `md-scroll` scrolls.
+    pub(crate) files_scroll_started: Option<Instant>,
     /// The thumbnail grid shown instead of the page (`images`).
     pub(crate) images: Option<Entity<crate::images::ImagesView>>,
     /// `(from, to, steps, next step)` of a running `resize`.
@@ -302,6 +306,7 @@ pub struct MainView {
     /// Told when a crash report reached the view (`panic-bg` waits for it).
     pub(crate) crash_signal: Option<async_channel::Sender<()>>,
     pub(crate) editor_panel: Option<Entity<crate::editor::EditorPanel>>,
+    pub(crate) files_page: Option<Entity<crate::files::FilesView>>,
     /// Tab the Editor route opens with.
     pub(crate) editor_tab: crate::editor::Kind,
     pub(crate) selected: Option<usize>,
@@ -372,6 +377,7 @@ impl MainView {
             scroll_started: None,
             editor_scroll_started: None,
             images_scroll_started: None,
+            files_scroll_started: None,
             images: None,
             window_resize: None,
             resize_anim: None,
@@ -389,6 +395,7 @@ impl MainView {
             crash: None,
             crash_signal: None,
             editor_panel: None,
+            files_page: None,
             editor_tab: crate::editor::Kind::Plain,
             selected: None,
             click_signal: None,
@@ -718,6 +725,7 @@ impl MainView {
         self.scroll_started = matches!(mode, RecordMode::Scroll).then(Instant::now);
         self.editor_scroll_started = matches!(mode, RecordMode::EditorScroll).then(Instant::now);
         self.images_scroll_started = matches!(mode, RecordMode::ImagesScroll).then(Instant::now);
+        self.files_scroll_started = matches!(mode, RecordMode::FilesScroll).then(Instant::now);
         self.window_resize = match mode {
             RecordMode::WindowResize { from, to, steps } => Some((from, to, steps, 0)),
             _ => None,
@@ -796,6 +804,15 @@ impl MainView {
                 as usize
                 % rows;
             images.scroll_to_row(row);
+        }
+        // The document moves by the time since the previous frame, so a slow frame scrolls
+        // further and the speed stays `PX_PER_SECOND`.
+        if let Some(last) = self.files_scroll_started
+            && let Some(files) = &self.files_page
+        {
+            let pixels = now.duration_since(last).as_secs_f64() * crate::files::PX_PER_SECOND;
+            files.read(cx).scroll_by(pixels as f32);
+            self.files_scroll_started = Some(now);
         }
         if let Some(resize) = self.resize_anim {
             let t = (now.duration_since(resize.started).as_secs_f64() / resize.seconds).min(1.0);
@@ -1403,7 +1420,12 @@ impl MainView {
                     .on_drop(
                         cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                             if let Some(path) = paths.paths().first() {
-                                this.import_file(path.clone(), window, cx);
+                                // JSON adds rows to the list; CSV and Markdown open in Files.
+                                if crate::files::kind_of(path).is_some() {
+                                    this.open_in_files(path.clone(), window, cx);
+                                } else {
+                                    this.import_file(path.clone(), window, cx);
+                                }
                             }
                         }),
                     )
@@ -1478,6 +1500,14 @@ impl MainView {
         let context_menu = self.render_context_menu(theme, cx);
         crate::routes::on_navigation_buttons(div().id("main-root"), cx)
             .track_focus(&self.root_focus)
+            // A file dropped anywhere else than on the Home list opens in Files.
+            .on_drop(
+                cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    if let Some(path) = paths.paths().first() {
+                        this.open_in_files(path.clone(), window, cx);
+                    }
+                }),
+            )
             .when(!writing, |root| {
                 root.on_action(cx.listener(|this, _: &actions::InsertRows, window, cx| {
                     this.start_insert(window, cx)

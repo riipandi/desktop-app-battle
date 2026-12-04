@@ -146,6 +146,54 @@ impl HighlightCache {
     }
 }
 
+/// Colored ranges of one code line for both themes: `(byte range, dark color, light color)`.
+pub type DualRuns = Vec<(Range<usize>, Rgba, Rgba)>;
+
+/// Highlights a fenced code block for the Markdown view. `token` is the info string of the
+/// fence (`rust`, `py`, `bash`); an unknown or empty one gives plain lines. Both themes are
+/// computed from one parse, so the view can switch appearance without parsing again. Returns
+/// one entry per line (without its newline).
+pub fn highlight_code(token: &str, code: &str) -> Vec<(String, DualRuns)> {
+    let engine = engine();
+    let syntax = engine
+        .syntaxes
+        .find_syntax_by_token(token.trim())
+        .unwrap_or_else(|| engine.syntaxes.find_syntax_plain_text());
+    let (dark, light) = (
+        Highlighter::new(&engine.dark),
+        Highlighter::new(&engine.light),
+    );
+    let mut parse = ParseState::new(syntax);
+    let mut dark_state = HighlightState::new(&dark, ScopeStack::new());
+    let mut light_state = HighlightState::new(&light, ScopeStack::new());
+    let color = |style: syntect::highlighting::Style| {
+        rgb(u32::from_be_bytes([
+            0,
+            style.foreground.r,
+            style.foreground.g,
+            style.foreground.b,
+        ]))
+    };
+    code.split_inclusive('\n')
+        .map(|line| {
+            let ops = parse.parse_line(line, &engine.syntaxes).unwrap_or_default();
+            let length = line.trim_end_matches(['\n', '\r']).len();
+            let dark_runs = RangedHighlightIterator::new(&mut dark_state, &ops, line, &dark);
+            let light_runs = RangedHighlightIterator::new(&mut light_state, &ops, line, &light);
+            // Both iterators split the line at the same operations, so they pair up.
+            let runs = dark_runs
+                .zip(light_runs)
+                .filter_map(|((dark_style, _, range), (light_style, _, _))| {
+                    let range = range.start..range.end.min(length);
+                    (range.start < range.end)
+                        .then(|| (range, color(dark_style), color(light_style)))
+                })
+                .collect();
+            (line.trim_end_matches(['\n', '\r']).to_string(), runs)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,5 +244,22 @@ mod tests {
         cache.set_dark(false, 1);
         let light = cache.runs(&buffer, 0);
         assert_ne!(dark[0].1, light[0].1);
+    }
+
+    #[test]
+    fn code_blocks_get_runs_for_both_themes_and_unknown_languages_stay_plain() {
+        let lines = highlight_code("rust", "fn main() {}\nlet s = \"x\";\n");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].0, "fn main() {}");
+        assert!(
+            lines[0]
+                .1
+                .iter()
+                .all(|(range, _, _)| range.end <= lines[0].0.len())
+        );
+        // The same token is a different color in the two themes.
+        assert!(lines[0].1.iter().any(|(_, dark, light)| dark != light));
+        let plain = highlight_code("no-such-language", "a b\n");
+        assert_eq!(plain[0].0, "a b");
     }
 }

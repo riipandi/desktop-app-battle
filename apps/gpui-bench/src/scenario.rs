@@ -42,6 +42,11 @@ const RESIZE_STEPS: usize = 60;
 const SIDEBAR_TOGGLES: usize = 10;
 /// Theme changes in `theme-switch`.
 const THEME_SWITCHES: usize = 20;
+/// Column `csv-sort` sorts (a number: the keys compare as numbers).
+const SORT_COLUMN: &str = "score";
+/// Rewrites of the watched file in `file-watch`, one every `WATCH_INTERVAL_S`.
+const WATCH_WRITES: usize = 20;
+const WATCH_INTERVAL_S: f64 = 0.25;
 /// Text typed one character at a time by `db-search`.
 const SEARCH_TEXT: &str = "delta-05";
 
@@ -72,6 +77,11 @@ pub enum Scenario {
     PanicBg,
     Images,
     SidebarToggle,
+    CsvLoad,
+    CsvSort,
+    MdLoad,
+    MdScroll,
+    FileWatch,
 }
 
 impl Scenario {
@@ -102,6 +112,11 @@ impl Scenario {
             "panic-bg" => Self::PanicBg,
             "images" => Self::Images,
             "sidebar-toggle" => Self::SidebarToggle,
+            "csv-load" => Self::CsvLoad,
+            "csv-sort" => Self::CsvSort,
+            "md-load" => Self::MdLoad,
+            "md-scroll" => Self::MdScroll,
+            "file-watch" => Self::FileWatch,
             _ => return None,
         })
     }
@@ -133,6 +148,11 @@ impl Scenario {
             Self::PanicBg => "panic-bg",
             Self::Images => "images",
             Self::SidebarToggle => "sidebar-toggle",
+            Self::CsvLoad => "csv-load",
+            Self::CsvSort => "csv-sort",
+            Self::MdLoad => "md-load",
+            Self::MdScroll => "md-scroll",
+            Self::FileWatch => "file-watch",
         }
     }
 
@@ -1111,6 +1131,185 @@ pub async fn run(
             );
             probe.end(&this, cx)?
         }
+        Scenario::CsvLoad | Scenario::MdLoad => {
+            let csv = scenario == Scenario::CsvLoad;
+            let path = crate::editor::fixture_path(if csv {
+                "files/data.csv"
+            } else {
+                "files/doc.md"
+            });
+            let rss_before = rss_bytes();
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let report = open_file(&this, cx, path).await?;
+            let measured = probe.end(&this, cx)?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let at =
+                |instant: Option<Instant>| instant.map(|at| r2(elapsed_ms(report.started, at)));
+            extra.insert(
+                if csv { "file_bytes" } else { "bytes" }.into(),
+                json!(report.bytes),
+            );
+            if csv {
+                extra.insert("rows".into(), json!(report.rows));
+                extra.insert("columns".into(), json!(report.columns));
+            } else {
+                extra.insert("blocks".into(), json!(report.blocks));
+                extra.insert("images".into(), json!(report.images));
+            }
+            extra.insert(
+                "parse_done_ms".into(),
+                json!(r2(elapsed_ms(report.started, report.parsed_at))),
+            );
+            extra.insert("first_visible_ms".into(), json!(at(report.first_visible)));
+            if csv {
+                extra.insert("rows_visible_ms".into(), json!(at(report.all_visible)));
+            } else {
+                extra.insert("all_visible_ms".into(), json!(at(report.all_visible)));
+            }
+            extra.insert("rss_before_bytes".into(), json!(rss_before));
+            extra.insert("rss_after_bytes".into(), json!(rss_bytes()));
+            notes.push(if csv {
+                "the file is read and decoded on the background executor, then parsed in chunks \
+                 of 4,096 rows that are sent to the view as they are ready; first_rows_visible_ms \
+                 is the first presented frame with rows, all_rows_visible_ms the frame after the \
+                 last chunk; the whole file is read into memory first (not streamed from disk)"
+                    .into()
+            } else {
+                "pulldown-cmark parses on the background executor; code blocks are highlighted \
+                 with syntect there too (both themes at once) and blocks reach the view in \
+                 batches of 200; first_visible_ms is the first presented frame with blocks, \
+                 all_visible_ms the frame after the last batch; images load when their block \
+                 is first drawn, so decoding is not in these numbers"
+                    .into()
+            });
+            measured
+        }
+        Scenario::CsvSort => {
+            let path = crate::editor::fixture_path("files/data.csv");
+            open_file(&this, cx, path).await?;
+            sleep(cx, SETTLE_SECONDS / 2.0).await;
+            let column = this
+                .update(cx, |view, cx| {
+                    view.files_page
+                        .as_ref()
+                        .and_then(|files| files.read(cx).column_index(SORT_COLUMN))
+                })?
+                .with_context(|| format!("the CSV has no column named {SORT_COLUMN}"))?;
+            let (sender, receiver) = async_channel::bounded(2);
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            this.update_in(cx, |view, window, cx| {
+                if let Some(files) = view.files_page.clone() {
+                    files.update(cx, |files, cx| {
+                        files.sort_report_tx = Some(sender);
+                        files.sort_by(column, window, cx);
+                    });
+                }
+            })?;
+            let report = recv_within(cx, &receiver, 60.0, "the sort did not finish").await?;
+            extra.insert("rows".into(), json!(report.rows));
+            extra.insert("column".into(), json!(SORT_COLUMN));
+            extra.insert(
+                "sort_done_ms".into(),
+                json!(r2(elapsed_ms(report.started, report.done_at))),
+            );
+            extra.insert(
+                "rows_visible_ms".into(),
+                json!(r2(elapsed_ms(report.started, report.visible))),
+            );
+            notes.push(
+                "the click on the header runs the same code as a real click (sort_by); the keys \
+                 are read from the cells and sorted on the background executor; rows_visible_ms \
+                 is the first presented frame after the new order is applied"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::MdScroll => {
+            let path = crate::editor::fixture_path("files/doc.md");
+            let rss_before = rss_bytes();
+            let report = open_file(&this, cx, path).await?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::FilesScroll)?;
+            sleep(cx, duration_seconds).await;
+            extra.insert("bytes".into(), json!(report.bytes));
+            extra.insert("blocks".into(), json!(report.blocks));
+            extra.insert("px_per_s".into(), json!(crate::files::PX_PER_SECOND));
+            extra.insert("duration_s".into(), json!(duration_seconds));
+            extra.insert("rss_before_bytes".into(), json!(rss_before));
+            extra.insert("rss_after_bytes".into(), json!(rss_bytes()));
+            notes.push(
+                "the document is a list of its top-level blocks with variable heights, scrolled \
+                 by px_per_s: each frame moves the list by the time since the previous frame \
+                 times px_per_s (ListState::scroll_by); GPUI measures only the blocks near the \
+                 viewport, so a jump is never larger than what is measured"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::FileWatch => {
+            let dir = std::env::temp_dir().join(format!("gpui-bench-watch-{}", std::process::id()));
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join("watch.csv");
+            std::fs::write(&path, watch_csv(1))?;
+            let temp = dir.join("watch.csv.tmp");
+            open_file(&this, cx, path.clone()).await?;
+            let (sender, receiver) = async_channel::unbounded();
+            this.update_in(cx, |view, window, cx| {
+                if let Some(files) = view.files_page.clone() {
+                    files.update(cx, |files, cx| {
+                        files.report_tx = Some(sender);
+                        files.set_watch(true, window, cx);
+                    });
+                }
+            })?;
+            // The watcher needs a moment to start before the first write.
+            sleep(cx, SETTLE_SECONDS).await;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let (mut to_event, mut to_done, mut to_visible) = (Vec::new(), Vec::new(), Vec::new());
+            for rows in 2..=WATCH_WRITES + 1 {
+                let written = Instant::now();
+                // An atomic rewrite: the new content is written aside and renamed over the file.
+                std::fs::write(&temp, watch_csv(rows))?;
+                std::fs::rename(&temp, &path)?;
+                // A write can reach the watcher in several events and the file may be read
+                // half written: wait for the load that shows all the rows.
+                let report = loop {
+                    let report =
+                        recv_within(cx, &receiver, 10.0, "the change was not shown").await?;
+                    if report.rows == rows {
+                        break report;
+                    }
+                };
+                to_event.push(
+                    report
+                        .event_at
+                        .map_or(f64::NAN, |at| elapsed_ms(written, at)),
+                );
+                to_done.push(elapsed_ms(written, report.parsed_at));
+                to_visible.push(
+                    report
+                        .all_visible
+                        .map_or(f64::NAN, |at| elapsed_ms(written, at)),
+                );
+                sleep(cx, WATCH_INTERVAL_S).await;
+            }
+            std::fs::remove_dir_all(&dir).ok();
+            extra.insert("file".into(), json!("csv"));
+            extra.insert("watcher".into(), json!("notify 9 (FSEvents)"));
+            extra.insert("writes".into(), json!(WATCH_WRITES));
+            extra.extend(percentiles("write_to_event_ms", &to_event, false));
+            extra.extend(percentiles("write_to_reload_done_ms", &to_done, false));
+            extra.extend(percentiles("write_to_visible_ms", &to_visible, true));
+            notes.push(
+                "each write rewrites a small CSV (2 to 11 rows) with std::fs::write from the \
+                 scenario driver, no debounce; write_to_event_ms ends when the notify event \
+                 (FSEvents) reaches the app, write_to_reload_done_ms when the background parse \
+                 ended, write_to_visible_ms at the presented frame that shows all the new rows; \
+                 a load that read the file half written is ignored"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
@@ -1200,6 +1399,40 @@ fn percentiles(prefix: &str, values: &[f64], all: bool) -> Map<String, Value> {
         );
     }
     map
+}
+
+/// A small CSV with `rows` data rows (the file `file-watch` rewrites).
+fn watch_csv(rows: usize) -> String {
+    let mut text = String::from("id,name,balance\n");
+    for id in 1..=rows {
+        text.push_str(&format!("{id},row {id},{}.50\n", id * 10));
+    }
+    text
+}
+
+/// Shows the Files page, opens `path` in it and waits for the load report.
+async fn open_file(
+    this: &WeakEntity<MainView>,
+    cx: &mut AsyncWindowContext,
+    path: std::path::PathBuf,
+) -> Result<crate::files::LoadReport> {
+    if !path.is_file() {
+        return Err(anyhow!(
+            "{} does not exist: run scripts/file-fixtures.sh",
+            path.display()
+        ));
+    }
+    let (sender, receiver) = async_channel::unbounded();
+    this.update_in(cx, |view, window, cx| {
+        view.navigate(Route::Files, window, cx);
+        if let Some(files) = view.files_page.clone() {
+            files.update(cx, |files, cx| {
+                files.report_tx = Some(sender);
+                files.open(path, window, cx);
+            });
+        }
+    })?;
+    recv_within(cx, &receiver, 120.0, "the file was not loaded").await
 }
 
 /// Navigates to the Editor route with `tab`, waits for its first presented frame and returns
@@ -1310,8 +1543,10 @@ fn visible_ms(report: &OpReport) -> f64 {
     elapsed_ms(report.started, report.done_visible)
 }
 
-pub const STATES: [&str; 12] = [
+pub const STATES: [&str; 14] = [
     "editor",
+    "files-csv",
+    "files-md",
     "layout",
     "images",
     "main",
@@ -1373,6 +1608,43 @@ pub async fn prepare_state(
         }
         "layout" => {
             this.update(cx, |view, cx| view.open_layout_window(cx))?;
+        }
+        "files-csv" | "files-md" => {
+            let csv = name == "files-csv";
+            let path = crate::editor::fixture_path(if csv {
+                "files/data.csv"
+            } else {
+                "files/doc.md"
+            });
+            open_file(&this, cx, path).await?;
+            if !csv {
+                // A screen with a table and a code block, not just the heading.
+                let block = 7;
+                this.update(cx, |view, cx| {
+                    if let Some(files) = &view.files_page {
+                        files.read(cx).scroll_to_block(block);
+                    }
+                    cx.notify();
+                })?;
+            }
+            if csv {
+                // Sorted by a column, as the screenshot list asks.
+                let column = this.update(cx, |view, cx| {
+                    view.files_page
+                        .as_ref()
+                        .and_then(|files| files.read(cx).column_index("score"))
+                })?;
+                let (sender, receiver) = async_channel::bounded(2);
+                this.update_in(cx, |view, window, cx| {
+                    if let (Some(files), Some(column)) = (view.files_page.clone(), column) {
+                        files.update(cx, |files, cx| {
+                            files.sort_report_tx = Some(sender);
+                            files.sort_by(column, window, cx);
+                        });
+                    }
+                })?;
+                recv_within(cx, &receiver, 60.0, "the sort did not finish").await?;
+            }
         }
         "images" => {
             this.update(cx, |view, cx| view.open_images_window(cx))?;
