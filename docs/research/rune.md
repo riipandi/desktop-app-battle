@@ -503,16 +503,35 @@ Layout: `main.rs` (CLI, hooks, tray, global hotkey), `app.rs` (state, actions, v
   encoded after the rows landed in state (`FrameEncoded::seq` matched to `FramePresented::seq`).
   Keystroke-to-update for `db-search` is measured from `Tx::send_key` to that same point and goes
   through the real text field.
-- Scenario output is one JSON line with `scenario`, `key: "rune"`, the frame fields, `rss_bytes`
-  (`ps -o rss=`), and scenario fields (`first_rows_ms`, `total_ms`, `db_read_ms`, `write_ms`,
-  `key_to_update_ms_each`, `fetch_ms`, `check_ms`, `open_ms_each`, ...). A failure prints
-  `{"scenario":..,"error":..}` and exits 1. `PID=<pid>` is printed first, then `WINDOW_ID=<n>
-  NAME=<key>` for each window that becomes ready, then `FIRST_FRAME_MS=<n>`.
+- Scenario output follows `docs/scenario-schema.md` (`schema: 1`): one JSON line with the common
+  fields (`first_frame_ms`, `rss_bytes`, `cpu_percent`, `window_ms`, `frames`, `frame_ms_*`,
+  `dropped_frames`, `refresh_hz`, `notes`) plus the scenario's own (`rows_visible_ms`,
+  `query_done_ms`, `write_done_ms`, `fetch_done_ms`, `key_to_visible_ms_*`, `open_ms_each`,
+  `check_ms`, `verify_ms`, ...). A unit test (`scenario_json_has_every_common_field`) checks the
+  common fields for every scenario. A failure prints `{"scenario":..,"error":..}` and exits 1.
+  `PID=<pid>` is printed first, then `WINDOW_ID=<n> NAME=<key>` for each window that becomes ready,
+  then `FIRST_FRAME_MS=<n>`.
+- "Presented" is the `MTLDrawable::addPresentedHandler` timestamp (`FramePresented::presented_at`).
+  `*_visible_ms` ends at the presented timestamp of the first frame encoded after the state
+  changed; `*_done_ms` ends on the worker thread, before any frame. Settle: 1 s after the first
+  frame, 5 s for `idle`. Children open one at a time, each timed from the request to its own first
+  presented frame (`SharedWindowSpec::on_frame_presented`). `scroll` sweeps down and back up at
+  2,000 rows/s over the 10,000 synthetic rows.
+- **Heartbeat versus event-driven (KI-004).** The per-frame heartbeat gives frame-time stats but
+  keeps a frame in flight, which adds about one refresh interval to every `*_visible_ms`. Measured
+  on `db-search` typing `alpha-00`: with the heartbeat 57 to 74 ms per key (query 8 to 17 ms,
+  35 ms for the cold first key, about 38 ms from encode to presented, although Metal predicted a
+  present 20 ms after encode); event driven (no heartbeat) 41 to 49 ms per key, `key_to_done` about
+  10 ms. So `idle`, `db-search` and `tray-anim` run without a heartbeat and report `frame_ms_*` and
+  `dropped_frames` as `null`; the other scenarios keep it and say so in `notes`. Using
+  `AppHandle::wake_urgent` as the `Latest` waker did not help (41 to 157 ms, noisier). There is no
+  debounce: `Latest::default()` has none.
 
-Sample single runs (not benchmark results; one run each on an M-series laptop while other builds
-were running, so only the shape matters): `db-load` 100,000 rows, first rows 33 ms, DB read 50 ms;
-`db-write` 10,000 rows 13 ms; `db-search` typing `alpha-00` 57 ms per key; `http-slow` 123 frames
-over 2.09 s with p99 33 ms; `update-check` manifest 115 ms, payload download and verify 115 ms.
+Sample single runs (not benchmark results; one run each on an M-series laptop with load average
+above 16 from other builds, so only the shape matters): `db-load` first rows 41 ms, all rows read
+55 ms; `db-write` 10,000 rows 12 to 20 ms done, 74 ms visible; `http-slow` 124 frames over 2.08 s;
+`update-check` manifest 133 ms, payload download and verify 111 ms; `multiwindow` five children
+107 to 124 ms each; `tray-anim` 10.07 icon updates per second, 8 % CPU, 2.8 MB RSS growth in 12 s.
 
 ### Screenshot states and window ids
 
@@ -795,11 +814,82 @@ layers, `on_key_preview`, focused handlers, the focused text editor, then `AppSp
 Built in (`rune::Tray`). The macOS template images from `assets/tray/macos/` load with
 `TrayIcon::from_png` (Rune decodes PNG itself), the 2x file is added with `with_representation`,
 `point_size(18.0, 18.0)` fixes the size and `template(true)` sets `NSImage.isTemplate`
-(`tray/icon.rs:114-290`). The busy variant swaps in with `Tray::set_icon` from `poll` while a write
-or fetch runs, and back after. Checked with screen captures of the menu bar: idle icon (three bars)
-and busy icon (bars plus a badge). Both rendered white because the menu bar was dark in both system
-appearances on this wallpaper, so the black-on-light case was not seen. On Windows the app falls
-back to `tray-32.png` because Rune cannot decode `.ico`; Linux uses the same PNG (unverified).
+(`tray/icon.rs:114-290`, `tray/macos.rs:420`). On Windows the app falls back to `tray-32.png`
+because Rune cannot decode `.ico`; Linux uses the same PNG (unverified).
+
+**Template rendering (KI-023, fixed).** The asset is black with alpha. With Rune running, the icon
+renders white on the dark-tinted menu bar of the default wallpaper and black on a light menu bar
+(checked by switching to a light solid wallpaper, comparing menu-bar captures with the app running
+and not running, then restoring the wallpaper). The earlier "white on both" observation was the
+wallpaper: macOS tints the menu bar from it regardless of the light or dark appearance. The icon
+appeared between 4 and 9 s after launch on a machine with load average above 16 (not investigated;
+other apps' icons were also shifting).
+
+**Clicks.** A primary click sends `TrayEvent::Activate`; only a secondary or Control click opens
+the menu (`tray/macos.rs:1-3`). The usual macOS behavior (a left click opens the menu) needs the
+app to call `Tray::set_menu` on activate or to use a different crate. Synthetic mouse events (a
+`CGEvent` right click or Control click) did not open the menu in testing, so tray menu picks were
+not driven (KI-045).
+
+### Dynamic tray icon
+
+`Tray::set_icon`, `set_title` (macOS text next to the icon), `set_tooltip` and `set_menu` work from
+any thread and update live. While a DB write, an HTTP fetch or "Fetch 100" runs, `tray::tick`
+(called from `poll`) plays the eight frames of `assets/tray/macos/anim/` at 10 fps with the
+template flag on every frame, sets the title to `42%` and the tooltip to `Rune Bench: 42%`; when
+the work ends it shows the busy badge for 2 s, then the idle icon and an empty title. The state
+machine is a pure function (`step_mode`) with two unit tests. Progress comes from the worker: rows
+inserted every 500 rows, bytes read against `Content-Length` for the fetch, requests done for
+"Fetch 100". `tick` schedules its own next wake-up with `Tx::wake_after`, so an idle app wakes
+nothing.
+
+Checked by capturing the menu bar three times during `--scenario=tray-anim`: different frames and
+`13%` then `28%`, white on the dark bar. Cost, from a 12 s run: 10.07 icon updates per second,
+7.96 % CPU, RSS +2.8 MB. Each 10 Hz wake also makes Rune draw the main window (about 11 frames per
+second in the scenario's `frames`), although `poll` returns `false`; I did not find a way to make
+a timer wake not draw. Flicker and long-run leaks are not measured yet (60 s run pending).
+
+## Hidden from Dock and app switcher (tray-only mode)
+
+Built in: `AppHandle::set_dock_icon(visible)` switches between the Regular and Accessory
+activation policies at runtime (`platform/macos.rs:107-113`; it also installs the standard app
+menu when the Dock icon returns), and `App::accessory()` starts as an accessory app (no Dock icon,
+no default menu bar, launch does not activate). The bench app wires both: `--tray-only` calls
+`accessory()`, and "Hide from Dock" (tray menu and View menu, both with checkmarks that follow the
+state) calls `set_dock_icon`. No `objc2` is needed for the switch.
+
+Verified with `NSRunningApplication.activationPolicy` (0 regular, 1 accessory): start with
+`--tray-only` gives 1; View > Hide from Dock gives 1 and a second click gives 0, with the window
+still on screen, the tray item still present (System Events) and the menu checkmark following.
+Behavior in Accessory mode: the process lists its menu bar through System Events, but the system
+menu bar stays with the previously active app because the app is not active; the main window stays
+visible but is not key. Activation after a tray click did not happen under an `AXPress` click:
+Rune's `AppHandle::open` shows the window but did not make the app active in accessory mode, so
+`show_window` also calls `NSApplication.activate()` through `objc2` (macOS 14 deprecated
+`activateIgnoringOtherApps`); whether that works with a real click is unverified, as is the global
+hotkey in that mode (it is held by another process on the test machine) (KI-045). Windows and
+Linux: `set_dock_icon` does nothing there; the menu item is macOS-only.
+
+## About window
+
+Hand-built (`about.rs`, 179 lines). `MenuItem::about(title, fn)` replaces the standard About item
+in the macOS app menu (outside macOS the item goes to Help). The window is a `SharedWindowSpec`
+with `WindowOptions { resizable: false, min_size = max_size }` and a standard titlebar: the zoom
+button is disabled (checked through System Events). Contents: the app icon (`rune::image::
+png_rgba_bytes` plus `Pixels::from_rgba`, no extra crate), version and build (a small `build.rs`
+supplies the git short hash, `rustc -V` and the pinned Rune rev read from `Cargo.toml`), two
+links through `Tx::open_url`, a scrollable credits and licenses list (MIT, the OFL texts of Allo
+and Obel Mono) and "Copy version info" (`Tx::copy`). Single instance: `State::about` holds the
+`WindowHandle`; a second request calls `makeKeyAndOrderFront` through `objc2` (`WindowHandle::raise`
+does not give keyboard focus). Verified by clicking the app-menu item twice (one About window),
+Esc (closes it) and Cmd+W (closes it, not the main window). Opt+click is wired through
+`NSEvent.modifierFlags` and `orderFrontStandardAboutPanel:` but not exercised (KI-046).
+
+Cmd+W needed a fix: a menu action's `Tx` belongs to the main window, so File > Close Window closed
+the main window and quit the app while About was key. `keys_first()` on the item plus the same
+`window_on_key` that handles Esc routes Cmd+W to the key window. A mouse click on the menu item
+still closes the main window (KI-047). Text does not wrap by default (long credit lines were
+clipped until I added `.wrap()`).
 
 ## Hot reload
 
@@ -893,3 +983,24 @@ history; the other agents were compiling at the same time on this machine.
 - **What I wrote by hand that other frameworks may not need:** list selection and keyboard
   navigation, chord sequences, the keymap file, the HTTP client and updater (no built-in), cancel
   flags for HTTP, the heartbeat for frame stats.
+- **Batch A (KI-004, schema, tray, tray-only, About).**
+  - Search latency (about 1.5 h): suspected a debounce, read `Latest` (none), instrumented request,
+    take, encode and present with timestamps; the answer was the heartbeat plus the presented
+    handler, not the app. Rune's docs for `FrameEncoded::presents_at` and the "urgent frame"
+    calls are what made the gap visible.
+  - Schema rewrite (about 1 h): mostly bookkeeping; `SharedWindowSpec::on_frame_presented` made
+    per-child first-presented times easy. A `Tx`-taking driver cannot call `start_update_check`
+    while `bench` is taken from state (a bug I wrote, caught by reading my own code).
+  - Tray template (about 40 min): the framework was right; the evidence needed a wallpaper change
+    and System Events, and an easy mistake was reading another app's tray icon as ours (all three
+    apps share the same icon). Time lost: about 20 min.
+  - Tray-only (about 1 h): the API is one call (`set_dock_icon`). Most of the time went to
+    driving it: `click menu bar item` does not open Rune's tray menu (only secondary click does,
+    and synthetic ones did not), so only the View menu path was automated.
+  - About (about 1 h): `MenuItem::about` and `WindowOptions::resizable` did what the docs said.
+    Surprises: the menu action's `Tx` targets the main window (Cmd+W closed the app), text clips
+    instead of wrapping, and `raise()` does not focus.
+  - AI-assistant fit: 0 invented APIs in this batch (all calls were read from source first);
+    1 wrong assumption (`Tx` in menu actions targets the focused window).
+  - Compiler errors: only `E0133` for an `objc2::msg_send!` outside `unsafe`, and a clippy
+    `collapsible_if`; no confusing messages.
