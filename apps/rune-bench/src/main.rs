@@ -238,7 +238,9 @@ fn main() -> ExitCode {
         .on_close(app::on_main_close)
         .on_frame_encoded(bench::on_encoded)
         .on_frame_presented(move |p| {
-            bench::on_presented(p);
+            if bench::on_presented(p) {
+                presented_handle.wake();
+            }
             // The first frame that really reached the screen.
             if let Some(at) = p.presented_at()
                 && report_first_frame(

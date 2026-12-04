@@ -62,6 +62,8 @@ pub struct Answer {
     pub query: String,
     pub rows: Result<Vec<Row>, String>,
     pub query_ms: f64,
+    /// When the worker finished, before any frame (the `*_done_ms` end point of db-search).
+    pub done_at: Instant,
 }
 
 pub struct State {
@@ -75,6 +77,8 @@ pub struct State {
     pub query: TextEdit,
     pub search: Latest<Answer>,
     pub applied_query: String,
+    /// When the worker of the answer last taken finished.
+    pub last_answer_done: Option<Instant>,
     pub status: String,
     pub http_status: String,
     pub update_status: String,
@@ -130,6 +134,7 @@ impl State {
             // Debounce stays at zero (the default): keystroke-to-update is not padded.
             search: Latest::default(),
             applied_query: String::new(),
+            last_answer_done: None,
             status: "Ready. 10,000 synthetic rows.".into(),
             http_status: String::new(),
             update_status: String::new(),
@@ -289,6 +294,7 @@ impl State {
                 query: q,
                 rows,
                 query_ms: started.elapsed().as_secs_f64() * 1000.0,
+                done_at: Instant::now(),
             }
         });
     }
@@ -298,6 +304,7 @@ impl State {
         let Some(answer) = self.search.take() else {
             return false;
         };
+        self.last_answer_done = Some(answer.done_at);
         match answer.rows {
             Ok(rows) => {
                 self.status = format!(

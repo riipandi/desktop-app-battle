@@ -146,8 +146,9 @@ pub fn on_encoded(f: &FrameEncoded) {
     }
 }
 
-/// Called from `App::on_frame_presented`.
-pub fn on_presented(p: &FramePresented) {
+/// Called from `App::on_frame_presented`. True when the frame that shows the marked rows reached
+/// the screen (an event-driven scenario needs a poll then, because nothing else would run one).
+pub fn on_presented(p: &FramePresented) -> bool {
     let at = p.presented_at();
     REC.with(|r| {
         let mut r = r.borrow_mut();
@@ -163,8 +164,10 @@ pub fn on_presented(p: &FramePresented) {
         let mut m = m.borrow_mut();
         if m.seq == Some(p.seq()) && m.visible_at.is_none() {
             m.visible_at = at.or(m.encoded_at);
+            return true;
         }
-    });
+        false
+    })
 }
 
 /// The state that fills the list just changed; the next drawn frame shows it.
@@ -303,11 +306,11 @@ pub struct Run {
     rss_before: Option<u64>,
     first_visible: Option<Instant>,
     pause_until: Option<Instant>,
-    focus_beat: u64,
     // db-search
     typed: usize,
     sent_at: Option<Instant>,
     latencies_ms: Vec<f64>,
+    done_ms: Vec<f64>,
     search_started: Option<Instant>,
     // results set by async work (app.rs)
     pub load_finished: Option<Instant>,
@@ -326,6 +329,7 @@ pub struct Run {
 
 const QUERY: &str = "alpha-00";
 const PAUSE: Duration = Duration::from_millis(120);
+const FOCUS_SETTLE: Duration = Duration::from_millis(300);
 const MULTI_SETTLE: Duration = Duration::from_millis(1500);
 const SCENARIO_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -340,10 +344,10 @@ impl Run {
             rss_before: rss_bytes(),
             first_visible: None,
             pause_until: None,
-            focus_beat: 0,
             typed: 0,
             sent_at: None,
             latencies_ms: Vec::new(),
+            done_ms: Vec::new(),
             search_started: None,
             load_finished: None,
             load_db_ms: None,
@@ -422,13 +426,16 @@ pub fn step(s: &mut State, tx: &mut Tx) -> bool {
     if run_step(s, tx, &mut run) {
         return true;
     }
-    if run.scenario != Scenario::Idle {
+    // db-search is event driven: a heartbeat keeps a frame in flight behind the one that shows
+    // the answer, which adds about one refresh interval to every keystroke (KI-004).
+    let event_driven = run.scenario == Scenario::DbSearch;
+    if run.scenario != Scenario::Idle && !event_driven {
         // Keep drawing: one frame per display refresh, with a visible tick.
         s.beat += 1;
         tx.wake_after(Duration::ZERO);
     }
     s.bench = Some(run);
-    true
+    !event_driven
 }
 
 fn emit(scenario: Scenario, mut fields: Map<String, Value>, tx: &mut Tx) {
@@ -634,63 +641,82 @@ fn search_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         Phase::Loading => {
             if run.load_finished.is_some() {
                 tx.focus("search", false);
-                run.focus_beat = s.beat;
+                run.pause_until = Some(Instant::now() + FOCUS_SETTLE);
+                tx.wake_after(FOCUS_SETTLE);
                 run.phase = Phase::Focusing;
             }
         }
         Phase::Focusing => {
-            if s.beat >= run.focus_beat + 6 {
+            let until = run.pause_until.unwrap_or_else(Instant::now);
+            if Instant::now() >= until {
                 run.phase = Phase::Pause;
                 run.pause_until = Some(Instant::now());
                 reset_mark();
                 run.search_started = Some(Instant::now());
                 rec_start();
+                tx.wake_after(Duration::ZERO);
+            } else {
+                tx.wake_after(until - Instant::now());
             }
         }
         Phase::Pause => {
-            if Instant::now() >= run.pause_until.unwrap_or(Instant::now()) {
-                if run.typed == QUERY.len() {
-                    let mut lat = std::mem::take(&mut run.latencies_ms);
-                    let mut f = rec_stop();
-                    f.insert("query".into(), json!(QUERY));
-                    f.insert("final_rows".into(), json!(s.visible().len()));
-                    f.insert("keystrokes".into(), json!(lat.len()));
-                    f.insert("key_to_update_ms_each".into(), json!(lat));
-                    f.insert(
-                        "key_to_update_ms_p50".into(),
-                        json!(round2(percentile(&lat, 50.0))),
-                    );
-                    lat.sort_by(f64::total_cmp);
-                    f.insert(
-                        "key_to_update_ms_max".into(),
-                        json!(round2(lat.last().copied().unwrap_or(0.0))),
-                    );
-                    f.insert("table_rows".into(), json!(s.source.len()));
-                    f.insert("rss_bytes".into(), json!(rss_bytes()));
-                    emit(run.scenario, f, tx);
-                    return true;
-                }
-                let c = QUERY[run.typed..=run.typed].to_string();
-                run.typed += 1;
-                reset_mark();
-                run.sent_at = Some(Instant::now());
-                run.first_visible = None;
-                tx.send_key(KeyEvent {
-                    key: Key::Text(c),
-                    mods: Mods::default(),
-                });
-                run.phase = Phase::Typing;
+            let until = run.pause_until.unwrap_or_else(Instant::now);
+            if Instant::now() < until {
+                tx.wake_after(until - Instant::now());
+                return false;
             }
+            if run.typed == QUERY.len() {
+                let mut lat = std::mem::take(&mut run.latencies_ms);
+                let mut done = std::mem::take(&mut run.done_ms);
+                let mut f = rec_stop();
+                f.insert("query".into(), json!(QUERY));
+                f.insert("final_rows".into(), json!(s.visible().len()));
+                f.insert("keystrokes".into(), json!(lat.len()));
+                f.insert("key_to_visible_ms_each".into(), json!(lat));
+                f.insert("key_to_done_ms_each".into(), json!(done));
+                f.insert(
+                    "key_to_visible_ms_p50".into(),
+                    json!(round2(percentile(&lat, 50.0))),
+                );
+                f.insert(
+                    "key_to_done_ms_p50".into(),
+                    json!(round2(percentile(&done, 50.0))),
+                );
+                lat.sort_by(f64::total_cmp);
+                done.sort_by(f64::total_cmp);
+                f.insert(
+                    "key_to_visible_ms_max".into(),
+                    json!(round2(lat.last().copied().unwrap_or(0.0))),
+                );
+                f.insert("table_rows".into(), json!(s.source.len()));
+                f.insert("rss_bytes".into(), json!(rss_bytes()));
+                emit(run.scenario, f, tx);
+                return true;
+            }
+            let c = QUERY[run.typed..=run.typed].to_string();
+            run.typed += 1;
+            reset_mark();
+            s.last_answer_done = None;
+            run.sent_at = Some(Instant::now());
+            run.first_visible = None;
+            tx.send_key(KeyEvent {
+                key: Key::Text(c),
+                mods: Mods::default(),
+            });
+            run.phase = Phase::Typing;
         }
         Phase::Typing => {
             let expected = &QUERY[..run.typed];
             if s.applied_query == expected
-                && let (Some(at), Some(sent)) = (run.first_visible.take(), run.sent_at)
+                && let (Some(at), Some(sent), Some(done)) =
+                    (run.first_visible.take(), run.sent_at, s.last_answer_done)
             {
                 run.latencies_ms
                     .push(ms(at.saturating_duration_since(sent)));
+                run.done_ms.push(ms(done.saturating_duration_since(sent)));
                 run.phase = Phase::Pause;
                 run.pause_until = Some(Instant::now() + PAUSE);
+                tx.wake_after(PAUSE);
             }
         }
         Phase::Running => {}
