@@ -270,6 +270,10 @@ pub struct MainView {
     /// Bumped whenever the rows change, so a finished sort can tell its input is stale.
     pub(crate) data_version: u64,
     pub(crate) scroll: UniformListScrollHandle,
+    /// The sideways scroll of the grid (header and rows) and the two scrollbars.
+    pub(crate) grid_h_scroll: gpui::ScrollHandle,
+    pub(crate) grid_v_bar: crate::scrollbar::ScrollbarState,
+    pub(crate) grid_h_bar: crate::scrollbar::ScrollbarState,
     pub(crate) last_visible: Range<usize>,
     pub(crate) search: Entity<TextInput>,
     pub(crate) status: SharedString,
@@ -379,6 +383,9 @@ impl MainView {
             sort_task: None,
             data_version: 0,
             scroll: UniformListScrollHandle::new(),
+            grid_h_scroll: gpui::ScrollHandle::new(),
+            grid_v_bar: Default::default(),
+            grid_h_bar: Default::default(),
             last_visible: 0..0,
             search,
             status: "0 rows".into(),
@@ -1580,6 +1587,13 @@ impl MainView {
         let toolbar = self.render_toolbar(theme, writing, cx);
         let banner = self.render_banner(theme, cx);
         let header = self.render_header(theme, zoom, cx);
+        // Widest the columns need: the four fixed ones, the flexible one's minimum and Trend.
+        let grid_width = (self.col_widths[..4].iter().sum::<f32>()
+            + crate::grid::LAST_MIN_WIDTH
+            + crate::grid::SPARK_WIDTH)
+            * zoom
+            // The 2 px focus frame on each side of the list is not part of the viewport.
+            - 4.0;
         let status_bar = self.render_status_bar(theme, zoom);
         let empty_state =
             (row_count == 0 && !self.busy).then(|| self.render_empty_state(theme, query, cx));
@@ -1646,28 +1660,65 @@ impl MainView {
                     .on_action(
                         cx.listener(|this, _: &crate::text_input::Copy, _, cx| this.copy_row(cx)),
                     )
-                    .child(header)
-                    .child(match empty_state {
-                        Some(empty) => empty,
-                        None => div()
+                    .child(
+                        div()
+                            .relative()
                             .flex_1()
                             .min_h_0()
                             .child(
-                                uniform_list(
-                                    "rows",
-                                    row_count,
-                                    cx.processor(move |this, range: Range<usize>, _window, cx| {
-                                        this.last_visible = range.clone();
-                                        range
-                                            .map(|ix| this.render_row(ix, &mono, theme, zoom, cx))
-                                            .collect::<Vec<_>>()
-                                    }),
-                                )
-                                .track_scroll(self.scroll.clone())
-                                .h_full(),
+                                div()
+                                    .id("grid-scroll")
+                                    .size_full()
+                                    .overflow_x_scroll()
+                                    .track_scroll(&self.grid_h_scroll)
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .h_full()
+                                            .min_w_full()
+                                            .w(px(grid_width))
+                                            .child(header)
+                                .child(match empty_state {
+                                    Some(empty) => empty,
+                                    None => div()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .child(
+                                            uniform_list(
+                                                "rows",
+                                                row_count,
+                                                cx.processor(move |this, range: Range<usize>, _window, cx| {
+                                                    this.last_visible = range.clone();
+                                                    range
+                                                        .map(|ix| this.render_row(ix, &mono, theme, zoom, cx))
+                                                        .collect::<Vec<_>>()
+                                                }),
+                                            )
+                                            .track_scroll(self.scroll.clone())
+                                            .h_full(),
+                                        )
+                                        .into_any_element(),
+                                })
+                                    ),
                             )
-                            .into_any_element(),
-                    }),
+                            .child(crate::scrollbar::scrollbar(
+                                crate::scrollbar::Axis::Vertical,
+                                self.scroll.clone(),
+                                &self.grid_v_bar,
+                                theme,
+                                crate::grid::HEADER_HEIGHT * zoom,
+                                crate::scrollbar::BAR,
+                            ))
+                            .child(crate::scrollbar::scrollbar(
+                                crate::scrollbar::Axis::Horizontal,
+                                self.grid_h_scroll.clone(),
+                                &self.grid_h_bar,
+                                theme,
+                                0.0,
+                                crate::scrollbar::BAR,
+                            )),
+                    )
             )
             .child(status_bar)
             .into_any_element()

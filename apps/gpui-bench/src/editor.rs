@@ -166,6 +166,7 @@ pub struct EditorView {
     marked: Option<(usize, Range<usize>)>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    bar: crate::scrollbar::ScrollbarState,
     last_visible: Range<usize>,
     highlight: Option<HighlightCache>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -224,6 +225,7 @@ impl EditorView {
             marked: None,
             focus: cx.focus_handle().tab_index(40).tab_stop(true),
             scroll: UniformListScrollHandle::new(),
+            bar: Default::default(),
             last_visible: 0..0,
             highlight,
             bounds: Rc::new(Cell::new(Bounds::default())),
@@ -933,21 +935,34 @@ impl Render for EditorView {
                         .child(error),
                 ),
             None => root.child(
-                div().relative().flex_1().min_h_0().child(list).child(
-                    canvas(
-                        |bounds, _, _| bounds,
-                        move |bounds, _, window, cx| {
-                            bounds_cell.set(bounds);
-                            window.handle_input(
-                                &focus,
-                                ElementInputHandler::new(bounds, entity),
-                                cx,
-                            );
-                        },
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .child(
+                        canvas(
+                            |bounds, _, _| bounds,
+                            move |bounds, _, window, cx| {
+                                bounds_cell.set(bounds);
+                                window.handle_input(
+                                    &focus,
+                                    ElementInputHandler::new(bounds, entity),
+                                    cx,
+                                );
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
                     )
-                    .absolute()
-                    .size_full(),
-                ),
+                    .child(crate::scrollbar::scrollbar(
+                        crate::scrollbar::Axis::Vertical,
+                        self.scroll.clone(),
+                        &self.bar,
+                        theme,
+                        0.0,
+                        0.0,
+                    )),
             ),
         }
     }

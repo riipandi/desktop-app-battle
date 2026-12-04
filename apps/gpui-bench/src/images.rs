@@ -58,6 +58,7 @@ pub struct ImagesView {
     state: State,
     decode_ms: Option<f64>,
     scroll: UniformListScrollHandle,
+    bar: crate::scrollbar::ScrollbarState,
     /// Width of what sits left of the grid (the sidebar when the grid replaces a page).
     left_inset: f32,
     /// Thumbnails per grid row at the last render (depends on the window width).
@@ -107,6 +108,7 @@ impl ImagesView {
             state: State::Idle,
             decode_ms: None,
             scroll: UniformListScrollHandle::new(),
+            bar: Default::default(),
             left_inset,
             columns: Cell::new(1),
             report_tx: None,
@@ -328,6 +330,7 @@ impl Render for ImagesView {
                 .into_any_element()
         } else {
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .child(
@@ -354,6 +357,14 @@ impl Render for ImagesView {
                     .track_scroll(self.scroll.clone())
                     .h_full(),
                 )
+                .child(crate::scrollbar::scrollbar(
+                    crate::scrollbar::Axis::Vertical,
+                    self.scroll.clone(),
+                    &self.bar,
+                    theme,
+                    0.0,
+                    0.0,
+                ))
                 .into_any_element()
         };
         let progress = (self.state == State::Decoding && self.total > 0)

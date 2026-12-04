@@ -63,6 +63,8 @@ pub struct AboutView {
     focus: FocusHandle,
     icon: Arc<Image>,
     copied: bool,
+    credits_scroll: gpui::ScrollHandle,
+    credits_bar: crate::scrollbar::ScrollbarState,
     /// Shown inside the main window (About route): no focus grab, Esc and Cmd+W do not close it.
     embedded: bool,
     _appearance: gpui::Subscription,
@@ -78,6 +80,8 @@ impl AboutView {
             focus,
             icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON_PNG.to_vec())),
             copied: false,
+            credits_scroll: gpui::ScrollHandle::new(),
+            credits_bar: Default::default(),
             embedded,
             _appearance: cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
         }
@@ -175,54 +179,68 @@ impl Render for AboutView {
             )
             .child(
                 div()
-                    .id("credits")
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .mt_2()
-                    .p_3()
-                    .overflow_y_scroll()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded_md()
-                    .bg(theme.surface)
-                    .flex()
-                    .flex_col()
-                    .gap_1()
                     .child(
                         div()
-                            .font_weight(FontWeight::BOLD)
-                            .child("Credits and licenses"),
-                    )
-                    .children(CREDITS.iter().map(|(name, version, license)| {
-                        div()
+                            .id("credits")
+                            .size_full()
+                            .p_3()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.credits_scroll)
+                            .border_1()
+                            .border_color(theme.border)
+                            .rounded_md()
+                            .bg(theme.surface)
                             .flex()
-                            .justify_between()
-                            .child(format!("{name} {version}").trim().to_string())
-                            .child(div().text_color(muted).child(*license))
-                    }))
-                    .child(
-                        div()
-                            .mt_2()
-                            .font_weight(FontWeight::BOLD)
-                            .child("SIL Open Font License 1.1"),
-                    )
-                    .children([("Allo", ALLO_OFL), ("Obel Mono", OBEL_MONO_OFL)].map(
-                        |(name, text)| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .mt_1()
-                                .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                                .child(
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("Credits and licenses"),
+                            )
+                            .children(CREDITS.iter().map(|(name, version, license)| {
+                                div()
+                                    .flex()
+                                    .justify_between()
+                                    .child(format!("{name} {version}").trim().to_string())
+                                    .child(div().text_color(muted).child(*license))
+                            }))
+                            .child(
+                                div()
+                                    .mt_2()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("SIL Open Font License 1.1"),
+                            )
+                            .children([("Allo", ALLO_OFL), ("Obel Mono", OBEL_MONO_OFL)].map(
+                                |(name, text)| {
                                     div()
-                                        .font_family(fonts.mono.clone())
-                                        .text_size(px(10.0))
-                                        .text_color(muted)
-                                        .child(text.trim().to_string()),
-                                )
-                        },
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .mt_1()
+                                        .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                                        .child(
+                                            div()
+                                                .font_family(fonts.mono.clone())
+                                                .text_size(px(10.0))
+                                                .text_color(muted)
+                                                .child(text.trim().to_string()),
+                                        )
+                                },
+                            )),
+                    )
+                    .child(crate::scrollbar::scrollbar(
+                        crate::scrollbar::Axis::Vertical,
+                        self.credits_scroll.clone(),
+                        &self.credits_bar,
+                        theme,
+                        0.0,
+                        0.0,
                     )),
             )
     }

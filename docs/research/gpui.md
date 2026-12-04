@@ -1366,6 +1366,13 @@ fade). "Show scroll bars: Always" and a connected mouse are read from
 notification for it), which switches to the legacy look with a visible track. `BATTLE_SCROLLBARS`
 (`always` or `overlay`) overrides the system for screenshots and tests.
 
+Where it is used: the CSV table (both axes) and the Markdown view, the terminal scrollback, the
+data grid (vertical, and horizontal when the columns need more than the window: the header and
+rows scroll together under a sticky header), the Images grid, the code editor and plain textarea,
+and the About credits list. The sidebar and the layout demo have nothing that scrolls today
+(six fixed sidebar entries; the demo is laid out to fit), so they have no bar; the sidebar's
+`overflow_y_scroll` plus a bar is the same four lines when it grows.
+
 Limits: the bar overlays the content (it does not reserve a gutter, so legacy mode covers 14 px of
 the rightmost column); no inertia or rubber-band; the thumb does not follow a drag past the track
 end the way AppKit's does; arrow-key and page-key scrolling belong to each view. Tests: thumb
