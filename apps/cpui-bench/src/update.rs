@@ -23,6 +23,19 @@ pub struct Report {
 }
 
 impl Status {
+    /// The message the status bar shows (docs/design.md).
+    pub fn message(&self) -> String {
+        match self {
+            Status::UpToDate { .. } => "You\u{2019}re up to date.".to_string(),
+            Status::Available {
+                version,
+                verified: true,
+            } => format!("Version {version} is available."),
+            Status::Available { .. } => "The update signature is not valid.".to_string(),
+            Status::Failed(_) => "Could not check for updates.".to_string(),
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Status::UpToDate { remote } => format!("up to date (latest {remote})"),

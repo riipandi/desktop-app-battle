@@ -74,8 +74,8 @@ impl Anim {
                     as usize
                     % FRAMES;
                 let tooltip = match percent {
-                    Some(percent) => format!("cpui-bench: working, {percent}%"),
-                    None => "cpui-bench: working".to_string(),
+                    Some(percent) => format!("Battle CPUI: working, {percent}%"),
+                    None => "Battle CPUI: working".to_string(),
                 };
                 (
                     Image::Frame(frame),
@@ -88,7 +88,7 @@ impl Anim {
                 Image::Busy,
                 None,
                 None,
-                Some("cpui-bench: done".to_string()),
+                Some("Battle CPUI: done".to_string()),
             ),
             Phase::Idle => (Image::Idle, None, None, None),
         };

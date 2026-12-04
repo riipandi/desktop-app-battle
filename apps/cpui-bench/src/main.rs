@@ -14,6 +14,7 @@ mod menu;
 mod metrics;
 mod platform;
 mod scenario;
+mod theme;
 mod tray;
 mod tray_anim;
 mod update;

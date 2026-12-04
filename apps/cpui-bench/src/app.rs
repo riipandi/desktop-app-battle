@@ -29,7 +29,12 @@ use crate::update;
 pub const MAX_CHILDREN: u32 = 5;
 pub const ROW_HEIGHT: u32 = 28;
 /// Rows the grid shows at start when there is a database ("Load" brings in all of them).
+/// Rows of the `items` table in the seed database (what "Load from Database" brings in).
+const FULL_ROWS: usize = 100_000;
 const INITIAL_ROWS: usize = 10_000;
+/// Width of the search field in the title bar (docs/design.md: 240 to 420 px).
+const SEARCH_WIDTH: f32 = 340.0;
+const STATUS_HEIGHT: f32 = 28.0;
 /// Tag of the heartbeat area whose `paint` callback marks each presented frame.
 const HEARTBEAT: u32 = 0;
 /// Tag of the 1x1 marker in child window `n` (`CHILD_TAG + n - 1`): its `paint` callback is the
@@ -40,6 +45,11 @@ const PAGE_ROWS: usize = 20;
 
 pub fn child_window(n: u32) -> Window {
     Window::named(("child", n))
+}
+
+/// Window title of child `n`: also how the platform helpers find its `NSWindow`.
+pub fn child_title(n: u32) -> String {
+    format!("Window {n}")
 }
 
 pub fn fonts_window() -> Window {
@@ -55,7 +65,7 @@ pub fn next_free_child(is_open: impl Fn(Window) -> bool) -> Option<u32> {
     (1..=MAX_CHILDREN).find(|n| !is_open(child_window(*n)))
 }
 
-pub const MAIN_TITLE: &str = "CPUI Bench";
+pub const MAIN_TITLE: &str = about::APP_NAME;
 
 pub fn about_window() -> Window {
     Window::named("about")
@@ -72,18 +82,22 @@ pub fn settings_window() -> Window {
 }
 
 pub fn main_options(config: &Config, keymap: &Keymap) -> Options {
+    let (light, dark) = crate::theme::themes();
     Options {
         fonts: fonts::font_set(!config.no_embedded_fonts),
         keymap: keymap.clone(),
         // The appearance follows the system and switches live (the default, `Appearance::System`).
         integrated_title_bar: !config.native_titlebar,
-        ..Options::new(MAIN_TITLE).size(1024, 768)
+        ..Options::new(MAIN_TITLE)
+            .size(1024, 768)
+            .min_size(800, 560)
+            .themes(light, dark)
     }
 }
 
 /// Children are frameless and transparent: custom buttons, rounded corners, translucent fill.
 pub fn child_options(n: u32) -> Options {
-    Options::new(format!("Child {n}"))
+    Options::new(child_title(n))
         .size(400, 300)
         .decorations(false)
         .transparent(true)
@@ -152,6 +166,8 @@ pub struct Outcome {
 pub struct QueryTrack {
     pub seq: u64,
     pub requested: Instant,
+    /// Rows the query is expected to return (the limit or the whole table), when known.
+    pub expected: Option<usize>,
     /// First chunk applied to the list.
     pub first_update: Option<Instant>,
     /// The worker finished: (when, rows, worker query time). Stamped on the worker thread.
@@ -218,7 +234,6 @@ pub struct Bench {
     pub cfg: Config,
     started: bool,
     pub first_frame_ms: Option<f64>,
-    pub clicks: u32,
     pub search: String,
     pub source: Source,
     pub source_version: u64,
@@ -228,6 +243,8 @@ pub struct Bench {
     db: Option<DbHandle>,
     db_rx: Option<Receiver<db::Msg>>,
     pub db_status: String,
+    /// What the status bar says when nothing is running: the last operation and its time.
+    pub last_op: String,
     pub track: Option<QueryTrack>,
     pub insert_requested: Option<Instant>,
     pub insert_done: Option<InsertDone>,
@@ -300,6 +317,7 @@ pub struct Bench {
     pub child_first_ui: [Option<Instant>; MAX_CHILDREN as usize],
     /// First presented frame of each child window.
     pub child_presented: [Option<Instant>; MAX_CHILDREN as usize],
+    child_requested: [Option<Instant>; MAX_CHILDREN as usize],
     pub scenario: Option<Run>,
     pub want_quit: bool,
     heartbeat: Instant,
@@ -307,6 +325,11 @@ pub struct Bench {
 
 impl Bench {
     pub fn new(cfg: Config, keymap: Keymap) -> Bench {
+        let source = if cfg.placeholder {
+            Source::Placeholder
+        } else {
+            Source::rows(Vec::new())
+        };
         let (update_tx, update_rx) = channel();
         let (cmd_tx, cmd_rx) = channel();
         let (sort_tx, sort_rx) = channel();
@@ -314,15 +337,15 @@ impl Bench {
             cfg,
             started: false,
             first_frame_ms: None,
-            clicks: 0,
             search: String::new(),
-            source: Source::Placeholder,
+            source,
             source_version: 0,
             table_rows: None,
             waker: None,
             db: None,
             db_rx: None,
             db_status: "database: idle".into(),
+            last_op: String::new(),
             track: None,
             insert_requested: None,
             insert_done: None,
@@ -383,6 +406,7 @@ impl Bench {
             refresh_ms: 1000.0 / 60.0,
             child_first_ui: Default::default(),
             child_presented: Default::default(),
+            child_requested: Default::default(),
             scenario: None,
             want_quit: false,
             heartbeat: Instant::now(),
@@ -562,6 +586,99 @@ impl Bench {
         None
     }
 
+    /// The status bar's text: counts, then what is running or the last operation.
+    fn status_text(&self) -> String {
+        let rows = format!("{} rows", thousands(self.source.len()));
+        let loading = self.track.as_ref().filter(|track| track.done.is_none());
+        let fetching = self
+            .http_track
+            .as_ref()
+            .is_some_and(|track| track.applied.is_none() && self.http_error.is_none());
+        let tail = if let Some(track) = loading {
+            match track.expected {
+                Some(expected) => format!("Loading {} rows…", thousands(expected)),
+                None => "Searching…".to_string(),
+            }
+        } else if self.insert_busy() {
+            "Inserting 10,000 rows…".to_string()
+        } else if fetching {
+            "Fetching items…".to_string()
+        } else if self.progress.total > 0 && self.progress.finished.is_none() {
+            format!(
+                "Fetching {} requests… {} done",
+                self.progress.total,
+                self.progress.done + self.progress.failed
+            )
+        } else {
+            self.last_op.clone()
+        };
+        if tail.is_empty() {
+            rows
+        } else {
+            format!("{rows} · {tail}")
+        }
+    }
+
+    /// Progress of what the status bar shows, 0 to 1, when something with a known size runs.
+    fn work_fraction(&self) -> Option<f64> {
+        if let Some(track) = self.track.as_ref().filter(|track| track.done.is_none())
+            && let Some(expected) = track.expected
+        {
+            return Some((self.source.len() as f64 / expected.max(1) as f64).min(1.0));
+        }
+        self.work_percent()
+            .map(|percent| f64::from(percent) / 100.0)
+    }
+
+    /// An error message and the label of its button, shown above the grid.
+    fn banner(&self) -> Option<(String, &'static str)> {
+        if self.db_status.starts_with("database error") {
+            return Some(("Could not open the database.".into(), "Choose Database…"));
+        }
+        self.http_error
+            .as_ref()
+            .map(|_| ("Could not reach the server.".into(), "Try Again"))
+    }
+
+    /// The empty state that replaces the grid: its title, description and whether it offers the
+    /// two load buttons.
+    fn empty_state(&self) -> Option<(String, Option<String>, bool)> {
+        let Source::Rows(rows) = &self.source else {
+            return None;
+        };
+        let loading = self
+            .track
+            .as_ref()
+            .is_some_and(|track| track.done.is_none());
+        if !rows.is_empty() || loading {
+            return None;
+        }
+        if !self.search.is_empty() {
+            return Some((format!("No items match “{}”.", self.search), None, false));
+        }
+        Some((
+            "No data loaded".into(),
+            Some("Load items from the database or fetch them from the server.".into()),
+            true,
+        ))
+    }
+
+    /// Switches to another database file and reloads the first rows.
+    fn use_database(&mut self, path: std::path::PathBuf) {
+        self.cfg.db = Some(path);
+        self.db = None;
+        self.db_rx = None;
+        self.db_status = "database: idle".into();
+        self.start_query_limit(None, Some(INITIAL_ROWS));
+    }
+
+    /// Marks the request to open child `n`: its open time runs from here to its first frame.
+    pub fn note_child_open(&mut self, n: u32) {
+        let slot = n as usize - 1;
+        self.child_requested[slot] = Some(Instant::now());
+        self.child_presented[slot] = None;
+    }
+
     /// Wakes the loop so `update` can refresh state that depends on a just-started action.
     fn nudge(&self) {
         if let Some(waker) = &self.waker {
@@ -584,19 +701,24 @@ impl Bench {
         match command {
             Cmd::OpenChild => {
                 if let Some(n) = next_free_child(|window| host.is_open(window)) {
+                    self.note_child_open(n);
                     host.open(child_window(n), child_options(n));
-                    self.note_recent("Open child", command);
+                    self.note_recent("New Window", command);
                 }
             }
             Cmd::CheckUpdate => {
                 self.start_update_check();
-                self.note_recent("Check for updates", command);
+                self.note_recent("Check for Updates", command);
             }
             Cmd::Quit => host.quit(),
             Cmd::Settings => host.open(settings_window(), settings_options()),
             Cmd::LoadDb => {
                 self.start_query(None);
                 self.note_recent("Load from DB", command);
+            }
+            Cmd::FetchMany => {
+                self.start_http_many();
+                self.note_recent("Fetch 100 Requests", command);
             }
             Cmd::FetchHttp => {
                 self.start_http_items(None);
@@ -605,7 +727,7 @@ impl Bench {
             Cmd::InsertRows => {
                 if !self.insert_busy() {
                     self.start_insert();
-                    self.note_recent("Insert 10k rows", command);
+                    self.note_recent("Insert 10k", command);
                 }
             }
             Cmd::Find => self.focus_search = true,
@@ -704,6 +826,7 @@ impl Bench {
         let reports: Vec<update::Report> = self.update_rx.try_iter().collect();
         for report in reports {
             self.update_status = report.status.label();
+            self.last_op = report.status.message();
             self.update_visible = None;
             self.update_report = Some((now, report));
         }
@@ -734,6 +857,7 @@ impl Bench {
                 let Some(track) = self.track.as_mut().filter(|track| track.seq == seq) else {
                     return;
                 };
+                let requested = track.requested;
                 track.done = Some((at, total, query_ms));
                 if total == 0 {
                     track.first_update.get_or_insert(now);
@@ -746,6 +870,10 @@ impl Bench {
                     self.start_sort();
                 }
                 self.db_status = format!("database: {total} rows in {query_ms:.0} ms");
+                self.last_op = format!(
+                    "Loaded from SQLite in {}",
+                    format_duration(at.saturating_duration_since(requested).as_secs_f64() * 1000.0)
+                );
             }
             db::Msg::Inserted {
                 inserted,
@@ -762,6 +890,11 @@ impl Bench {
                 });
                 self.db_status = format!(
                     "database: inserted {inserted} rows in {insert_ms:.0} ms, table has {total_rows}"
+                );
+                self.last_op = format!(
+                    "Inserted {} rows in {}",
+                    thousands(inserted),
+                    format_duration(insert_ms)
                 );
             }
             db::Msg::Failed(error) => self.db_status = format!("database error: {error}"),
@@ -794,6 +927,10 @@ impl Bench {
                 self.http_status = format!(
                     "http: {} rows, {bytes} bytes, fetch {fetch_ms:.0} ms, parse {parse_ms:.0} ms",
                     rows.len()
+                );
+                self.last_op = format!(
+                    "Loaded from the server in {}",
+                    format_duration(fetch_ms + parse_ms)
                 );
                 self.source = Source::rows(rows);
                 self.order = None;
@@ -845,6 +982,17 @@ impl Bench {
         );
         if progress.done + progress.failed >= progress.total {
             progress.finished = Some(progress.last_at.unwrap_or(now));
+            let took = progress
+                .started
+                .zip(progress.finished)
+                .map_or(0.0, |(start, end)| {
+                    end.saturating_duration_since(start).as_secs_f64()
+                });
+            self.last_op = format!(
+                "Fetched {} requests in {}",
+                progress.total,
+                format_duration(took * 1000.0)
+            );
         }
     }
 
@@ -869,6 +1017,7 @@ impl Bench {
     /// Like [`Bench::start_query`], stopping after `limit` rows.
     pub fn start_query_limit(&mut self, pattern: Option<String>, limit: Option<usize>) {
         let now = Instant::now();
+        let pattern_is_none = pattern.is_none();
         let Some(db) = self.db_handle() else {
             self.db_status = "database: pass --db=<path> to use SQLite".into();
             return;
@@ -877,6 +1026,7 @@ impl Bench {
         self.track = Some(QueryTrack {
             seq,
             requested: now,
+            expected: pattern_is_none.then(|| limit.unwrap_or(FULL_ROWS)),
             first_update: None,
             done: None,
             visible: None,
@@ -1098,6 +1248,7 @@ impl Bench {
         };
         if let Some(n) = next_free_child(|window| host.is_open(window)) {
             self.child_rows[n as usize - 1] = Some((row.id, row.line()));
+            self.note_child_open(n);
             host.open(child_window(n), child_options(n));
         }
     }
@@ -1143,34 +1294,42 @@ impl Bench {
         self.main_actions(ui);
         self.scenario_step(ui);
         self.state_step(ui);
-        let open_children = (1..=MAX_CHILDREN)
-            .filter(|n| ui.is_window_open(child_window(*n)))
-            .count();
         let free_child = next_free_child(|window| ui.is_window_open(window));
         let insets = ui.title_bar_insets();
         let insert_busy = self.insert_busy();
+        let busy = self.busy();
+        let theme = ui.theme();
         let mut row_action: Option<(usize, RowAction)> = None;
         let mut sort_clicked = false;
         let mut activated_row: Option<usize> = None;
+        let mut commands: Vec<Cmd> = Vec::new();
+        let mut retry = false;
+        let mut choose_database = false;
+        let status = self.status_text();
+        let fraction = if busy { self.work_fraction() } else { None };
+        let banner = self.banner();
+        let empty = self.empty_state();
         ui.column().fill().children(|ui| {
-            // Custom title bar: the native one is hidden and its area belongs to the content. The
-            // traffic lights sit in the left inset; the bar drags the window and a double click
-            // zooms it.
+            // Title bar (40 px): the native one is hidden and its area belongs to the content.
+            // The traffic lights sit in the left inset; the bar drags the window and a double
+            // click zooms it. Equal flexible sides keep the search field centered.
             ui.row()
                 .w_fill()
                 .h(platform::TITLE_BAR_HEIGHT as f32)
                 .pl(insets.left.max(12.0))
-                .pr(12)
+                .pr(16)
                 .gap(12)
                 .items_center()
                 .bg_surface()
                 .drag_window()
                 .children(|ui| {
-                    ui.text(MAIN_TITLE).font_bold();
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.text(about::APP_NAME).font_bold();
+                    });
                     let search = ui
                         .text_input(&mut self.search)
-                        .placeholder("Search items (LIKE)")
-                        .w(300)
+                        .placeholder("Search items")
+                        .w(SEARCH_WIDTH)
                         .small()
                         .response();
                     if search.changed() {
@@ -1179,57 +1338,92 @@ impl Bench {
                     if std::mem::take(&mut self.focus_search) {
                         ui.focus(&search);
                     }
-                    ui.spacer();
-                    ui.text(format_args!("{} rows", self.source.len())).muted();
-                    ui.custom_area(HEARTBEAT, 96, 8);
+                    ui.row()
+                        .w_fill()
+                        .justify_end()
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(about::framework_label()).muted().text_sm();
+                        });
+                    ui.custom_area(HEARTBEAT, 1, 1);
                 });
-            ui.column().fill().p(12).gap(8).children(|ui| {
-                ui.row().w_fill().gap(8).children(|ui| {
-                    if ui
-                        .button(format_args!("Clicked {} times", self.clicks))
-                        .primary()
-                        .clicked()
-                    {
-                        self.clicks += 1;
-                    }
-                    let label = format!("Open child ({open_children}/{MAX_CHILDREN})");
-                    if ui.button(label).disabled(free_child.is_none()).clicked() {
-                        self.apply_cmd(Cmd::OpenChild, ui);
-                    }
-                    if ui.button("Fonts").clicked() {
-                        self.apply_cmd(Cmd::ShowFonts, ui);
-                    }
-                    if ui.button("Check for updates").clicked() {
-                        self.apply_cmd(Cmd::CheckUpdate, ui);
-                    }
-                    ui.text(&self.update_status).muted();
+            ui.separator();
+            // Toolbar (44 px): database, network and windows, 8 px inside a group, 16 between.
+            ui.row()
+                .w_fill()
+                .h(44)
+                .px(16)
+                .gap(16)
+                .items_center()
+                .children(|ui| {
+                    ui.row().gap(8).items_center().children(|ui| {
+                        if ui.button("Load from Database").clicked() {
+                            commands.push(Cmd::LoadDb);
+                        }
+                        if ui
+                            .button("Insert 10,000 Rows")
+                            .disabled(insert_busy)
+                            .clicked()
+                        {
+                            commands.push(Cmd::InsertRows);
+                        }
+                    });
+                    ui.row().gap(8).items_center().children(|ui| {
+                        if ui.button("Fetch from Server").clicked() {
+                            commands.push(Cmd::FetchHttp);
+                        }
+                        if ui.button("Fetch 100 Requests").clicked() {
+                            commands.push(Cmd::FetchMany);
+                        }
+                    });
+                    ui.row().gap(8).items_center().children(|ui| {
+                        if ui
+                            .button("Open Window")
+                            .disabled(free_child.is_none())
+                            .clicked()
+                        {
+                            commands.push(Cmd::OpenChild);
+                        }
+                        if ui.button("Check for Updates…").clicked() {
+                            commands.push(Cmd::CheckUpdate);
+                        }
+                    });
                 });
-                ui.row().w_fill().gap(8).children(|ui| {
-                    if ui.button("Load").clicked() {
-                        self.apply_cmd(Cmd::LoadDb, ui);
-                    }
-                    if ui.button("Insert 10k").disabled(insert_busy).clicked() {
-                        self.apply_cmd(Cmd::InsertRows, ui);
-                    }
-                    ui.text(&self.db_status).muted();
+            if let Some((message, action)) = banner {
+                ui.row().w_fill().px(16).pb(8).children(|ui| {
+                    ui.row().w_fill().gap(12).items_center().children(|ui| {
+                        ui.alert(message.as_str()).danger();
+                        if ui.button(action).clicked() {
+                            if message.contains("database") {
+                                choose_database = true;
+                            } else {
+                                retry = true;
+                            }
+                        }
+                    });
                 });
-                ui.row().w_fill().gap(8).children(|ui| {
-                    if ui.button("Fetch").clicked() {
-                        self.apply_cmd(Cmd::FetchHttp, ui);
+            }
+            ui.separator();
+            // Data grid, or the empty state that replaces it.
+            if let Some((title, description, buttons)) = empty {
+                let empty_ui = ui.empty(title.as_str()).icon(IconName::Search);
+                let empty_ui = match &description {
+                    Some(text) => empty_ui.description(text.as_str()),
+                    None => empty_ui,
+                };
+                empty_ui.children(|ui| {
+                    if buttons {
+                        ui.row().gap(8).children(|ui| {
+                            if ui.button("Load from Database").clicked() {
+                                commands.push(Cmd::LoadDb);
+                            }
+                            if ui.button("Fetch from Server").clicked() {
+                                commands.push(Cmd::FetchHttp);
+                            }
+                        });
                     }
-                    if ui.button("Fetch 100").clicked() {
-                        self.start_http_many();
-                    }
-                    if self.progress.total > 0 {
-                        let fraction = (self.progress.done + self.progress.failed) as f64
-                            / self.progress.total as f64;
-                        ui.progress(fraction).w(160);
-                    }
-                    ui.text(&self.http_status).muted();
                 });
-                if let Some(error) = &self.tray_error {
-                    ui.text(format_args!("tray unavailable: {error}")).muted();
-                }
+            } else {
                 let columns: Vec<TableColumn> = (0..grid::TITLES.len())
                     .map(|column| {
                         let base = TableColumn::new(grid::TITLES[column])
@@ -1286,8 +1480,43 @@ impl Bench {
                         row_action = selection.map(|view| (view, RowAction::Delete));
                     }
                 });
-            });
+            }
+            // Status bar (28 px): counts, source and last operation on the left; a progress bar
+            // on the right only while work runs.
+            ui.separator();
+            ui.row()
+                .w_fill()
+                .h(STATUS_HEIGHT)
+                .px(16)
+                .gap(12)
+                .items_center()
+                .bg(theme.surface)
+                .children(|ui| {
+                    ui.text(status.as_str()).muted().text_sm();
+                    ui.spacer();
+                    if let Some(fraction) = fraction {
+                        ui.progress(fraction).w(120);
+                    }
+                });
         });
+        if retry {
+            commands.push(Cmd::FetchHttp);
+        }
+        if choose_database {
+            ui.show_file_dialog(
+                "choose-database",
+                cpui::FileDialog::open_file().title("Choose Database"),
+            );
+        }
+        if let Some(path) = ui
+            .file_dialog_result("choose-database")
+            .and_then(|paths| paths.first().cloned())
+        {
+            self.use_database(path);
+        }
+        for command in commands {
+            self.apply_cmd(command, ui);
+        }
         if sort_clicked {
             self.start_sort();
         }
@@ -1317,30 +1546,37 @@ impl Bench {
         self.child_ui_calls[slot] += 1;
         // The window exists after the first pass; give it a blurred backdrop on the second.
         if self.child_ui_calls[slot] == 2 && self.cfg.tray {
-            self.vibrancy[slot] = platform::add_vibrancy(&format!("Child {n}"), 12.0);
+            self.vibrancy[slot] = platform::add_vibrancy(&child_title(n), 12.0);
         }
         if ui.action(Command::CloseChild) {
             ui.close_window();
         }
         let theme = ui.theme();
         let row = self.child_rows[slot].clone();
+        let opened = match (self.child_requested[slot], self.child_presented[slot]) {
+            (Some(requested), Some(presented)) => {
+                Some(presented.saturating_duration_since(requested).as_secs_f64() * 1000.0)
+            }
+            _ => None,
+        };
         // Rounded, translucent fill over the (blurred) backdrop; the window itself is frameless.
         ui.column()
             .fill()
             .bg(theme.background.alpha(0.6))
-            .rounded(12)
+            .rounded(theme.radius_lg)
             .border(1, theme.border)
             .children(|ui| {
+                // 32 px drag area with the custom close and minimize buttons.
                 ui.row()
                     .w_fill()
-                    .h(36)
-                    .px(10)
+                    .h(32)
+                    .px(8)
                     .gap(4)
                     .items_center()
                     .drag_window()
                     .children(|ui| {
                         if ui
-                            .button("Close")
+                            .button("Close Window")
                             .icon(IconName::Close)
                             .icon_only()
                             .ghost()
@@ -1351,7 +1587,7 @@ impl Bench {
                             ui.close_window();
                         }
                         if ui
-                            .button("Minimize")
+                            .button("Minimize Window")
                             .icon(IconName::Minus)
                             .icon_only()
                             .ghost()
@@ -1359,25 +1595,31 @@ impl Bench {
                             .tooltip("Minimize")
                             .clicked()
                         {
-                            platform::minimize(&format!("Child {n}"));
+                            platform::minimize(&child_title(n));
                         }
                         ui.spacer();
-                        ui.text(format_args!("Child {n}")).font_medium();
+                        ui.text(child_title(n)).font_medium();
                         ui.spacer();
                         // Invisible marker: its paint callback is this window's first frame.
                         ui.custom_area(CHILD_TAG + n - 1, 1, 1);
                     });
-                ui.column().fill().p(16).gap(10).children(|ui| {
-                    ui.heading(format_args!("Child window {n}"));
+                ui.column().fill().p(16).gap(8).children(|ui| {
+                    ui.heading(format_args!("Window {n} of {MAX_CHILDREN}"));
+                    match opened {
+                        Some(ms) => ui.text(format_args!("Opened in {} ms", ms.round() as u64)),
+                        None => ui.text("Opening…"),
+                    }
+                    .muted();
                     if let Some((id, text)) = &row {
                         ui.text(format_args!("Row {id}")).font_medium();
-                        ui.text(text).mono();
+                        ui.text(text).mono().text_sm();
                     }
-                    ui.text(format_args!("Clicks in the main window: {}", self.clicks))
-                        .muted();
-                    if ui.button("Increment main counter").primary().clicked() {
-                        self.clicks += 1;
-                    }
+                    ui.spacer();
+                    ui.row().w_fill().justify_end().children(|ui| {
+                        if ui.button("Close").clicked() {
+                            ui.close_window();
+                        }
+                    });
                 });
             });
     }
@@ -1459,7 +1701,7 @@ impl Bench {
                     ui.text(&credits).mono().text_size(11);
                 });
             ui.row().w_fill().gap(8).children(|ui| {
-                if ui.button("Copy version info").primary().clicked() {
+                if ui.button("Copy Version Info").primary().clicked() {
                     copy = true;
                 }
                 ui.spacer();
@@ -1478,44 +1720,36 @@ impl Bench {
 
     fn fonts_ui(&mut self, ui: &mut Ui<'_>) {
         let embedded = !self.cfg.no_embedded_fonts;
+        // Without the embedded fonts the first two rows fall back to the system fonts and say so.
         let families = [
-            (
-                if embedded {
-                    "Allo (embedded)"
-                } else {
-                    "Allo (not embedded, system UI font)"
-                },
-                cpui::FontKind::Ui,
-            ),
-            (
-                if embedded {
-                    "Obel Mono (embedded)"
-                } else {
-                    "Obel Mono (not embedded, system mono font)"
-                },
-                cpui::FontKind::Mono,
-            ),
-            ("Helvetica Neue (system)", HELVETICA_NEUE),
-            ("Menlo (system)", MENLO),
+            ("Allo", cpui::FontKind::Ui, embedded),
+            ("Obel Mono", cpui::FontKind::Mono, embedded),
+            ("Helvetica Neue", HELVETICA_NEUE, true),
+            ("Menlo", MENLO, true),
         ];
         let weights = [
             ("Regular", FontWeight::NORMAL),
             ("Medium", FontWeight::MEDIUM),
             ("Bold", FontWeight::BOLD),
         ];
-        ui.column().fill().p(16).gap(4).children(|ui| {
+        ui.column().fill().p(16).gap(2).children(|ui| {
             ui.heading("Fonts");
-            for (family, kind) in families {
-                ui.text(family).muted();
-                for (weight_name, weight) in weights {
-                    ui.text(format_args!(
-                        "{weight_name}: The quick brown fox 0123456789 \u{c5}\u{e4}\u{f6} \u{65e5}\u{672c}\u{8a9e} \u{2192}"
-                    ))
-                    .font(kind)
-                    .font_weight(weight)
-                    .text_size(15);
+            ui.scroll().w_fill().h_fill().gap(2).children(|ui| {
+                for (family, kind, available) in families {
+                    for (weight_name, weight) in weights {
+                        let label = if available {
+                            format!("{family} {weight_name}")
+                        } else {
+                            format!("{family} {weight_name} (system font, not embedded)")
+                        };
+                        ui.text(label).muted().text_sm();
+                        ui.text("The quick brown fox jumps over the lazy dog 0123456789")
+                            .font(kind)
+                            .font_weight(weight)
+                            .text_size(15);
+                    }
                 }
-            }
+            });
         });
     }
 }
@@ -1617,7 +1851,7 @@ impl Bench {
         } else if window == about_window() {
             (about::WINDOW_TITLE.to_string(), "about".to_string())
         } else if let Some(n) = child_number(window) {
-            (format!("Child {n}"), format!("child-{n}"))
+            (child_title(n), format!("child-{n}"))
         } else {
             return;
         };
@@ -1670,5 +1904,27 @@ impl Bench {
         }
         self.db = None;
         self.http = None;
+    }
+}
+
+/// `100000` as `100,000`.
+pub fn thousands(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Under one second in milliseconds, otherwise seconds with one decimal: `59 ms`, `1.4 s`.
+pub fn format_duration(ms: f64) -> String {
+    if ms < 1000.0 {
+        format!("{ms:.0} ms")
+    } else {
+        format!("{:.1} s", ms / 1000.0)
     }
 }

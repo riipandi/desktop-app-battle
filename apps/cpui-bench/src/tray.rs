@@ -12,8 +12,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 pub struct Tray {
     icon: TrayIcon,
-    show: MenuItem,
-    hide: MenuItem,
+    toggle: MenuItem,
     open_child: MenuItem,
     hide_dock: CheckMenuItem,
     /// The eight animation frames, decoded on first use.
@@ -82,9 +81,9 @@ impl Tray {
     /// Creates the icon and menu. Must run on the main thread once the event loop is running
     /// (on macOS), which is the case inside the first `App::update`.
     pub fn create(waker: Waker, commands: Sender<Cmd>) -> Result<Tray, String> {
-        let show = MenuItem::with_id(MenuId::new("show"), "Show", false, None);
-        let hide = MenuItem::with_id(MenuId::new("hide"), "Hide", true, None);
-        let open_child = MenuItem::with_id(MenuId::new("child"), "Open child", true, None);
+        let name = crate::about::APP_NAME;
+        let toggle = MenuItem::with_id(MenuId::new("toggle"), format!("Hide {name}"), true, None);
+        let open_child = MenuItem::with_id(MenuId::new("child"), "Open Window", true, None);
         let hide_dock = CheckMenuItem::with_id(
             MenuId::new("hide_dock"),
             "Hide from Dock",
@@ -92,16 +91,14 @@ impl Tray {
             false,
             None,
         );
-        let update = MenuItem::with_id(MenuId::new("update"), "Check for updates", true, None);
-        let quit = MenuItem::with_id(MenuId::new("quit"), "Quit", true, None);
+        let update = MenuItem::with_id(MenuId::new("update"), "Check for Updates…", true, None);
+        let quit = MenuItem::with_id(MenuId::new("quit"), format!("Quit {name}"), true, None);
         let menu = Menu::new();
         menu.append_items(&[
-            &show,
-            &hide,
+            &toggle,
             &open_child,
-            &PredefinedMenuItem::separator(),
-            &hide_dock,
             &update,
+            &hide_dock,
             &PredefinedMenuItem::separator(),
             &quit,
         ])
@@ -121,14 +118,13 @@ impl Tray {
 
         let tray_icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("cpui-bench: window visible")
+            .with_tooltip(crate::about::APP_NAME)
             .with_icon_templated(icon(Image::Idle)?)
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Tray {
             icon: tray_icon,
-            show,
-            hide,
+            toggle,
             open_child,
             hide_dock,
             frames: std::cell::OnceCell::new(),
@@ -138,15 +134,15 @@ impl Tray {
     /// Dynamic update: menu items, tooltip and icon follow the window state.
     /// `tooltip` is false while the work animation owns the tooltip.
     pub fn set_window_state(&self, visible: bool, children_left: bool, tooltip: bool) {
-        self.show.set_enabled(!visible);
-        self.hide.set_enabled(visible);
+        let name = crate::about::APP_NAME;
+        self.toggle.set_text(if visible {
+            format!("Hide {name}")
+        } else {
+            format!("Show {name}")
+        });
         self.open_child.set_enabled(children_left);
         if tooltip {
-            let _ = self.icon.set_tooltip(Some(if visible {
-                "cpui-bench: window visible"
-            } else {
-                "cpui-bench: window hidden"
-            }));
+            let _ = self.icon.set_tooltip(Some(name));
         }
     }
 

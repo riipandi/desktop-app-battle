@@ -318,6 +318,41 @@ rows that are on screen.
   `dragging_state_in_column_widths_resizes_a_column`, plus unit tests for the comparison, the
   date format and the row layout.
 
+### Design spec (docs/design.md)
+
+Applied in `apps/cpui-bench` and reviewed with light and dark screenshots of the main window, the
+empty state, a child window, the Fonts window and the About window (captured with
+`screencapture -o -x -l <WINDOW_ID>`, not committed).
+
+- **Tokens**: `src/theme.rs` lays `assets/themes/light.json` and `dark.json` (embedded with
+  `include_str!`) over `Theme::light()` and `Theme::dark()` through the public fields of `Theme`
+  (colors, the 12/14/18/24 type scale, radii, row height) and `with_accent`; `Options::themes`
+  installs them. 90 lines with two tests. Reading a theme file at run time and the system accent
+  color are phase 2; the accent is the token's fallback color.
+- **Layout**: 40 px title bar (product name in Allo Bold, search field centered between two equal
+  flexible sides, `CPUI f4a1586` right), 44 px toolbar in three groups (8 px inside, 16 between),
+  28 px rows and header, 28 px status bar with the progress bar only while work runs, minimum
+  window 800×560. The row count moved from the title bar to the status bar.
+- **States and text**: empty state (`ui.empty`), "No items match “q”.", the loading, loaded,
+  inserting and fetching status texts, thousands separators, `59 ms` and `1.4 s` durations, update
+  results, and two error banners (`ui.alert(..).danger()` with a button). "Choose Database…" opens
+  cpui's file dialog (`FileDialog::open_file`, `ui.show_file_dialog`) and reloads from the file;
+  "Try Again" repeats the fetch. The banners are shown from real errors (a failed query, a failed
+  request), not tested by forcing one.
+- **Windows**: children are `Window <n>` with a 32 px drag area, `Window n of 5`, `Opened in N ms`
+  (request to first presented frame) and `Close`; the counter button is gone. Fonts has one row per
+  font and weight (`Allo Regular` and so on); About has `Copy Version Info`; the tray menu is
+  `Hide Battle CPUI` (the label follows the window state), `Open Window`, `Check for Updates…`,
+  `Hide from Dock`, a separator and `Quit Battle CPUI`. Menu bar labels follow AGENTS.md item 3
+  (`New Window`, `Load from DB`, `Insert 10k`, `Toggle Dark Mode`, `Reset Zoom`).
+- **Deviations** (KNOWN_ISSUES): no alternating row background (KI-050), focus ring 3 px (KI-051),
+  toolbar does not wrap (KI-052), search field in the interface font (KI-010). Not framework
+  caused: Allo ships Regular, Medium and Bold only, so the "semibold" title uses Bold; the bold
+  menu bar name is still `cpui-bench` until the app runs from the `.app` bundle.
+- **No data without `--db`**: the grid starts empty (the empty state). Scenarios and unit tests
+  that run without a database set `Config::placeholder` and get 10,000 generated rows, so
+  `scroll` and the startup runs are unchanged.
+
 ## Packaging & distribution
 
 Verdict: **external tool, documented, no first-party bundler**.

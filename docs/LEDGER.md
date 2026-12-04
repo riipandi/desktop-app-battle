@@ -19,7 +19,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | --- | ----------------------------------------------- | -------------- | --------------------- | -------------- |
 | 1   | Main window, custom titlebar, 10,000-row list   | done           | done                  | done           |
 | 1b  | Data grid (sortable, resizable columns)         | todo           | done                  | done           |
-| 1c  | Design spec applied (`docs/design.md`)          | todo           | todo                  | todo           |
+| 1c  | Design spec applied (`docs/design.md`)          | todo           | partial KI-050 KI-051 | todo           |
 | 2   | Child windows (frameless, vibrancy), live theme | partial KI-020 | done                  | done           |
 | 3a  | Tray with template icons                        | done           | done                  | done           |
 | 3b  | Dynamic tray icon (animation, title, tooltip)   | done           | done                  | done           |

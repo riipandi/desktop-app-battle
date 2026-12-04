@@ -20,6 +20,11 @@ pub fn build() -> String {
     format!("{} ({})", env!("BENCH_GIT"), env!("BENCH_PROFILE"))
 }
 
+/// `CPUI f4a1586`: the framework and the short pinned revision, as the title bar shows it.
+pub fn framework_label() -> String {
+    format!("{FRAMEWORK} {}", &cpui_rev()[..cpui_rev().len().min(7)])
+}
+
 /// The cpui commit pinned in `Cargo.toml`.
 pub fn cpui_rev() -> &'static str {
     env!("BENCH_CPUI_REV")

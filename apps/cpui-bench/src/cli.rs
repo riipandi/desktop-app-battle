@@ -120,6 +120,9 @@ pub struct Config {
     pub tray: bool,
     /// Start hidden from the Dock and the app switcher (`--tray-only`).
     pub tray_only: bool,
+    /// Show 10,000 generated rows until data is loaded: for runs without a database that still
+    /// need a full list (scenarios, unit tests). Otherwise the grid starts empty.
+    pub placeholder: bool,
 }
 
 impl Default for Config {
@@ -140,6 +143,7 @@ impl Default for Config {
             duration_given: false,
             tray: true,
             tray_only: false,
+            placeholder: false,
         }
     }
 }
@@ -195,6 +199,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
     if config.state == Some(State::MainNative) {
         config.native_titlebar = true;
     }
+    config.placeholder = config.scenario.is_some() && config.db.is_none();
     if config.state == Some(State::TrayOnly) {
         config.tray_only = true;
     }

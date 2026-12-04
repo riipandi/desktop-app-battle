@@ -92,10 +92,10 @@ mod mac {
                 ],
             )?;
 
-            let new_child = item("child", "Open child", keymap, Some(Command::NewChild));
+            let new_child = item("child", "New Window", keymap, Some(Command::NewChild));
             let load = item("load", "Load from DB", keymap, Some(Command::LoadDb));
             let fetch = item("fetch", "Fetch from HTTP", keymap, Some(Command::FetchHttp));
-            let insert = item("insert", "Insert 10k rows", keymap, None);
+            let insert = item("insert", "Insert 10k", keymap, None);
             let recent = [0, 1, 2]
                 .map(|n| MenuItem::with_id(MenuId::new(format!("recent{n}")), "-", false, None));
             let recent_menu = submenu("Recent", &[&recent[0], &recent[1], &recent[2]])?;
@@ -128,7 +128,8 @@ mod mac {
                 ],
             )?;
 
-            let dark = CheckMenuItem::with_id(MenuId::new("dark"), "Dark Mode", true, false, None);
+            let dark =
+                CheckMenuItem::with_id(MenuId::new("dark"), "Toggle Dark Mode", true, false, None);
             let fonts = item("fonts", "Show Fonts Window", keymap, None);
             let hide_dock = CheckMenuItem::with_id(
                 MenuId::new("hide_dock"),
@@ -139,12 +140,7 @@ mod mac {
             );
             let zoom_in = item("zoom_in", "Zoom In", keymap, Some(Command::ZoomIn));
             let zoom_out = item("zoom_out", "Zoom Out", keymap, Some(Command::ZoomOut));
-            let zoom_reset = item(
-                "zoom_reset",
-                "Actual Size",
-                keymap,
-                Some(Command::ZoomReset),
-            );
+            let zoom_reset = item("zoom_reset", "Reset Zoom", keymap, Some(Command::ZoomReset));
             let view = submenu(
                 "View",
                 &[

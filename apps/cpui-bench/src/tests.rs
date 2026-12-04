@@ -73,6 +73,8 @@ fn bench(db: Option<&TempDb>) -> Bench {
     let config = Config {
         db: db.map(|db| db.0.clone()),
         tray: false,
+        // Without a database the grid shows generated rows (the empty state otherwise).
+        placeholder: db.is_none(),
         ..Config::default()
     };
     Bench::new(config, default_keymap())
@@ -299,7 +301,7 @@ fn about_window_copies_version_info_and_closes() {
         .set_windows(about_window(), &[Window::MAIN, about_window()]);
     harness.frame();
     assert!(harness.has_label("Battle CPUI"));
-    let copied = harness.click(Role::Button, "Copy version info");
+    let copied = harness.click(Role::Button, "Copy Version Info");
     assert_eq!(copied.clipboard, Some(crate::about::version_text()));
     let closed = harness.click(Role::Button, "Close");
     assert!(closed.close_window);
@@ -350,7 +352,7 @@ fn keymap_overrides_apply_and_report_problems() {
 #[test]
 fn clicking_open_child_requests_a_child_window() {
     let mut harness = Harness::new(bench(None));
-    let output = harness.click(Role::Button, "Open child");
+    let output = harness.click(Role::Button, "Open Window");
     let (window, options) = output.open_windows.first().expect("a window was requested");
     assert_eq!(*window, child_window(1));
     assert_eq!(options.size, (400.0, 300.0));
@@ -479,6 +481,59 @@ fn dragging_state_in_column_widths_resizes_a_column() {
     harness.frame();
     harness.frame();
     assert!(width_of(&harness) > before + 100.0, "the Name column grew");
+}
+
+// ---- design spec ---------------------------------------------------------------------------
+
+#[test]
+fn counts_and_durations_follow_the_design_formats() {
+    use crate::app::{format_duration, thousands};
+    assert_eq!(thousands(0), "0");
+    assert_eq!(thousands(999), "999");
+    assert_eq!(thousands(10_000), "10,000");
+    assert_eq!(thousands(100_000), "100,000");
+    assert_eq!(thousands(1_234_567), "1,234,567");
+    assert_eq!(format_duration(59.4), "59 ms");
+    assert_eq!(format_duration(999.0), "999 ms");
+    assert_eq!(format_duration(1400.0), "1.4 s");
+}
+
+#[test]
+fn the_empty_state_and_no_match_message_use_the_design_text() {
+    // No database and no placeholder rows: nothing loaded.
+    let config = Config {
+        tray: false,
+        ..Config::default()
+    };
+    let mut harness = Harness::new(Bench::new(config, default_keymap()));
+    harness.frame();
+    assert!(harness.has_label("No data loaded"));
+    assert!(harness.has_label("Load items from the database or fetch them from the server."));
+    assert!(harness.has_label("0 rows"));
+    // A search with no match, against a database.
+    let db = TempDb::new("empty-state");
+    let mut harness = Harness::new(bench(Some(&db)));
+    harness.app.search = "zzz-nothing".into();
+    harness.app.on_search_changed();
+    harness.wait_for("the query", wait_done);
+    assert!(harness.has_label("No items match \u{201c}zzz-nothing\u{201d}."));
+}
+
+#[test]
+fn the_status_bar_reports_rows_source_and_time() {
+    let db = TempDb::new("status");
+    let mut harness = Harness::new(bench(Some(&db)));
+    harness.app.start_query(None);
+    harness.wait_for("the load", wait_done);
+    let text = harness
+        .ctx
+        .accessibility()
+        .nodes
+        .iter()
+        .map(|(_, node)| text_of(node))
+        .find(|text| text.contains("rows \u{b7} Loaded from SQLite in"))
+        .expect("a status line");
+    assert!(text.starts_with("1,000 rows"), "{text}");
 }
 
 #[test]

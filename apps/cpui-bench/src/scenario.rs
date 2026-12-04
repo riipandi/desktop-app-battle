@@ -517,6 +517,7 @@ impl Bench {
             }
             (Scenario::Multiwindow, 1) => {
                 let n = self.run().index as u32 + 1;
+                self.note_child_open(n);
                 ui.open_window(child_window(n), child_options(n));
                 let run = self.run();
                 run.t0_child = Some(now);
