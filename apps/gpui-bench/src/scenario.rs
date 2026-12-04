@@ -34,6 +34,10 @@ const TYPE_KEYS: usize = 300;
 const TYPE_KEYS_PER_S: f64 = 30.0;
 /// Clicks and keystrokes of `input-latency`.
 const LATENCY_EVENTS: usize = 100;
+/// Window sizes of `resize`: out and back, `RESIZE_STEPS` frames each way.
+const RESIZE_FROM: (f32, f32) = (800.0, 600.0);
+const RESIZE_TO: (f32, f32) = (1600.0, 1000.0);
+const RESIZE_STEPS: usize = 60;
 /// Theme changes in `theme-switch`.
 const THEME_SWITCHES: usize = 20;
 /// Text typed one character at a time by `db-search`.
@@ -61,6 +65,8 @@ pub enum Scenario {
     EditorType,
     EditorScroll,
     InputLatency,
+    LayoutStress,
+    Resize,
 }
 
 impl Scenario {
@@ -86,6 +92,8 @@ impl Scenario {
             "editor-type" => Self::EditorType,
             "editor-scroll" => Self::EditorScroll,
             "input-latency" => Self::InputLatency,
+            "layout-stress" => Self::LayoutStress,
+            "resize" => Self::Resize,
             _ => return None,
         })
     }
@@ -112,6 +120,8 @@ impl Scenario {
             Self::EditorType => "editor-type",
             Self::EditorScroll => "editor-scroll",
             Self::InputLatency => "input-latency",
+            Self::LayoutStress => "layout-stress",
+            Self::Resize => "resize",
         }
     }
 
@@ -851,6 +861,126 @@ pub async fn run(
             );
             probe.end(&this, cx)?
         }
+        Scenario::Resize => {
+            cx.update(|window, _| {
+                window.resize(gpui::size(gpui::px(RESIZE_FROM.0), gpui::px(RESIZE_FROM.1)))
+            })?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let probe = Probe::begin(
+                &this,
+                cx,
+                &refresh,
+                RecordMode::WindowResize {
+                    from: RESIZE_FROM,
+                    to: RESIZE_TO,
+                    steps: RESIZE_STEPS,
+                },
+            )?;
+            // One step per frame, out and back, then a short margin.
+            sleep(cx, (2 * RESIZE_STEPS) as f64 / refresh.hz + 0.5).await;
+            let done = this.update(cx, |view, _| view.window_resize.map(|anim| anim.3))?;
+            extra.insert(
+                "from".into(),
+                json!(format!("{}x{}", RESIZE_FROM.0, RESIZE_FROM.1)),
+            );
+            extra.insert(
+                "to".into(),
+                json!(format!("{}x{}", RESIZE_TO.0, RESIZE_TO.1)),
+            );
+            extra.insert("steps".into(), json!(RESIZE_STEPS));
+            extra.insert("artifacts".into(), json!(null));
+            notes.push(format!(
+                "artifacts (blank or stretched frames) are not counted by the app and need a screen \
+                 capture; the window was resized with Window::resize one step per frame ({} of {} \
+                 steps ran)",
+                done.unwrap_or(0),
+                2 * RESIZE_STEPS + 1
+            ));
+            probe.end(&this, cx)?
+        }
+        Scenario::LayoutStress => {
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            // First layout: the stress tree replaces the page.
+            let (start, presented) = this.update_in(cx, |view, window, cx| {
+                let start = Instant::now();
+                view.stress = Some(crate::layout_demo::Stress::new());
+                cx.notify();
+                (start, crate::ui::frame_presented(window))
+            })?;
+            let first_visible = elapsed_ms(start, presented.recv().await.context("no frame")?);
+            sleep(cx, SETTLE_SECONDS).await;
+            let marks = |this: &WeakEntity<MainView>, cx: &mut AsyncWindowContext| {
+                this.update(cx, |view, _| {
+                    view.stress
+                        .as_ref()
+                        .map(|s| s.probe.clone())
+                        .context("no stress view")
+                })?
+            };
+            let frames = marks(&this, cx)?;
+            let first = *frames
+                .frames
+                .borrow()
+                .first()
+                .context("no frame was measured")?;
+            // Window resize: one step, then the first frame at the new size.
+            let before = frames.frames.borrow().len();
+            let old = frames
+                .frames
+                .borrow()
+                .last()
+                .map(|m| m.viewport)
+                .context("no frame")?;
+            let (start, presented) = cx.update(|window, _| {
+                let start = Instant::now();
+                window.resize(gpui::size(gpui::px(old.0 + 160.0), gpui::px(old.1 + 100.0)));
+                (start, crate::ui::frame_presented(window))
+            })?;
+            let resize_visible = elapsed_ms(start, presented.recv().await.context("no frame")?);
+            sleep(cx, SETTLE_SECONDS / 2.0).await;
+            let resized = frames
+                .frames
+                .borrow()
+                .iter()
+                .skip(before)
+                .find(|m| m.viewport != old)
+                .copied()
+                .context("no frame at the new size")?;
+            // One leaf changes.
+            let before = frames.frames.borrow().len();
+            let (start, presented) = this.update_in(cx, |view, window, cx| {
+                let start = Instant::now();
+                if let Some(stress) = view.stress.as_mut() {
+                    stress.leaf = "changed".into();
+                }
+                cx.notify();
+                (start, crate::ui::frame_presented(window))
+            })?;
+            let leaf_visible = elapsed_ms(start, presented.recv().await.context("no frame")?);
+            sleep(cx, SETTLE_SECONDS / 2.0).await;
+            let leaf = *frames
+                .frames
+                .borrow()
+                .get(before)
+                .context("no frame after the change")?;
+            let cost = |m: crate::layout_demo::FrameMarks| r2(m.build_ms + m.layout_ms);
+            extra.insert("nodes".into(), json!(crate::layout_demo::STRESS_NODES));
+            extra.insert("first_layout_ms".into(), json!(cost(first)));
+            extra.insert("first_visible_ms".into(), json!(r2(first_visible)));
+            extra.insert("resize_layout_ms".into(), json!(cost(resized)));
+            extra.insert("resize_visible_ms".into(), json!(r2(resize_visible)));
+            extra.insert("leaf_layout_ms".into(), json!(cost(leaf)));
+            extra.insert("leaf_visible_ms".into(), json!(r2(leaf_visible)));
+            notes.push(
+                "*_layout_ms is the time to build the element tree in render plus the span from the \
+                 start of the tree's request_layout to the start of its prepaint (every node's layout \
+                 request and the layout computation), read from a wrapper element; GPUI rebuilds and \
+                 relayouts the whole tree on every frame, so a changed leaf costs what the first layout \
+                 costs"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
@@ -1050,8 +1180,9 @@ fn visible_ms(report: &OpReport) -> f64 {
     elapsed_ms(report.started, report.done_visible)
 }
 
-pub const STATES: [&str; 10] = [
+pub const STATES: [&str; 11] = [
     "editor",
+    "layout",
     "main",
     "main-native",
     "children",
@@ -1108,6 +1239,9 @@ pub async fn prepare_state(
                     });
                 }
             })?;
+        }
+        "layout" => {
+            this.update(cx, |view, cx| view.open_layout_window(cx))?;
         }
         "fonts" => {
             this.update(cx, |view, cx| view.open_fonts(cx))?;

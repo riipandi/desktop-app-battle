@@ -68,6 +68,7 @@ actions!(
         ThemeDark,
         ThemeHighContrast,
         OpenEditor,
+        ShowLayout,
     ]
 );
 
@@ -137,6 +138,7 @@ fn table() -> Vec<Entry> {
         entry!("find", "cmd-f", None, Find),
         entry!("toggle_dark_mode", "cmd-k cmd-t", None, ToggleDarkMode),
         entry!("show_fonts", "", None, ShowFonts),
+        entry!("show_layout", "", None, ShowLayout),
         entry!("theme_system", "", None, ThemeSystem),
         entry!("theme_light", "", None, ThemeLight),
         entry!("theme_dark", "", None, ThemeDark),
@@ -329,6 +331,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
                 menu_item(dark_label, ToggleDarkMode),
                 menu_item(dock_label, ToggleHideFromDock),
                 menu_item("Show Fonts Window", ShowFonts),
+                menu_item("Layout Demo", ShowLayout),
                 MenuItem::separator(),
                 menu_item("Zoom In", ZoomIn),
                 menu_item("Zoom Out", ZoomOut),
@@ -455,6 +458,9 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     cx.on_action(move |_: &OpenEditor, cx| {
         on_main(cx, main, |view, _, cx| view.open_editor_window(cx));
         note_recent(cx, "Open Editor");
+    });
+    cx.on_action(move |_: &ShowLayout, cx| {
+        on_main(cx, main, |view, _, cx| view.open_layout_window(cx));
     });
     cx.on_action(move |_: &ShowFonts, cx| {
         on_main(cx, main, |view, _, cx| view.open_fonts(cx));

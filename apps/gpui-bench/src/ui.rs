@@ -129,6 +129,7 @@ pub struct Shared {
     pub fonts_window: Option<WindowId>,
     pub about_window: Option<WindowId>,
     pub editor_window: Option<WindowId>,
+    pub layout_window: Option<WindowId>,
     pub next_child: usize,
     pub tray_clicks: u32,
 }
@@ -155,6 +156,9 @@ pub enum Banner {
     Database,
 }
 
+/// `(from, to, steps, next step)` of a running `resize`.
+pub type WindowResizeState = ((f32, f32), (f32, f32), usize, usize);
+
 /// How a measured window records frames.
 #[derive(Clone, Copy, PartialEq)]
 pub enum RecordMode {
@@ -174,6 +178,13 @@ pub enum RecordMode {
     /// Redraw at every vsync while the code editor scrolls by wall-clock time
     /// (`editor-scroll`).
     EditorScroll,
+    /// Redraw at every vsync while the window is resized one step per frame from `from` to
+    /// `to` and back (`resize`).
+    WindowResize {
+        from: (f32, f32),
+        to: (f32, f32),
+        steps: usize,
+    },
     /// Do not force anything; count the frames the app draws by itself (`idle`).
     Passive,
 }
@@ -263,6 +274,8 @@ pub struct MainView {
     pub(crate) recording: bool,
     pub(crate) scroll_started: Option<Instant>,
     pub(crate) editor_scroll_started: Option<Instant>,
+    /// `(from, to, steps, next step)` of a running `resize`.
+    pub(crate) window_resize: Option<WindowResizeState>,
     pub(crate) resize_anim: Option<ResizeAnim>,
     pub(crate) startup_task: Option<Task<()>>,
     pub(crate) router: Router,
@@ -270,6 +283,8 @@ pub struct MainView {
     pub(crate) settings_page: Option<Entity<crate::routes::SettingsView>>,
     pub(crate) item: Option<ItemPage>,
     pub(crate) item_task: Option<Task<()>>,
+    /// The 5,000-node tree shown instead of the page (`layout-stress`).
+    pub(crate) stress: Option<crate::layout_demo::Stress>,
     pub(crate) editor_panel: Option<Entity<crate::editor::EditorPanel>>,
     /// Tab the Editor route opens with.
     pub(crate) editor_tab: crate::editor::Kind,
@@ -340,6 +355,7 @@ impl MainView {
             recording: false,
             scroll_started: None,
             editor_scroll_started: None,
+            window_resize: None,
             resize_anim: None,
             startup_task: None,
             router: Router::new(start_route),
@@ -347,6 +363,7 @@ impl MainView {
             settings_page: None,
             item: None,
             item_task: None,
+            stress: None,
             editor_panel: None,
             editor_tab: crate::editor::Kind::Plain,
             selected: None,
@@ -496,6 +513,43 @@ impl MainView {
         }
     }
 
+    /// View > Layout Demo (one instance).
+    pub fn open_layout_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.shared.read(cx).layout_window
+            && let Some(existing) = cx.windows().into_iter().find(|w| w.window_id() == id)
+        {
+            existing
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+            return;
+        }
+        let bounds = Bounds::centered(None, size(px(820.), px(620.)), cx);
+        let handle = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Layout Demo".into()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(px(480.), px(360.))),
+                ..Default::default()
+            },
+            |window, cx| {
+                platform::announce_window(window, "layout");
+                cx.new(|cx| {
+                    cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                        .detach();
+                    crate::layout_demo::LayoutView::new()
+                })
+            },
+        );
+        if let Ok(handle) = handle {
+            self.shared.update(cx, |shared, _| {
+                shared.layout_window = Some(handle.window_id());
+            });
+        }
+    }
+
     /// File > Open Editor: the editor in its own window (one instance; a second request
     /// brings it to the front).
     pub fn open_editor_window(&mut self, cx: &mut Context<Self>) {
@@ -590,6 +644,10 @@ impl MainView {
         self.recording = true;
         self.scroll_started = matches!(mode, RecordMode::Scroll).then(Instant::now);
         self.editor_scroll_started = matches!(mode, RecordMode::EditorScroll).then(Instant::now);
+        self.window_resize = match mode {
+            RecordMode::WindowResize { from, to, steps } => Some((from, to, steps, 0)),
+            _ => None,
+        };
         self.resize_anim = match mode {
             RecordMode::Resize {
                 column,
@@ -629,6 +687,22 @@ impl MainView {
             let elapsed = now.duration_since(started).as_secs_f64();
             let row = (elapsed * SCROLL_ROWS_PER_SECOND) as usize % self.rows.len().max(1);
             self.scroll.scroll_to_item(row, ScrollStrategy::Top);
+        }
+        if let Some((from, to, steps, step)) = self.window_resize
+            && step <= 2 * steps
+        {
+            // Out and back: step 0 is `from`, `steps` is `to`, `2 * steps` is `from` again.
+            let t = if step <= steps {
+                step
+            } else {
+                2 * steps - step
+            } as f32
+                / steps as f32;
+            window.resize(size(
+                px(from.0 + (to.0 - from.0) * t),
+                px(from.1 + (to.1 - from.1) * t),
+            ));
+            self.window_resize = Some((from, to, steps, step + 1));
         }
         if let Some(started) = self.editor_scroll_started
             && let Some(editor) = self
@@ -1268,7 +1342,10 @@ impl MainView {
 
         let titlebar = self.render_titlebar(theme, zoom);
         let sidebar = self.render_sidebar(theme, cx);
-        let content = self.render_route(theme, &query, cx);
+        let content = match &self.stress {
+            Some(stress) => stress.render(theme),
+            None => self.render_route(theme, &query, cx),
+        };
         let context_menu = self.render_context_menu(theme, cx);
         crate::routes::on_navigation_buttons(div().id("main-root"), cx)
             .track_focus(&self.root_focus)
@@ -1596,6 +1673,9 @@ pub fn open_main_window(
             }
             if shared.editor_window.is_some_and(|id| !open.contains(&id)) {
                 shared.editor_window = None;
+            }
+            if shared.layout_window.is_some_and(|id| !open.contains(&id)) {
+                shared.layout_window = None;
             }
             cx.notify();
         });

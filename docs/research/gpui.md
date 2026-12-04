@@ -1055,6 +1055,33 @@ input-method calls (a composition test sends them).
   25.5 ms, p99 28.1 ms; keystrokes into the search box through the input-method path: p50 25.5 ms,
   p99 28.1 ms.
 
+## Layout system
+
+Verdict: **flexbox (Taffy) with a basic grid; no text direction, no incremental layout**. Verified
+by a unit test of the tree builder, a headless test of the window action, screenshots (light and
+dark), and the `layout-stress` and `resize` scenarios. The right-to-left toggle was not
+screenshotted.
+
+- Layout demo window (View > Layout Demo, `layout_demo.rs`): nested flex rows and columns, a
+  4-track grid whose items span 1, 2 and 1 tracks (the closest thing to `1fr 2fr 1fr`: 0.2.2 has
+  `grid_cols(n)` and `col_span`, no track templates), a wrapping paragraph in a box with `min_w` and
+  `max_w`, an absolutely positioned overlay badge, and a Right to Left toggle. The toggle mirrors by
+  hand: `flex_row_reverse` on rows, right-aligned text, the badge moves to the other corner
+  (KI-068). Text itself is shaped bidirectionally by CoreText.
+- `layout-stress`: the main window shows a tree of exactly 5,000 divs (cells of a column and a row
+  with four leaves, in 4-column grids). GPUI rebuilds the tree and lays it out on every frame, so
+  the numbers come from a wrapper `Element` that timestamps `request_layout` and `prepaint` of the
+  tree (the layout computation runs between them) plus the time `render` takes to build it:
+  `*_layout_ms` is build plus that span, `*_visible_ms` runs to the presented frame. Single run
+  (busy machine, 60 Hz): first 72.2 ms (87.3 visible), after a window resize 46.7 ms (38.8 visible),
+  after one leaf changed 33.7 ms (40.3 visible), 62 of 63 frames dropped while the tree was on
+  screen. The three costs are close because nothing is reused between frames; the first includes
+  cold caches. Not benchmark results.
+- `resize`: `Window::resize` is called once per frame, 60 steps from 800x600 to 1600x1000 and 60
+  back, with the main window redrawing at every vsync: 160 frames, p50 16.67 ms, p99 17.37 ms, 0
+  dropped (single run). Blank or stretched frames were not counted (`artifacts` is `null`); that
+  needs a screen recording.
+
 ## Hot reload
 
 Verdict: no working hot reload (see the result at the end of this section). GPUI 0.2.2 has no hot
@@ -1101,6 +1128,7 @@ stopwatch was used.
 | Routing                                                                | No router; nothing to copy from `examples/`. Looked for a swipe event and found `swipeWithEvent:` mapped to `MouseButton::Navigate` in `events.rs`, which made the gesture free.                                                                                                                                                         | Hand-built router and sidebar, about 570 lines with tests. About 1.5 hours including the toolbar wrap and the test coordinates it broke.                                                                             |
 | Theme choice, accent, theme file                                       | No theme API. `NSColor.controlAccentColor` through `msg_send!` needed `getRed:green:blue:alpha:` with `&mut f64`, which worked first time; `notify` 9 needed no changes from 8's API. A theme switch measured over six windows needed `window.window_handle()` and per-handle `update`, since nested updates of the active window error. | About 2 hours including the scenario and the menu check prefixes.                                                                                                                                                    |
 | Editor, syntax highlighting, input method                              | No text widget to copy: `examples/input.rs` is single-line. `Window::dispatch_event` is `pub` but returns a private type, so `error: type `gpui::window::DispatchEventResult` is private` at the call (even with `let _ =`). Row clicks for `input-latency` needed an `NSEvent` posted through `objc2`.                                  | About 4 hours for the buffer, the view, the input handler, syntect, tests and the scenarios; the clicks 20 minutes. The first run of the editor drew correctly, which the compiler errors before it did not predict. |
+| Layout demo, stress tree, resize                                       | No way to time layout from the app: frame times hide it at 60 Hz. A wrapper `Element` between `request_layout` and `prepaint` works because layout is computed in between. `grid_cols` takes a count only.                                                                                                                               | About 1 hour including the scenarios.                                                                                                                                                                                |
 
 Scores and proxies (to be finalized with the other apps):
 

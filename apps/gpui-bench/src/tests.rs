@@ -809,3 +809,14 @@ fn ui_open_editor_action_opens_one_editor_window(cx: &mut TestAppContext) {
     }
     assert_eq!(visual.windows().len(), 2, "one editor window, not three");
 }
+
+#[gpui::test]
+fn ui_layout_demo_action_opens_one_window(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    for _ in 0..3 {
+        visual.dispatch_action(actions::ShowLayout);
+        visual.run_until_parked();
+    }
+    assert_eq!(visual.windows().len(), 2, "one layout window, not three");
+}
