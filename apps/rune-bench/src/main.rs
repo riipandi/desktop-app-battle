@@ -68,6 +68,8 @@ struct Cli {
     config: Config,
     exit_after_first_frame: bool,
     scenario: Option<Scenario>,
+    /// `--scenario=update-install`: windowless, handled in `main` before the event loop starts.
+    update_install: bool,
     embedded_fonts: bool,
     /// `--dev-open-windows`: debugging aid, opens a child and the Fonts window after the first
     /// frame and keeps running (used for screenshots).
@@ -82,6 +84,7 @@ fn parse_cli() -> Result<Cli, String> {
         config: Config::default(),
         exit_after_first_frame: false,
         scenario: None,
+        update_install: false,
         embedded_fonts: true,
         dev_open_windows: false,
         state: None,
@@ -141,12 +144,13 @@ fn parse_cli() -> Result<Cli, String> {
             "--dev-open-windows" => cli.dev_open_windows = true,
             "--native-titlebar" => cli.config.native_titlebar = true,
             "--tray-only" => cli.config.tray_only = true,
+            "--scenario" if value.as_deref() == Some("update-install") => cli.update_install = true,
             "--scenario" => {
                 let name = need(value)?;
                 cli.scenario = Some(Scenario::parse(&name).ok_or_else(|| {
                     format!(
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
-                         db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
+                         db-write, http-load, http-concurrent, http-slow, update-check, update-install, table-sort, table-resize, tray-anim, routes, theme-switch, \
                          textarea-type, editor-open, editor-type, editor-scroll, input-latency, \
                          layout-stress, resize, images, panic-bg, sidebar-toggle, csv-load, csv-sort, \
                          md-load, md-scroll, file-watch, chart-stream, chart-interact, term-flood, term-echo, term-resize, webview)"
@@ -239,6 +243,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if cli.update_install {
+        let (Some(url), pubkey) = (&cli.config.update_url, &cli.config.update_pubkey) else {
+            eprintln!("rune-bench: update-install needs --update-url=<manifest url>");
+            return ExitCode::from(2);
+        };
+        return ExitCode::from(update::install_scenario(url, pubkey) as u8);
+    }
     let config = Arc::new(cli.config);
     let (exit_after, scenario) = (cli.exit_after_first_frame, cli.scenario);
     // Only the real app is a single instance: a second launch hands its links (`battle://...`) to

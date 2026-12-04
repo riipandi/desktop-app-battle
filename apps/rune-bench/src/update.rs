@@ -102,6 +102,114 @@ pub fn download_verify_install(update: &Update, install: bool) -> Result<f64, St
     Ok(verified_ms)
 }
 
+/// `--scenario=update-install` (docs/scenario-schema.md): check, download + verify, install over
+/// the running bundle, print one JSON line, relaunch with `--exit-after-first-frame`. Needs no
+/// window. Returns the process exit status.
+#[cfg(feature = "updater")]
+pub fn install_scenario(url: &str, pubkey: &str) -> i32 {
+    use cargo_packager_updater::Error;
+    use serde_json::{Value, json};
+    let relaunch_exe = std::env::current_exe();
+    let mut f = serde_json::Map::new();
+    let (mut download_ms, mut install_ms): (Option<f64>, Option<f64>) = (None, None);
+    let (mut signature_valid, mut installed): (Option<bool>, bool) = (None, false);
+    let mut note = "no window: the scenario opens none, frame fields are null".to_string();
+    let mut failed = false;
+    let outcome = check(url, pubkey, false);
+    match (outcome.error, outcome.update) {
+        (Some(e), _) => {
+            failed = true;
+            note = format!("{note}; check failed: {e}");
+        }
+        (None, None) => note = format!("{note}; nothing newer than the running version"),
+        (None, Some(update)) => {
+            let started = Instant::now();
+            match update.download() {
+                Ok(bytes) => {
+                    download_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
+                    signature_valid = Some(true);
+                    let started = Instant::now();
+                    match update.install(bytes) {
+                        Ok(()) => {
+                            install_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
+                            installed = true;
+                        }
+                        Err(e) => {
+                            failed = true;
+                            note = format!("{note}; install failed: {e}");
+                        }
+                    }
+                }
+                Err(e @ (Error::Minisign(_) | Error::Base64(_) | Error::SignatureUtf8(_))) => {
+                    signature_valid = Some(false);
+                    note = format!("{note}; signature rejected: {e}");
+                }
+                Err(e) => {
+                    failed = true;
+                    note = format!("{note}; download failed: {e}");
+                }
+            }
+        }
+    }
+    for name in [
+        "first_frame_ms",
+        "cpu_percent",
+        "window_ms",
+        "frames",
+        "frame_ms_p50",
+        "frame_ms_p95",
+        "frame_ms_p99",
+        "frame_ms_max",
+        "dropped_frames",
+        "refresh_hz",
+    ] {
+        f.insert(name.into(), Value::Null);
+    }
+    let round = |v: Option<f64>| v.map(|v| (v * 100.0).round() / 100.0);
+    f.insert("key".into(), json!("rune"));
+    f.insert("scenario".into(), json!("update-install"));
+    f.insert("schema".into(), json!(crate::bench::SCHEMA));
+    f.insert("rss_bytes".into(), json!(crate::bench::rss_bytes()));
+    f.insert("download_ms".into(), json!(round(download_ms)));
+    f.insert("install_ms".into(), json!(round(install_ms)));
+    f.insert("signature_valid".into(), json!(signature_valid));
+    f.insert("installed".into(), json!(installed));
+    f.insert("notes".into(), json!(note));
+    {
+        use std::io::Write;
+        println!("{}", Value::Object(f));
+        let _ = std::io::stdout().flush();
+    }
+    if installed {
+        // Same path as before the install; the child is not waited for (no `open`: stdout stays capturable).
+        let log = std::env::var_os("BATTLE_RELAUNCH_LOG").and_then(|p| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)
+                .ok()
+        });
+        let spawned = relaunch_exe.and_then(|exe| {
+            std::process::Command::new(exe)
+                .arg("--exit-after-first-frame")
+                .stdin(std::process::Stdio::null())
+                .stdout(log.map_or_else(std::process::Stdio::null, Into::into))
+                .spawn()
+        });
+        if let Err(e) = spawned {
+            eprintln!("rune-bench: relaunch failed: {e}");
+            return 1;
+        }
+    }
+    i32::from(failed)
+}
+
+#[cfg(not(feature = "updater"))]
+pub fn install_scenario(_url: &str, _pubkey: &str) -> i32 {
+    eprintln!("rune-bench: built without the `updater` feature");
+    1
+}
+
 #[cfg(not(feature = "updater"))]
 pub fn check(_url: &str, _pubkey: &str, _verify_payload: bool) -> Outcome {
     Outcome {
