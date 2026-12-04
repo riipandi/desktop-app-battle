@@ -1478,8 +1478,9 @@ history; the other agents were compiling at the same time on this machine.
     `cargo test` passed all 28. Two things only a screenshot showed: `--route=/item/3` never
     loaded the row (the load ran on navigation, not at start), and a button in a column
     stretched to the full width (wrap it in a `row()`).
-  - A failed first `bench-scenario.sh rune routes` run (status 1, empty stderr) did not repeat
-    in a second run or by hand; cause unknown.
+  - A failed first `bench-scenario.sh rune routes` run (status 1, empty stderr) did not repeat in a
+    second run or by hand. Later found to be the 90 s scenario timeout while another window covered
+    Rune's (a covered window draws nothing, KI-074); `fail()` now prints the reason on stderr.
   - AI-assistant fit: 0 invented APIs; all calls were read from source first.
 - **Themes (batch B, item 17).**
   - Looking for a theme system (about 10 min): none for apps; `Kit` is the token schema of
@@ -1581,9 +1582,24 @@ history; the other agents were compiling at the same time on this machine.
 
 ## Next steps
 
-Batch B stopped after routing (time limit). Resume at item 2 (Themes): `theme.rs` returns
-`&'static Tokens` for light and dark only; `--theme-file` needs tokens that can be replaced at
-runtime (a lock or an `Arc` in `State`), a View > Theme radio group in `menu_items`, `Cx::accent`
-and `Cx::system_increased_contrast` for the system settings, and a file watcher (`notify`).
-Items 3 to 8 are untouched; `rune-kit` already ships `CodeEditor` (with 80 lexers behind its
-`syntax` feature), `TextArea`, `Markdown`, `LineChart` and `BarChart` to check before hand-building.
+Batch B is done for Rune (routing, themes, editor, layout, images, accessibility, IME, clipboard and
+drag and drop, dialogs, notifications, crash handling, the collapsible sidebar and scroll bars; see
+the ledger for each cell and the KI numbers behind the `partial` ones). What is left:
+
+- Batch C (items 9 to 13, 16, 18, 19 and the micro-animations of item 12). Rune-kit already ships
+  `Markdown` (the `markdown` feature adds `pulldown-cmark`), `LineChart` and `BarChart`, and a
+  `Table` for the CSV view; check them before hand-building. The theme files now carry `motion`
+  tokens that `theme.rs` does not read yet (`parse` ignores unknown keys; the sidebar's 200 ms
+  curve is a constant in `sidebar.rs`). Scroll bars on the Markdown, CSV and terminal views
+  belong with those items (`theme::scrollbar`).
+- Things that need a person or a bundle: KI-073 (live accent and Increase Contrast), KI-093
+  (VoiceOver, a real input source), KI-097 (native Delete Row alert, Finder drags, a notification
+  with its Show button), KI-101 (sidebar drag with a mouse, Reduce Motion), KI-104 ("Show scroll
+  bars" settings).
+- Open performance finding: `CodeEditor` edits at 10,000 lines cost 0.4 to 1.4 s per frame
+  (KI-084). Worth a profile (gutter, styled text layout or highlight) before the full benchmark.
+- Measurement hygiene: run scenarios with the window uncovered (KI-074); a covered Rune window does
+  not draw, so a scenario waits for frames that never come. The first failed `routes` run noted
+  under Routing was this (exit 1 with nothing on stderr), and `fail()` now says why.
+- Shared-crate versions: Rune uses `notify` 9 (as gpui); cpui uses 8. Align before the report
+  compares crate counts.
