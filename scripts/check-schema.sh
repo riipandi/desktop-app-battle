@@ -18,7 +18,7 @@ bench-scenario.sh (the app's JSON under "app") are unwrapped first.
 
 With [scenario], every line must also have that "scenario" value. Without it
 the scenario is read from each line. Scenarios not in the schema table
-(phase 2, tray-anim) are checked for the common fields only.
+(tray-anim and the phase 2 scenarios still missing) are checked for the common fields only.
 
 Prints one message per problem to stderr ("line N: <scenario>: <field>: ...").
 Exit status: 0 all lines valid, 1 invalid lines or no lines, 2 usage error.
@@ -55,7 +55,31 @@ def extra: {
     client: "enum:ureq,native"},
   "http-slow": {delay_ms: "int", fetch_done_ms: "num"},
   "update-check": {check_ms: "num", verify_ms: "num",
-    result: "enum:up_to_date,update_available", signature_valid: "bool"}
+    result: "enum:up_to_date,update_available", signature_valid: "bool"},
+  routes: {routes: "int", passes: "int", cold_visible_ms_each: "numarr",
+    cold_visible_ms_max: "num", warm_visible_ms_p50: "num", warm_visible_ms_p95: "num",
+    warm_visible_ms_max: "num", rss_start_bytes: "int", rss_after_bytes: "int",
+    rss_growth_bytes: "int"},
+  "theme-switch": {windows: "int", switches: "int", switch_visible_ms_p50: "num",
+    switch_visible_ms_max: "num", file_load_ms: "num", file_visible_ms: "num"},
+  "textarea-type": {lines: "int", keystrokes: "int", keys_per_s: "num",
+    key_to_frame_ms_p50: "num", key_to_frame_ms_p95: "num", key_to_frame_ms_p99: "num",
+    key_to_frame_ms_max: "num"},
+  "editor-open": {lines: "int", open_done_ms: "num", open_visible_ms: "num"},
+  "editor-type": {lines: "int", keystrokes: "int", keys_per_s: "num",
+    key_to_frame_ms_p50: "num", key_to_frame_ms_p95: "num", key_to_frame_ms_p99: "num",
+    key_to_frame_ms_max: "num", bulk_delete_visible_ms: "num", bulk_undo_visible_ms: "num"},
+  "editor-scroll": {lines: "int", lines_per_s: "num", duration_s: "num"},
+  "input-latency": {clicks: "int", keystrokes: "int", click_to_frame_ms_p50: "num",
+    click_to_frame_ms_p95: "num", click_to_frame_ms_p99: "num", key_to_frame_ms_p50: "num",
+    key_to_frame_ms_p95: "num", key_to_frame_ms_p99: "num"},
+  "layout-stress": {nodes: "int", first_layout_ms: "num", first_visible_ms: "num",
+    resize_layout_ms: "num", resize_visible_ms: "num", leaf_layout_ms: "num",
+    leaf_visible_ms: "num"},
+  resize: {from: "str", to: "str", steps: "int", artifacts: "int"},
+  images: {images: "int", decode_done_ms: "num", first_visible_ms: "num",
+    rss_before_bytes: "int", rss_after_bytes: "int"},
+  "panic-bg": {panicked: "bool", ui_alive: "bool", error_shown: "bool", error_visible_ms: "num"}
 };
 def ok($t):
   if $t == "num" then type == "number"
