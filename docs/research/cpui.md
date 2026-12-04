@@ -1,0 +1,814 @@
+# CPUI research notes
+
+Researched 2026-12-04. Paths below are relative to the repository root. `vendor/cpui` is a
+shallow clone and is gitignored.
+
+## Summary
+
+- CPUI is a real Rust desktop GUI framework, published on crates.io as `cpui`, so it can be used as
+  a normal library dependency. It is **not** a fork of GPUI and shares no code with it.
+  - GPUI is retained-mode and GPU-rendered. CPUI is **immediate-mode and CPU-rendered**: the
+    interface is rebuilt every frame in `App::ui` and drawn with a software rasteriser
+    (`vendor/cpui/README.md:21,35`, `vendor/cpui/docs/design.md:8-11`).
+  - Windowing is `winit` 0.30, presentation is `softbuffer` or a native layer, and accessibility is
+    `accesskit` (`vendor/cpui/Cargo.toml:21,47,50-51`, `vendor/cpui/crates/cpui/Cargo.toml:21-27`).
+  - The README thanks GPUI as an inspiration only (`vendor/cpui/README.md:145`). The renderer
+    was split out of an earlier project, Winc, from the same authors
+    (`vendor/cpui/NOTICE:5-9`, `vendor/cpui/README.md:159`).
+  - The API shape is closer to egui or SwiftUI than to GPUI.
+- The project is **very young**. The repository was created 2026-11-28 and the first crates.io
+  release was the same day (GitHub API `createdAt`, crates.io API `created_at`). Four releases
+  exist, v0.1.0 to v0.1.3. About 90 commits landed in the week up to 2026-12-04.
+  Expect API churn: 0.x minors may break (`vendor/cpui/docs/versioning.md:8-16`).
+- **Multi-window: yes**, with several native windows sharing one `App`. There is **no OS-level
+  parent/child, modal or owned-window API**. Closing with the parent, and passing state, is done by
+  hand and is easy.
+- **System tray: no.** It is not built in and it is on the roadmap
+  (`vendor/cpui/docs/roadmap.md:51-53`). It has to come from an external crate such as
+  `tray-icon`. The tray-oriented hooks (`run_in_background`, `App::update`, `Waker`) exist **only on
+  `main`, not in crates.io 0.1.3**.
+- **Packaging: no bundler of its own.** It officially documents `cargo-packager` for `.app`, `.dmg`,
+  NSIS `.exe`, WiX `.msi`, `.deb`, AppImage and pacman, with signing and notarization
+  (`vendor/cpui/docs/distribution.md:3-11`).
+- **Background work: no executor and no async runtime.** The pattern is `std::thread` plus a channel
+  plus `Waker::wake()`. A plain rusqlite worker thread fits this directly.
+- **Virtual list: yes**, `ui.list(count).row_height(h).show(|ui, i| ..)`. It builds only visible
+  rows, and the shipped example uses 100,000 rows.
+- **First frame:** no public callback. Use `CPUI_TRACE=1` (prints
+  `cpui: first frame drawn at N ms`), or the first `App::update` call on `main`. See the notes
+  section.
+
+## Version/commit
+
+| Item                       | Value                                                                                                 | Evidence                                           |
+| -------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Repo                       | <https://github.com/DEEIX-AI/cpui>                                                                    | `gh repo view`                                     |
+| Cloned commit (main)       | `f4a1586cfb76d04543f7b0e1c56543852edfc572` (2026-12-04, "feat: follow the system's text size (#134)") | `git -C vendor/cpui rev-parse HEAD`                |
+| Latest release / crates.io | `cpui 0.1.3`, 2026-12-03                                                                              | `gh release list`, <https://crates.io/crates/cpui> |
+| Tag v0.1.3                 | `46909fbde09a492cbeaf75837361cd49ad2d877a`                                                            | `gh api repos/DEEIX-AI/cpui/commits/v0.1.3`        |
+| License                    | Apache-2.0 (the name and logo are trademarked, `vendor/cpui/TRADEMARKS.md:1-11`)                      | `vendor/cpui/LICENSE`                              |
+| MSRV and edition           | Rust 1.89, edition 2024                                                                               | `vendor/cpui/Cargo.toml:8-9`                       |
+| Stars and forks            | 657 and 36 at research time                                                                           | `gh repo view`                                     |
+
+**Pinning caveat.** `main` is not a descendant of the `v0.1.3` tag. `gh api compare` reports
+`diverged`, with `main` 26 commits ahead and 3 behind. The crates.io 0.1.3 source does **not**
+contain `run_in_background`, `App::update`, `AppControl` or `Waker` on `AppControl`. A `grep` of
+`crates/cpui/src/app.rs` at the v0.1.3 tag finds zero matches for `run_in_background`. The
+`CHANGELOG.md` lists "keep apps running without windows" (#130) under `[Unreleased]`
+(`vendor/cpui/CHANGELOG.md:11`). `main` still reports `version = "0.1.3"` in `Cargo.toml`, so a git
+dependency on `main` looks like 0.1.3 while differing from the crates.io 0.1.3.
+
+Recommended pin for the bench app, which needs tray plus hide/show:
+
+```toml
+cpui = { git = "https://github.com/DEEIX-AI/cpui", rev = "f4a1586cfb76d04543f7b0e1c56543852edfc572" }
+```
+
+The workspace members are found by package name from the git checkout. `cpui` has `publish = true`,
+so it resolves as a git dependency (`vendor/cpui/crates/cpui/Cargo.toml:6-9`). Fallback if only
+crates.io is acceptable: `cpui = "=0.1.3"`. Then there is no `update` hook, no `AppControl` and
+no hide/show. The multi-window part is unchanged, because `Ui::open_window` and
+`Window::named` exist at v0.1.3.
+
+Dependency count for the library alone:
+`cargo tree -p cpui --locked --prefix none -e normal | sort -u | wc -l` gives **74** on
+aarch64-apple-darwin, measured inside `vendor/cpui`. This counts lines including `(*)` duplicates
+and includes the workspace crates. The bench app will add `rusqlite` and `tray-icon`, so re-measure
+it there. Features are off by default (`default = []`); `png`, `jpeg`, `word-break` and `i18n` are
+optional (`vendor/cpui/crates/cpui/Cargo.toml:30-44`).
+
+## Multi-window
+
+Verdict: **yes** for multiple windows, **no** for parent/child or modal relationships.
+
+- Open: `Ui::open_window(Window, Options)` while building a frame, or
+  `AppControl::open_window` from `App::update`. It opens the window after the frame, or raises it
+  if already open (`vendor/cpui/crates/cpui/src/window.rs:153-155`,
+  `vendor/cpui/crates/cpui/src/app.rs:217-219`).
+- Identity: `Window::MAIN` and `Window::named(key)`. Any hashable key works, for example
+  `Window::named(("child", n))` for several windows of the same kind
+  (`vendor/cpui/crates/cpui/src/window.rs:98-112`).
+- Options per window: title, `size(w,h)`, `position`, `min_size`, `max_size`, `resizable`,
+  `fullscreen`, `always_on_top`, `decorations`, `transparent`, `click_through`, `focused`,
+  `skip_taskbar`, `integrated_title_bar`, `icon` (`vendor/cpui/crates/cpui/src/app.rs:400-440`).
+  Theme, fonts, keymap and locale are shared, and the per-window values are ignored
+  (`vendor/cpui/crates/cpui/src/window.rs:136-140`).
+- One `App` value serves every window. `App::ui` runs once per window per frame and
+  `ui.window()` says which one. After one window handles input, the other windows are rebuilt, so
+  **passing state between windows is just a field on the app struct**
+  (`vendor/cpui/docs/guide.md:620-624`, `vendor/cpui/crates/cpui/src/app/runner.rs:260-268`).
+- Query and close: `ui.is_window_open(w)`, `ui.close_window()` (closes the window being built),
+  `AppControl::close_window(w)`, `AppControl::windows()`
+  (`vendor/cpui/crates/cpui/src/window.rs:170-189`,
+  `vendor/cpui/crates/cpui/src/app.rs:185,232`).
+- Example: `vendor/cpui/crates/cpui/examples/windows.rs`, run with
+  `cargo run --release -p cpui --example windows`. It opens note windows and a settings window
+  from the main window. It uses `Options::new("Notes").size(420, 320)` and
+  `Window::named(("note", id))`.
+- Mobile: only a single window, and open requests are ignored there
+  (`vendor/cpui/crates/cpui/src/window.rs:139-140`).
+
+Parent/child behaviours against the spec:
+
+| Behaviour                     | Status                                                                                                                                                                                                                                                                                          | Evidence                                                                                  |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Child opened from main window | yes                                                                                                                                                                                                                                                                                             | `windows.rs` example                                                                      |
+| Modal child (blocks parent)   | **no**. I found no modal-window, `set_parent` or owner API; `grep` for `parent`, `owner` and `WindowLevel` in `crates/cpui/src` finds only in-window modal dialogs and the `always_on_top` level. In-window `Dialog`, `Sheet` and `AlertDialog` widgets exist, but they draw inside one window. | `vendor/cpui/crates/cpui/src/app/view.rs:111-117,444-445`, `vendor/cpui/README.md:37`     |
+| Always on top of parent       | partial. `Options::always_on_top(true)` and `Ui::set_always_on_top` keep a window above **all** other windows, not just the parent. Ignored on Wayland, web and mobile.                                                                                                                         | `vendor/cpui/crates/cpui/src/app.rs:628-631`, `vendor/cpui/crates/cpui/src/ui.rs:697-712` |
+| Closes with parent            | **manual**. By default the app quits only when the **last** window closes, and the main window may close before the others. The documented fix is `App::update` (main only): `if !app.windows().contains(&Window::MAIN) { app.quit(); }`                                                        | `vendor/cpui/docs/guide.md:654-656`, `vendor/cpui/crates/cpui/src/app.rs:176-188`         |
+| Passing state                 | yes, shared `App` struct                                                                                                                                                                                                                                                                        | above                                                                                     |
+| Focus and raise               | `ui.focus_window()`, `ui.request_attention(..)`, `ui.set_badge(..)`                                                                                                                                                                                                                             | `vendor/cpui/crates/cpui/src/window.rs:321,344,382`                                       |
+
+Overhead: windows share fonts and the glyph cache, so the extra cost per window is mainly its
+presentation buffers (`vendor/cpui/docs/guide.md:657-658`). On macOS an idle 800x600 window at 2x
+needs about 7.5 MB for one presentation buffer, and presentation buffers are released while a
+window is idle, unfocused or covered (`vendor/cpui/docs/performance.md:50-58`). This is the
+vendor's own number and is **unverified** here.
+
+## System tray
+
+Verdict: **no**, not built in.
+
+- The roadmap lists "native integration as optional crates: system menus, tray icons, global
+  shortcuts, single instance, deep links ..." as planned, not done
+  (`vendor/cpui/docs/roadmap.md:51-53`). `grep -ri tray` over `crates/` and `tools/` finds only
+  doc comments in `crates/cpui/src/app.rs` and an icon name in `cpui-icons`. No `Cargo.toml` in the
+  repo depends on a tray crate.
+- CPUI ships hooks for building a tray app yourself (**main only, not in 0.1.3**):
+  - `cpui::run_in_background(options, app)` starts with no window and keeps running with no window
+    open (`vendor/cpui/crates/cpui/src/app.rs:988-1029`). The cfg excludes Android, iOS and wasm.
+  - `App::update(&mut self, &mut AppControl)` runs at start, on `Waker::wake` and after a window
+    closes, "also with no window open". The docs say: here the app reads what other threads sent
+    it, such as the clicks on a tray icon (`vendor/cpui/crates/cpui/src/app.rs:73-121`). The
+    default `update` quits when no window is open.
+  - `AppControl::open_window(Window::MAIN, ..)` reopens the main window, `close_window` closes it,
+    `quit`, `waker()`, and `reopened()` for a macOS Dock click
+    (`vendor/cpui/crates/cpui/src/app.rs:185-263`).
+  - `vendor/cpui/docs/guide.md:662-722` (section "Without a window") has a full tray-style example
+    (channel plus `Waker`).
+  - `LSUIElement` in the bundle hides the Dock icon (`vendor/cpui/crates/cpui/src/app.rs:994`).
+- **Required external crate: `tray-icon`** (tauri-apps, 0.28.0 on crates.io, with `muda` for
+  menus). Facts from its docs (<https://docs.rs/tray-icon/latest/tray_icon/>):
+  - On macOS an event loop must be running on the main thread, and the icon must be created on that
+    thread after the loop is running. With winit the earliest point is `StartCause::Init`.
+  - On Windows an event loop is needed on the creating thread.
+  - On Linux it needs GTK plus libappindicator or libayatana-appindicator, or the `ksni` backend.
+  - Events come from `TrayIconEvent::set_event_handler` and `MenuEvent::set_event_handler`, to be
+    forwarded to wake the loop.
+  - Whether CPUI's winit loop satisfies this is a **reasoned inference, unverified by running**.
+    `App::update`'s first call happens inside winit `resumed`, so the loop is running and it is on
+    the main thread (`vendor/cpui/crates/cpui/src/app/runner.rs:395-427`). On macOS an
+    `NSStatusItem` should work there. Linux would additionally need a GTK loop, which CPUI does not
+    run, so use the `ksni` backend there. Treat Linux tray support as **unverified**.
+- Show / Hide / dynamic update:
+  - **No public hide or show API for a window.** Searching `crates/cpui/src` for `set_visible`,
+    `hide` and `minimi` finds only internal first-show and double-click handling.
+    `focus_window` restores a minimised window (`vendor/cpui/crates/cpui/src/platform.rs:221-232`).
+  - Workable emulation: Hide means `app.close_window(Window::MAIN)`, and Show means
+    `app.open_window(Window::MAIN, options)`. Application state survives because it lives in
+    the `App` value. Per-window UI state (scroll position, focus) is lost, and the main window is
+    recreated, which costs a window and renderer creation. This only works with `run` replaced by
+    `run_in_background` and an overridden `update`, otherwise the app quits when the last window
+    closes. That is a gap to record, "not faked".
+  - Dynamic icon and menu update are `tray-icon` APIs (`set_icon`, `set_menu`). I did not verify
+    their names, since the docs page did not list them. Check docs.rs for `TrayIcon`.
+
+## Packaging & distribution
+
+Verdict: **external tool, documented, no first-party bundler**.
+
+- "CPUI does not package apps itself." Desktop packaging uses `cargo-packager` (crabnebula-dev)
+  (`vendor/cpui/docs/distribution.md:3-11`). Current `cargo-packager` release is 0.11.8 on
+  crates.io.
+- Formats: `.app` and `.dmg`, NSIS `.exe`, WiX `.msi`, `.deb`, AppImage, pacman
+  (`vendor/cpui/docs/distribution.md:7-11,159,206-212,238-242`).
+- Config: `[package.metadata.packager]` in `Cargo.toml` with `product-name`, `identifier`,
+  `description`, `icons`, `before-packaging-command`, plus `[...macos] minimum-system-version`
+  (`vendor/cpui/docs/distribution.md:92-155`). Command:
+  `cargo packager --release --formats app,dmg` (`vendor/cpui/docs/distribution.md:138-147`).
+- Vendor-reported sizes for the `dirsize` sample: `.app` 2.2 MB and `.dmg` 1.2 MB
+  (`vendor/cpui/docs/distribution.md:146-148`). **Unverified**, measure in the bench.
+- Signing and notarization on macOS: `signing-identity` in config, plus `APPLE_KEYCHAIN_PROFILE`, or
+  `APPLE_API_KEY`/`APPLE_API_ISSUER`/`APPLE_API_KEY_PATH`, or
+  `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID`. cargo-packager signs with the hardened runtime,
+  notarizes and staples (`vendor/cpui/docs/distribution.md:171-204`). Windows signing uses
+  `certificate-thumbprint` or `sign-command` (`vendor/cpui/docs/distribution.md:212-236`).
+- Icons: the app icon (`.icns`, `.ico`, PNG sizes) goes in the packager config, and the window icon
+  uses `Options::icon(Bitmap)` with the `png` feature (`vendor/cpui/docs/distribution.md:58-90`).
+- Auto-update: CPUI has none. It points to `cargo-packager-updater`
+  (`vendor/cpui/docs/distribution.md:668-669`).
+- Flatpak: not mentioned, so **no**.
+- Windows no-console flag: `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`
+  (`vendor/cpui/docs/distribution.md:34-56`).
+- Mobile has Xcode (XcodeGen) and Gradle templates in `tools/mobile-gallery`
+  (`vendor/cpui/docs/distribution.md:292-300`). Mobile is out of scope here.
+- Linux glibc floor is 2.28 and builds should happen on an old distro
+  (`vendor/cpui/docs/distribution.md:265-290`).
+- The vendor's own recommended release profile is `lto = "fat"`, `panic = "abort"`, `opt-level = 2`
+  (`vendor/cpui/Cargo.toml:97-102`). The bench must use the shared profile from AGENTS.md instead
+  (thin LTO, `opt-level = 3`).
+
+## Platform support
+
+| Platform           | Status                                                    | Evidence                                                                                          |
+| ------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| macOS 13+          | Verified (vendor claim); primary target here              | `vendor/cpui/README.md:125-135`                                                                   |
+| Windows 10+        | Verified (vendor claim)                                   | same                                                                                              |
+| Linux glibc 2.28+  | Verified (vendor claim). X11 and Wayland both handled     | `vendor/cpui/docs/distribution.md:243-263`, `vendor/cpui/crates/cpui/src/platform/linux.rs:28-32` |
+| iOS 16 / Android 8 | Experimental, simulator and emulator only                 | `vendor/cpui/docs/roadmap.md:7-17`                                                                |
+| Web                | Compiles to wasm for the site, **not a supported target** | `vendor/cpui/docs/design.md:30-32`                                                                |
+
+- Several features are limited on Wayland: `always_on_top` and window positioning are ignored
+  (`vendor/cpui/crates/cpui/src/window.rs:229`, `vendor/cpui/crates/cpui/src/app.rs:617`).
+- Linux dialogs need `zenity` or `kdialog`. Fonts are loaded through fontconfig
+  (`vendor/cpui/docs/distribution.md:243-263`).
+- On macOS the renderer uses native Apple code (display link, IOSurface, objc2)
+  (`vendor/cpui/crates/cpui/src/platform/apple.rs:1-30`). Windows and Linux use `softbuffer`
+  (`vendor/cpui/Cargo.toml:47`, `vendor/cpui/docs/design.md:91`).
+- I only read the source for non-macOS platforms. Nothing was run in this research.
+
+## Maturity
+
+- License: Apache-2.0. The name and logo are trademarked, so a fork must be renamed.
+- Age and activity: created 2026-11-28, 4 releases in 6 days, 30+ commits per busy day (GitHub API).
+  Contributors: chenyme (59 commits), CPU-JIA (19), a few others. About 34 open issues.
+  Essentially two active authors, a bus-factor risk.
+- Release process: every merge into `main` creates a tag and a draft release
+  (`vendor/cpui/.github/workflows/release.yml:1-9`), and publishing the draft uploads to crates.io.
+- Versioning policy is documented (0.minor may break, `vendor/cpui/docs/versioning.md`).
+  Sources of friction are unreleased main features, as noted above.
+- Docs: a good set of guides (`vendor/cpui/docs/*.md`, mirrored at <https://cpui.io>), and doc tests
+  for every guide (`vendor/cpui/crates/cpui/src/lib.rs:55-110`). Public items require docs
+  (`vendor/cpui/Cargo.toml:73-75`, workspace lint `missing_docs = "warn"`). Chinese translations
+  exist.
+- Examples: `hello`, `gallery`, `catalog`, `list`, `canvas`, `icons`, `theme`, `windows`, `overlay`,
+  `i18n` in `vendor/cpui/crates/cpui/examples/`.
+- Widgets: 40+, including table, tree, virtual list, select, dialogs and menu bar
+  (`vendor/cpui/README.md:37,55-75`).
+- crates.io: `cpui` 0.1.3 and `cpui-render`, `cpui-icons`, `cpui-notify` (same version). About 380
+  downloads in total at research time.
+- Vendor performance claims (27 MB idle, 0.2 ms per frame for a 100k-row list) come from the
+  vendor's own M4 Pro run (`vendor/cpui/docs/performance.md:3-5,16-31`). The comparison tables
+  against iced, Slint, egui, Rune and GPUI are not reproducible from the repo. They are
+  **unverified** and will be re-measured in this bench.
+- Text rendering is custom. CJK support is a stated strength, but IME on Linux and other edge
+  areas are unverified.
+- No text selection or rich editing guarantees were checked.
+
+## Notes for the bench app
+
+### Dependency block
+
+```toml
+[dependencies]
+cpui = { git = "https://github.com/DEEIX-AI/cpui", rev = "f4a1586cfb76d04543f7b0e1c56543852edfc572" }
+rusqlite = { version = "=0.43.0", features = ["bundled"] }  # pin per AGENTS.md; 0.43.0 is crates.io max_stable at research time
+tray-icon = "0.28"      # external, needed for the tray; verify the exact version at build time
+# image decoding for the tray icon: use the `png` crate, or tray_icon::Icon::from_rgba
+```
+
+Rust is 1.89 or newer (edition 2024). A macOS app bundle is only needed for `cpui-notify`, which is
+not used here.
+
+### App skeleton (main-only API)
+
+```rust
+use cpui::{App, AppControl, Options, Ui, Window};
+
+impl App for Bench {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.drain_channel();                       // try_recv on the mpsc Receiver
+        if ui.window() == Window::MAIN { self.main_ui(ui) } else { self.child_ui(ui) }
+    }
+    fn update(&mut self, app: &mut AppControl<'_>) { /* tray messages, first-frame mark, quit-with-parent */ }
+}
+fn main() -> Result<(), cpui::Error> {
+    cpui::run(Options::new("bench").size(1024, 768), Bench::new())   // run_in_background if tray hide must keep the app alive
+}
+```
+
+### Child windows (up to 5)
+
+- Button: `ui.button("Open child").clicked()` then
+  `ui.open_window(Window::named(("child", n)), Options::new("Child").size(400, 300))`. Track `n`
+  in the app struct and stop at 5.
+- Child body: `if ui.window() != Window::MAIN { ... ui.close_window() }`.
+- Closes with parent: in `App::update`, `if !app.windows().contains(&Window::MAIN) { app.quit(); }`.
+  This fires after the main window closes (`vendor/cpui/crates/cpui/src/app.rs:176-188`).
+- Optional "on top": `.always_on_top(true)` on the child's `Options`. It is global, not
+  parent-relative. Record modal as "no".
+- The multiwindow scenario can call `app.open_window(...)` five times from `update`, or from `ui`
+  on a timer driven by `ui.request_repaint()`.
+
+### 10,000-row list
+
+```rust
+ui.list(self.rows.len()).row_height(24).fill().show(|ui, i| {
+    let r = &self.rows[i];
+    ui.text(format_args!("{} {}", r.id, r.name));
+});
+```
+
+- Needs a fixed row height. Only visible rows plus about one screen on each side are built
+  (`vendor/cpui/crates/cpui/src/ui/list.rs:19-36,105-115`).
+- Programmatic scroll for the scenario:
+  `let list = ui.list(..).show(..); ui.scroll_to_row(&list, row);`
+  (`vendor/cpui/crates/cpui/src/ui/list.rs:135`).
+- Keep the redraw loop alive with `ui.request_repaint()`, which redraws at the display refresh
+  rate (`vendor/cpui/crates/cpui/src/ui.rs:845`).
+- Row content must be cheap (short strings). `format_args!` avoids allocation.
+- Reference: `vendor/cpui/crates/cpui/examples/list.rs` (100,000 rows).
+
+### Background work and SQLite
+
+- No built-in executor or async runtime (`vendor/cpui/docs/guide.md:380-383`). The documented
+  pattern is **thread plus `std::sync::mpsc` plus `Waker`** (`vendor/cpui/docs/guide.md:380-425`).
+  Get the waker with `ui.waker()` or `app.waker()`, which is `Send + Sync + Clone`
+  (`vendor/cpui/crates/cpui/src/app.rs:292-327`).
+- Pattern for the bench: open `rusqlite::Connection` on a `std::thread::spawn`ed worker (or one
+  long-lived worker with a command channel), send `Vec<Row>` batches over an `mpsc::Sender`,
+  call `waker.wake()` after each batch. The app drains `Receiver::try_iter()` at the top of `ui`
+  or in `update`. `wake()` runs `update` and then redraws every window
+  (`vendor/cpui/crates/cpui/src/app/runner.rs:360-364`).
+- For streaming "first rows visible", send the first chunk (for example 200 rows) early, then the
+  rest, and call `wake()` for each.
+- Search: send the query string to the worker on every `text_input(..).changed()`. Drop stale
+  results by tagging requests with a sequence number. Time from keystroke to list update is
+  `Instant` at `changed()` until the batch is applied.
+- Write: "Insert 10k" spawns a thread with one transaction, then wakes the UI.
+- Loading state: `ui.button("Load").loading(bool)` exists (used in the guide example).
+- Do not do blocking I/O inside `ui` or `update`: they run on the main thread, which is the draw
+  thread.
+- Rendering uses its own helper threads for pixel work
+  (`vendor/cpui/crates/cpui-render/src/parallel.rs:1-20`). This may add CPU load during stress runs.
+
+### Cold start / first frame
+
+- CPUI exposes **no first-frame callback**. Options, best first:
+  1. `App::update` first call (main only). The startup `update` runs at the end of
+     `resumed`, after `create()` has already drawn the first frame and called `set_visible(true)`
+     on macOS and Windows (`DRAW_ON_CREATE`, `vendor/cpui/crates/cpui/src/platform.rs:442-445`,
+     `vendor/cpui/crates/cpui/src/app/runner.rs:232-237,395-427`,
+     `vendor/cpui/crates/cpui/src/app/view.rs:419-427`). Record
+     `Instant::now() - process_start` there, print `FIRST_FRAME_MS=..`, then `app.quit()`.
+     On Linux the first frame is drawn on a later redraw request, so this proxy is early there
+     (unverified).
+  2. `CPUI_TRACE=1` prints `cpui: first frame drawn at N ms` and `cpui: window shown at N ms`
+     to stderr, measured from `Runner::new`, so after process start and runtime init
+     (`vendor/cpui/crates/cpui/src/app/view.rs:122-135,395-427`,
+     `vendor/cpui/crates/cpui/src/app/runner.rs:81-83`). The vendor's own benchmark parses
+     `cpui: window shown at` (`vendor/cpui/tools/cpui-bench/src/main.rs:484-486`). The log format is
+     explicitly **not covered by semver** (`vendor/cpui/docs/versioning.md:37`).
+  3. `hyperfine` over `--exit-after-first-frame` (wall time from process start). Start the clock
+     with `std::time::Instant` at the top of `main`, and say so in the report, because it
+     excludes dynamic linking and `exec`.
+  - First call of `App::ui` happens before the frame is drawn and presented, so it
+    underestimates.
+- State clearly in the results that each framework's "first frame" is defined differently.
+
+### Frame-time measurement
+
+- There is no per-frame timing callback in a real window. `FrameOutput` has `drawn`, `damaged` and
+  `repaint` but no duration (`vendor/cpui/crates/cpui/src/context.rs:150-162`).
+- Use `Instant` deltas between successive `App::ui` calls on `Window::MAIN` while
+  `ui.request_repaint()` drives continuous redraw. `ui` can run more than once per frame
+  ("a frame is rebuilt until it settles", `vendor/cpui/docs/design.md:55-57`), so count one sample
+  per tick. The sample excludes the present step, so note it as a limitation.
+- Alternatively, CPUI's host layer (`Context`, `Offscreen`) can time frames headlessly
+  (`vendor/cpui/crates/cpui/src/lib.rs:41-46`). That is what the vendor's `cpui-bench` does, so it
+  would not be comparable to windowed numbers from the other two frameworks.
+- Dropped-frame accounting is not available. Estimate from deltas above 1.5x the refresh interval.
+- An idle window draws nothing (0 frames in 5 s per vendor, `vendor/cpui/docs/performance.md:38`).
+  This matters for the idle CPU metric, so do not call `request_repaint` during the idle scenario.
+
+### Pitfalls
+
+1. **Version drift**: git `main` is not crates.io 0.1.3. Pin the rev exactly and record it in the
+   report. Rebuilding against a later `main` may break the API.
+2. `update`, `run_in_background` and `AppControl` do not exist on crates.io 0.1.3.
+3. No tray, no hide or show, no modal, and no parent relation. Record these as gaps and do not
+   fake them. Closest approximations: external `tray-icon`, Hide as close of the main window
+   (needs `run_in_background`), `always_on_top` as a global flag.
+4. `App::ui` runs for **every** window. Anything that mutates shared state per frame (draining the
+   channel, incrementing counters, timing) must be idempotent or guarded by
+   `ui.window() == Window::MAIN`.
+5. Child window UI state is keyed by `Window`. Reopening a closed window starts with fresh scroll
+   and focus state.
+6. The list needs a uniform row height. The 100k-row list is virtual, but data must be in memory
+   (`Vec`). For 100,000 rows from SQLite hold them in a `Vec<Row>` in the app state.
+7. `Options::keymap` is only used for the main window
+   (`vendor/cpui/crates/cpui/src/app.rs:440-441`).
+8. macOS: `cpui-notify` and some features need an app bundle. A bare binary is fine for the
+   benchmarks.
+9. CPU rendering is cheap at 1024x768 but redraws scale with window area. Pointer movement keeps
+   the window redrawing and holds extra buffers (about 43 MB peak vs 27 MB idle per vendor,
+   `vendor/cpui/docs/performance.md:56-58`). Keep the mouse still during the idle runs.
+10. The vendor release profile uses `panic = "abort"` and fat LTO. The shared bench profile does
+    not, so binary size will differ from the vendor numbers.
+11. The vendor claims verified platform status; every runtime claim above that I did not run is
+    marked unverified. Nothing in `vendor/cpui` was built or executed (only `cargo tree`, which
+    reads metadata).
+
+## Bench app implementation
+
+Built 2026-12-04 in `apps/cpui-bench` on cpui `f4a1586cfb76d04543f7b0e1c56543852edfc572`. Every
+dependency is pinned with `=x.y.z`; `Cargo.lock` is committed. Numbers below come from one noisy
+laptop session (other agents were building at the same time), so treat them as smoke-test values,
+not results. The tester re-measures.
+
+### Layout and size
+
+| File                                                          | Role                                                                           |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `src/app.rs`                                                  | `Bench` state, `App` impl, main/child/fonts/settings windows, command dispatch |
+| `src/scenario.rs`                                             | `--scenario` state machines and the `--state` screenshot runner                |
+| `src/db.rs`, `src/http.rs`, `src/update.rs`                   | worker threads (SQLite, `ureq` pool, updater)                                  |
+| `src/cmd.rs`, `src/menu.rs`, `src/tray.rs`, `src/hotkey.rs`   | commands, native menu, tray, global hotkey                                     |
+| `src/platform.rs`                                             | `objc2` helpers (traffic lights, minimize, vibrancy, window number)            |
+| `src/metrics.rs`, `src/cli.rs`, `src/fonts.rs`, `src/data.rs` | shared plumbing                                                                |
+
+Release binary (shared profile, stripped): 10,643,984 bytes. `cargo tree --prefix none -e normal |
+sort -u | wc -l`: 254 lines. Rust in `src/` is about 4,360 lines, of which 425 are tests.
+Cold release build from scratch (all dependencies, including `cargo bloat` build): 61 s on this
+machine. Incremental release build after touching `src/app.rs`: about 17 s. `cargo test --release`
+needs 19.8 s wall including the test build and runs in 0.47 s.
+
+### Metric definitions
+
+- **FIRST_FRAME_MS**: milliseconds from process start to the first `App::update` call. The kernel
+  start time comes from `proc_pidinfo(PROC_PIDTBSDINFO)` (microsecond resolution; `start_basis`
+  reads `process_start` in the JSON). It falls back to `main()` entry elsewhere. cpui runs the
+  startup `update` at the end of `resumed`, after `create()` has drawn and shown the first frame
+  (`runner.rs:395-427`, `view.rs:419-427`), so this is "first frame presented". Quiet-machine
+  runs gave 117 to 130 ms; runs under load gave 230 to 590 ms.
+- **Frame time**: interval between consecutive painted frames of the main window while a recording
+  runs. A heartbeat `custom_area` (96x8 px, always redrawn) gets an `App::paint` callback just
+  before presentation. **`paint` runs once per damaged rectangle**, so a frame calls it two or three
+  times (my first version counted 709 "frames" for 237 real ones). The fix: count one frame per
+  distinct `Ui::elapsed()` value, which is fixed for all passes and paints of a frame
+  (`context.rs:855-864`).
+- **Dropped frame**: interval above 2x the nominal refresh interval of the main display, read from
+  `CVDisplayLinkGetNominalOutputVideoRefreshPeriod` (60 Hz fallback). The JSON carries
+  `refresh_hz` and `dropped_threshold_ms`.
+- Percentiles use nearest rank. RSS comes from `task_info(MACH_TASK_BASIC_INFO)` in-process; CPU
+  from `getrusage`.
+
+### Scenarios (one JSON line each)
+
+| Scenario                  | What the script does                                                    | Main fields                                                                                        |
+| ------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `idle`                    | no frames; timer thread wakes the loop at 5 s and at `--duration`       | `rss_bytes_at_5s`, `cpu_percent`, `cpu_percent_after_5s`                                           |
+| `scroll`                  | `scroll_to_row` at constant speed from row 0 to 9,999 over `--duration` | frame stats, `rows_per_second`                                                                     |
+| `multiwindow`             | main only for 1 s, then 5 children opened one after another             | `open_ms[]`, `open_total_ms`, `rss_main_only_bytes`, `rss_with_children_bytes`, `vibrancy_applied` |
+| `db-load`                 | start the 100k-row query, measure until rows are painted                | `first_rows_ms`, `first_rows_visible_ms`, `done_ms`, `query_ms`                                    |
+| `db-search`               | load, then "type" `a`, `al`, ... `alpha-00` (8 keystrokes)              | `keystroke_to_{update,visible,done}_ms_{p50,p95,max}`, per-key array                               |
+| `db-write`                | click "Insert 10k"                                                      | `click_to_done_ms`, `insert_ms`, `table_rows`                                                      |
+| `http-load` / `http-slow` | fetch `items.json` (`?delay_ms=2000` for slow)                          | `fetch_ms`, `parse_ms`, `first_rows_visible_ms`, frame stats                                       |
+| `http-concurrent`         | 100 requests on 8 threads                                               | `total_ms`, `ok`, `failed`, `bytes`                                                                |
+| `update-check`            | click "Check for updates"                                               | `manifest_ms`, `verify_ms`, `status`, `total_ms`                                                   |
+
+Every scenario waits 0.5 s after the first frame, uses the same code path as the button, and
+exits non-zero with a message on stderr when something fails. Typing is simulated by setting the
+search string: a windowed cpui app cannot inject key events. Frame recording runs from the action
+until the result is painted (db-load covers about 20 frames, db-write only 2, so the percentiles of
+the short runs are thin).
+
+Sample values from this session: scroll p50 16.67 ms, p95 18.8 ms, 0 dropped at 60 Hz; db-load
+first rows visible 6 to 11 ms, all 100,000 rows in 52 to 76 ms; db-search keystroke to list update
+p50 1.6 ms, to painted p50 5 ms; db-write 18 to 25 ms; http-load 12 to 14 ms to first visible row
+(fetch 5 ms, parse 4.7 ms); http-concurrent 100 requests in 42 to 47 ms; http-slow 122 frames in
+2.0 s with p95 22 ms and no dropped frame; update-check manifest 119 to 214 ms.
+
+### Patterns
+
+- **Background work**: `std::thread` plus `std::sync::mpsc` plus `Waker::wake()`; no executor and
+  no async runtime. SQLite uses one long-lived worker that owns the `rusqlite` connection; queries
+  stream 200 rows first, then 5,000 per chunk, and an `AtomicU64` sequence number cancels stale
+  queries. HTTP uses a fixed pool of 8 threads sharing one `ureq::Agent`; cancellation is a
+  generation counter checked before each request and between 32 KiB body reads, because `ureq` has
+  no abort handle (a request blocked on a slow server finishes first). The update check spawns a
+  thread per click. Results are drained in `App::update`, which runs on every `wake()` before the
+  windows redraw.
+- **Closing with the parent**: `should_quit(windows, hidden_by_tray)` quits when the main window
+  is gone and the tray did not hide it; quitting closes the children.
+- **Tray** (`tray-icon 0.28.0`): created inside the first `update`. Verified on macOS: the status
+  item has a real screen rectangle after 5 s (`TrayIcon::rect()` gave `(2276, 0, 76, 78)`;
+  right after creation it reads `(0, 2338, 76, 0)`, so poll later). Menu clicks, icon clicks and
+  the global hotkey are not verified: nothing here can synthesize them. Show/Hide close and reopen
+  the main window (cpui has no hide), which loses scroll position; app state survives.
+  The icon is `assets/tray/macos/trayTemplate@2x.png`, decoded with the `png` crate and passed to
+  `TrayIconBuilder::with_icon_templated` (scale 2, drawn at 18 pt). While a DB write or an HTTP
+  fetch runs, `TrayIcon::set_icon_templated` swaps in `trayBusyTemplate@2x.png`; a screenshot of
+  the menu bar shows the badge during `http-slow` and none when idle. Only the dark-looking menu
+  bar was checked: switching the system appearance was not done. Windows and Linux use the
+  colour PNGs (`tray-32`), unbuilt there. Tray state changes only reach `update` through
+  `Waker::wake()`, so starting an action also wakes the loop once.
+- **Fonts**: `FontSet.ui` and `.mono` hold the three weights as `FontSpec::Bytes`; Helvetica Neue
+  and Menlo are `FontStack`s added to `FontSet::stacks` (`FontKind::Custom(0/1)`). The Fonts window
+  draws each family at 400, 500 and 700.
+
+### Where the research was wrong or incomplete
+
+1. **Tray works** under cpui's winit loop on macOS (the research marked it unverified).
+2. `cargo-packager-updater::check()` does **not** verify any signature. It fetches and parses the
+   manifest. The signature is checked in `Update::download()` against the downloaded bytes. The
+   bench therefore downloads the (8 KiB fixture) artifact after a positive check.
+3. `paint` is not once per frame (see above), so "count `ui` calls or paint callbacks" in the
+   research would over-count.
+4. `AppControl` cannot be constructed outside cpui, so `App::update` cannot be unit tested with a
+   window list; the app keeps the decision in plain functions.
+5. `Options::fonts` is a public field and the struct update syntax works; `Options::keymap` and
+   `integrated_title_bar` are builder methods.
+6. `TextInput` cannot take a font (`text_input/editor.rs:67-69` hard-codes `Font::ui`), so the
+   search box uses the interface font, not Obel Mono. This is a gap against the spec.
+7. cpui has a real keymap and action system, an in-window menu bar, context menus, a
+   `TitleBarInsets` API and an `integrated_title_bar` option. The research listed none of them.
+
+### Gaps (not faked)
+
+- Search box in Obel Mono: impossible with the public API (item 6 above).
+- Parent-relative "always on top" and modal children: no API; children are normal windows.
+- Native menu bar on Windows and Linux: `muda` needs an `HWND` or GTK window and cpui exposes no
+  window handle. The in-window `Ui::menu_bar` would be the fallback; it is not implemented here.
+- Edit menu items reaching the search box: see "Application menu".
+- Global hotkey, tray menu clicks and menu key equivalents: wired, not exercised.
+- Linux and Windows code paths: written to compile, never built or run.
+
+## Fonts
+
+- Allo static `.otf` (CFF) loads: `swash`/`skrifa` read `CFF` outlines (`font/face.rs:230` lists
+  `glyf`, `CFF `, `CFF2`, `sbix`, `CBDT`). No fallback to `AlloVariable.ttf` was needed.
+
+- Weights: listing Regular, Medium and Bold as three `FontSpec::Bytes` lets cpui find the other
+  weights as siblings among the listed bytes (`font/weight.rs:12-90`). The test
+  `embedded_fonts_load_and_weights_differ` renders one line per weight and compares the ink:
+
+  | Font                    | Regular | Medium  | Bold    |
+  | ----------------------- | ------- | ------- | ------- |
+  | Allo (embedded)         | 300,458 | 351,660 | 449,748 |
+  | Obel Mono (embedded)    | 318,069 | 340,914 | 390,679 |
+  | Helvetica Neue (system) | 293,649 | 367,752 | 436,251 |
+  | Menlo (system)          | 320,962 | 342,289 | 458,625 |
+  | platform UI font        | 280,654 | 334,101 | 438,463 |
+
+  All three weights differ for every family. Whether Medium is a real face or derived is not
+  checked.
+
+- System fonts by name work (`FontSpec::Name`, CoreText resolves family and PostScript names;
+  `font_path.rs:24-33`).
+
+- Fallback: missing glyphs (CJK, arrows in the sample line) use the platform fallback list; the
+  Fonts window sample includes `日本語` and an arrow. Not inspected pixel by pixel.
+
+- Cost: the six files add 1,577,980 bytes to the binary. Startup delta (10 runs each, loaded
+  machine): median 317 ms with embedded fonts and 302 ms with `--no-embedded-fonts`, inside the
+  noise. Font files are mapped lazily, so the tester should repeat this on a quiet machine.
+
+## Testing
+
+The framework ships a headless test layer, and it is public: `cpui::Context` (interface state),
+`cpui::Offscreen` (a CPU image target) and `cpui::Input` (pointer, keys, text, scroll fields).
+`Offscreen::new` is documented as "drawing into memory without a window"
+(`offscreen.rs:1-35`); `Context` "needs no window: tests drive it with an `Offscreen`"
+(`context.rs:203-237`). The accessibility tree (`Context::accessibility()`, `accesskit` re-export)
+is the way to find widgets, as cpui's own integration tests do (`tests/integration/common.rs`).
+cpui's repository has about 60 integration test modules built this way.
+
+- **Headless**: yes. Nothing in these tests creates a winit window, event loop or display
+  connection. The only machine dependency is a system font for `Offscreen::new`.
+- **Simulated input**: set `ctx.input.pointer`, `pressed`/`released`/`down`, `scroll`, `text`,
+  `keys` and `shortcuts`, then call `ctx.frame(&mut target, &mut app)`. Press and release take a
+  frame each.
+- **Async work**: nothing is built in. The tests run `update_core` (what the framework calls on a
+  wake) and a frame in a loop until the worker result arrives (5 s timeout).
+- **Snapshots**: `Offscreen::snapshot()` returns ARGB pixels. The font test uses it to measure ink.
+- **Gotchas**: `Context::new` starts with an empty keymap, so actions silently do nothing until
+  `ctx.set_keymap(..)`; actions are triggered by `input.shortcuts`, not `input.keys`; labels of
+  text nodes sit in `Node::value()`, buttons use `label()`. `Context::set_windows` is needed for
+  window-aware UI.
+
+Result in `apps/cpui-bench/src/tests.rs` (425 lines, 14 tests; 7 more unit tests live in `cli.rs`
+and `metrics.rs`): 18 pass in total and 3 are `#[ignore]` with reasons (`AppControl` has no public
+constructor; tray and menu clicks cannot be synthesized; Edit-menu responder actions need a real
+responder chain). Required cases:
+
+| Case                                                  | Status                                                                              |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| filter results for a query                            | passes against a real SQLite file                                                   |
+| insert updates the count                              | passes (+10,000 rows)                                                               |
+| click "Open child" opens a window                     | passes (`FrameOutput::open_windows`)                                                |
+| closing main closes children                          | passes through `should_quit` and `update_core`; the `AppControl` version is ignored |
+| typing in the search box filters the list, DB awaited | passes                                                                              |
+| scrolling renders row 9,999                           | passes (real `input.scroll`)                                                        |
+| headless                                              | yes, see above                                                                      |
+
+`cargo test --release`: 19.8 s wall from a built app (compile of the test profile dominates), 0.47 s
+of test run.
+
+## Window customization
+
+| Capability                                             | macOS                                                                                                | Windows                                    | Linux                                        | Evidence                                                                                                                                         |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Custom title bar (native bar hidden, content under it) | built in: `Options::integrated_title_bar`                                                            | system bar kept, zero insets               | system bar kept                              | `app.rs:734-752`, `view.rs:342-350` (`titlebar_transparent`, `fullsize_content_view`, `title_hidden`)                                            |
+| Bar drags the window, double click zooms               | built in: `Container::drag_window()`; follows the system double-click setting                        | built in (maximize)                        | built in                                     | `container.rs:469`, `640-646`, `apple/title_bar.rs:104-129`                                                                                      |
+| Traffic lights kept                                    | built in; `Ui::title_bar_insets()` reports the space they take                                       | n/a                                        | n/a                                          | `apple/title_bar.rs:57-101`                                                                                                                      |
+| Traffic lights repositioned for a 40 px bar            | needs `objc2`: cpui only measures them                                                               | n/a                                        | n/a                                          | `platform.rs` here, verified by screenshot                                                                                                       |
+| Frameless window                                       | built in: `Options::decorations(false)`                                                              | built in                                   | built in                                     | `app.rs:633-652`                                                                                                                                 |
+| Custom close button                                    | built in: `Ui::close_window()`                                                                       | built in                                   | built in                                     | `window.rs`                                                                                                                                      |
+| Custom minimize button                                 | **no cpui API**; needs `objc2` (`miniaturize:` on the window found by title)                         | unverified                                 | unverified                                   | `grep minimi crates/cpui/src` finds only internals                                                                                               |
+| Transparency                                           | built in: `Options::transparent` (frame drawn twice, whole when anything changes; for small windows) | built in (bitmap window, no decorations)   | needs a compositor on X11; opaque on Wayland | `app.rs:653-673`                                                                                                                                 |
+| Rounded corners                                        | draw them: rounded container over a transparent window                                               | same                                       | same                                         | `child_ui` here                                                                                                                                  |
+| Translucent fill                                       | built in: colors with alpha (`Color::alpha`)                                                         | same                                       | same                                         | `child_ui` here                                                                                                                                  |
+| Vibrancy / blur                                        | **not built in**; needs `objc2` (`NSVisualEffectView` behind the content view)                       | unverified                                 | unverified                                   | `platform.rs::add_vibrancy` returned success for 5 of 5 children; the backdrop is not visible in window-only captures, so the look is unverified |
+| Window shadow                                          | cpui turns the system shadow **off** for transparent windows                                         | n/a                                        | n/a                                          | `view.rs:352` (`with_has_shadow(!transparent)`)                                                                                                  |
+| Min/max size, always on top, fullscreen                | built in (`Options`, `Ui::set_always_on_top`, `set_fullscreen`)                                      | built in; always-on-top ignored on Wayland | same                                         | `app.rs:400-440`                                                                                                                                 |
+| Light/dark follows the system, live                    | built in: `Appearance::System`, desktop settings watcher                                             | built in (registry)                        | built in (portal/XSETTINGS)                  | `runner.rs` `Event::Settings`; a live OS switch was not tried, `set_appearance(Dark/Light)` was (screenshot)                                     |
+| Theming                                                | `Theme` structs, `Options::themes`, `Ui::set_theme`                                                  | same                                       | same                                         | `theme.rs`                                                                                                                                       |
+| Custom cursors                                         | standard `CursorIcon` set only; no image cursor API found                                            | same                                       | same                                         | `input.rs:187`                                                                                                                                   |
+
+Windows and Linux rows come from reading source only.
+
+## Application menu
+
+- **In-window**: built in. `Ui::menu_bar()`, `Ui::menu(..)`, `menu_item(..).action(..)` (shows the
+  key of the action), `menu_separator`, `Ui::context_menu(&Response)` (`ui/menu_bar.rs`,
+  `ui/menu.rs`, `ui/popup.rs:184`). Row context menu in the app uses this: Copy Name, Copy as
+  JSON, Delete Row, one per visible row.
+- **Native macOS menu bar**: not built in. winit installs a default app menu; cpui only hooks
+  `applicationShouldTerminate` and Dock reopen (`apple/delegate.rs`). The app builds the full menu
+  with `muda` 0.22.1 (the crate behind `tray-icon`, reached as `tray_icon::menu`): app-name menu
+  (About, Check for Updates, Settings, Services, Hide, Hide Others, Show All, Quit), File (Open
+  child, Load, Fetch, Insert 10k, Recent with 3 relabelled entries, Close Window), Edit, View
+  (checkmark Dark Mode, Fonts, zoom, full screen), Window, Help. `init_for_nsapp`,
+  `set_as_windows_menu_for_nsapp` and `set_as_help_menu_for_nsapp` run inside the first `update`.
+  A screenshot shows `cpui-bench File Edit View Window Help` in the menu bar.
+- `muda` keeps **one process-wide event handler**, shared by the tray menu and the menu bar; both
+  produce the same `Cmd` values over an `mpsc` channel and `Waker::wake()`.
+- Dynamic state: Insert is disabled while a write runs, the Dark Mode check follows the theme,
+  Recent entries are rewritten. `AppMenu::sync` compares against the last state before touching
+  AppKit.
+- Accelerators come from the effective cpui keymap (`cmd::accelerator`), so `--keymap` changes them.
+  Verified by unit test, not by looking at the menu.
+- **Edit actions in the search box**: not solved. The predefined items send `cut:`, `copy:`,
+  `paste:`, `selectAll:`, `undo:` to the first responder. cpui's view does not implement them
+  (it handles Cmd+C/X/A/V itself as key events, `input.rs:556-560`, `editor.rs:503-523`). Expected
+  outcome: the items are inert, and a menu key equivalent may take the key before cpui sees it;
+  not tested because no key press can be synthesized here. A fix would add the selectors to
+  winit's view class with `class_addMethod`, as cpui does for `mouseDownCanMoveWindow`
+  (`apple/title_bar.rs:28-48`).
+- System-added Edit items (AutoFill, Emoji, Dictation), the Windows list and the Help search field
+  come from AppKit when the menus are registered; not inspected.
+- Per-window menus: macOS has one app-wide menu; the in-window `menu_bar` is per window.
+- Windows and Linux: `muda` needs `init_for_hwnd` or a GTK window, and cpui exposes no window
+  handle (no `window_handle` in `ui.rs`, `window.rs`, `app.rs`). A native bar is impossible
+  without patching cpui; a custom-drawn `Ui::menu_bar` is the route, and it sits inside the
+  content, so it coexists with a custom title bar. Not implemented in the bench.
+
+## Keyboard shortcuts
+
+- **Built in**: `cpui::actions!` enums, `Keymap::bind`, `Shortcut::parse` (`mod-shift-o`, `mod` is
+  Command on macOS and Ctrl elsewhere), `Ui::action(a)`, `set_action_enabled`, `trigger`,
+  `key_for`, `Keymap::with_overrides(text)` and `to_text()` (`action.rs:162-360`,
+  `guide.md:555-590`). Buttons and in-window menu items bound with `.action(..)` show the key and
+  disable with the action.
+- **Which wins**: keys the focused widget handles never reach actions (typing, Home/End and
+  Cmd+A in the search box; `guide.md:578-581`). The list actions (Up, Down, Home, End, Enter) are
+  therefore dead while the search box has focus, which is the wanted behaviour.
+- **List navigation**: actions in `cmd.rs` move `selected`, then `scroll_to_row` keeps it in view;
+  Enter opens the row in a child; Cmd+C copies it. A test drives End and Up through
+  `input.shortcuts`.
+- **Escape** closes the focused child (`ui.action` runs per window).
+- **Tab / Shift+Tab**: cpui handles Tab in `context.rs:1172`; not separately tested here.
+- **Chords**: not built in. `mod-k` then `mod-t` is two actions: the second one is enabled only
+  for two seconds after the first (`set_action_enabled`), so Cmd+T does nothing otherwise.
+- **Runtime rebinding**: `--keymap=<file.json>` holds `{"action": "shortcut"}` or an array; the
+  app rewrites it into cpui's `name = key, key` text and calls `with_overrides`. Problems print on
+  stderr. Unit test covers it; the file is read once at startup.
+- **Global hotkey**: external `global-hotkey` 0.11.0, Ctrl+Opt+Space, toggles the main window by
+  closing and reopening it. Registration succeeded; a real key press was not tried.
+- **Layout independence**: shortcut keys are characters (`KeyCode::Char`, `input.rs:595-605`),
+  so bindings follow the typed character. Behaviour on AZERTY or Dvorak is unverified.
+
+## HTTP fetch
+
+cpui has no HTTP client (no `reqwest`, `ureq` or `hyper` in any cpui `Cargo.toml`). The app uses
+`ureq` 3.5.2 with default features (rustls) on 8 threads, as the spec asks. Results flow back
+through `mpsc` and `Waker::wake()`. Progress is a counter drawn with `ui.progress`. Cancellation
+is cooperative (see Patterns); closing the main window drops the handle, which bumps the
+generation. There is no per-request abort in `ureq`, so a request waiting on the server cannot be
+cut short.
+
+## Application update
+
+`cargo-packager-updater` 0.2.3, as the cpui docs recommend (`docs/distribution.md:668`). It
+needs `reqwest` (blocking, rustls with native roots), which brings `hyper`, `tokio` and a second
+rustls stack next to `ureq`. `scripts/update-fixtures.sh` generates a throwaway minisign key pair
+and three manifests with the `minisign` crate:
+
+| Manifest                                    | Result in the app                                                |
+| ------------------------------------------- | ---------------------------------------------------------------- |
+| `latest.json` (0.2.0, valid signature)      | "update available: 0.2.0 (signature verified)"                   |
+| `current.json` (0.1.0)                      | "up to date"                                                     |
+| `tampered.json` (signature for other bytes) | "download or signature check: The signature verification failed" |
+
+The public key goes in with `--update-pubkey=<base64>` (extra flag: the key is random per run).
+Timing: manifest 119 to 214 ms (most of it creating a `reqwest` blocking client and loading the
+system roots), download plus verify of the 8 KiB artifact 109 to 185 ms. Install, relaunch,
+progress and rollback are not wired (spec: verified at the packaging stage); the crate offers
+`download_extended` with a chunk callback and `install`, with no rollback and no channels.
+
+**Binary size added by the updater**: not measured by removing it (a build without it was not
+allowed in this session). `cargo bloat --crates` on an unstripped build (11.8 MiB file, 6.3 MiB
+`.text`) lists crates only the updater brings: `reqwest` 135 KiB, `tokio` 78, `http` 72,
+`hyper_util` 72, `hyper` 67, `minisign_verify` 41, `cargo_packager_updater` 41, `futures_util` 21,
+`tokio_rustls` 18, `hyper_rustls` 15: about 560 KiB of `.text`, plus a share of `rustls`
+(362 KiB), `ring` and `webpki` that `ureq` also uses. The tester should confirm with two real
+builds.
+
+## Hot reload
+
+Something exists and it works on a plain cpui app: Dioxus' **subsecond** hot patcher, driven by
+the `dx` CLI (dioxus-cli 0.7.11, installed with `cargo binstall dioxus-cli`; 35 s). No cpui or
+Dioxus UI code is involved; only `subsecond` and `dioxus-devtools` 0.7.10.
+
+Setup in the app (all behind the `hot-reload` cargo feature, so the release build never links it):
+
+- `Cargo.toml`: optional `subsecond` and `dioxus-devtools`.
+- `main`: `dioxus_devtools::connect_subsecond()`.
+- `App::ui`: `subsecond::call(|| self.ui_inner(ui))`.
+- First `update`: `subsecond::register_handler(..)` calling `Waker::wake()`. **Without it nothing
+  is visible**: cpui draws on demand, so the first attempt patched the code (dx printed
+  `Hot-patching: src/app.rs took 3670ms`) and the window did not change until something else
+  redrew it.
+- Run: `dx serve --hot-patch --platform macos --features hot-reload --interactive false --open
+  false` from `apps/cpui-bench`. dx builds a `.app` under `target/dx/`. `--args` is not accepted,
+  so `--db` cannot be passed.
+
+What I tried (by hand, main window):
+
+| Change                                                               | dx time | Visible                                        |
+| -------------------------------------------------------------------- | ------- | ---------------------------------------------- |
+| first patch after the initial build (title text, red text color)     | 3.67 s  | no (no wake handler)                           |
+| same kind of change with the wake handler (title text and red color) | 1.06 s  | yes, screenshot shows the red "CPUI Bench HOT" |
+| add a widget (`ui.button("Hot button")`)                             | 2.57 s  | patch applied, same process id                 |
+
+The first full dx build took 70 s (it uses its own target directory); the second start 7 s.
+Patched kinds: function bodies reachable from `ui_inner`, so labels, colors, layout and new
+widgets. Not tried: changes to struct layouts (dx documents that these need a rebuild), changes
+outside the `subsecond::call` path (startup code does not rerun), and click-state persistence
+(the process id stayed the same and app state lives in memory, but I did not click before and
+after). Platform limits: dx hot patching supports macOS, Linux and Windows; only macOS was tried.
+The rebuild-and-restart baseline is `scripts/bench-iterate.sh` and was not run by me.
+
+## DX notes
+
+Friction log, in the order it happened. Times are rough.
+
+1. **Pinning** (5 min). The research gave the rev; `cargo fetch` resolved the workspace members
+   from the git checkout without trouble. Cold build of the dependency tree was the first
+   surprise: reqwest, hyper and tokio arrive through `cargo-packager-updater`, not through cpui.
+2. **API guessing** (first build). Almost everything compiled on the first try: `ui.row()
+   .children(..)`, `ui.button(format_args!(..)).primary().clicked()`, `ui.list(n).row_height(..)
+   .show(..)`. The two errors were mine: `muda` 0.22 takes `Arc<dyn Fn>` in
+   `MenuEvent::set_event_handler` while `tray-icon` takes a plain closure (`error[E0308]:
+   expected Arc<dyn Fn(MenuEvent) + Send + Sync>, found closure`), and `Action::name` takes the
+   action by value. An AI assistant would guess the cpui API well; the docs have a doctest on
+   nearly every method.
+3. **Frame timing** (30 min). No frame callback. `App::paint` looked right and produced 709
+   samples for 237 frames; found by comparing with `CPUI_TRACE=1` ("frame drawn" lines).
+   `renderer.rs:1018-1026` documents "paint runs once per damaged rectangle". Fixed with the
+   frame start time from `Ui::elapsed()`.
+4. **Tray** (10 min). It worked on the first run. `TrayIcon::rect()` read `(0, 2338, 76, 0)`
+   right after creation, which looked like failure; five seconds later it was a real menu bar
+   rectangle.
+5. **Updater** (15 min). The manifest check does not verify signatures (only the download does),
+   contrary to what the spec line "verifies the signature" suggests. I added a download step.
+   The key format is "base64 of the whole `.pub` file". No `minisign` binary was installed, so
+   `scripts/update-fixtures/` (a small Rust tool) generates keys and signatures.
+6. **Testing** (45 min, most of it learning the host layer). Three first-run failures: labels of
+   text widgets are in the accessibility `value`, not `label`; `Context::new` has an empty keymap so
+   key actions did nothing and gave no error; actions listen to `input.shortcuts`. All three are
+   learned by reading cpui's own tests. `AppControl` cannot be built outside cpui, which cost one
+   test case and forced `update_core`.
+7. **Fonts** (10 min). CFF `.otf` loaded without special handling. `TextInput` has no font option
+   (gap). Medium weight needed no setup beyond listing the file.
+8. **Window customization** (1 h). `integrated_title_bar` plus `title_bar_insets()` gives the custom
+   bar in a few lines. Moving the traffic lights needs raw AppKit: cpui exposes no `NSWindow`, so
+   the helper finds the window by title in `NSApplication.windows`. Minimize has no API either.
+   First screenshot attempts captured other apps' windows (other agents run apps at the same
+   time); the `WINDOW_ID` line and `screencapture -l` fix that.
+9. **Immediate mode and borrows** (10 min). The list row closure borrows `self.source`, so row
+   actions (copy, delete, select) are collected in locals and applied after `show`. Otherwise the
+   style fits Rust well: state is a plain struct and there are no callbacks to box.
+10. **Hot reload** (35 min incl. installing `dx`). Patches applied but nothing changed on screen
+    until a `Waker` was wired to subsecond's patch handler. This is not in any cpui doc; it follows
+    from "an idle window draws nothing". `dx serve` also refuses unknown arguments after the
+    flags, so the app could not take `--db`.
+11. **Menu and keys** (1 h). One `muda` event handler for the whole process forced a shared
+    command channel. The Edit menu problem (responder selectors versus cpui's own key handling) is
+    understood but unsolved; there is no way to press keys here.
+12. **Stability**. No crash or panic in about 4,000 lines and a dozen full runs. cpui is five days
+    old and its docs say 0.x minors can break; `main` and crates.io 0.1.3 differ, so the pin
+    matters.
+13. **Debugging tools**: `CPUI_TRACE=1` prints window, first frame and per-frame lines; there is no
+    inspector or layout overlay that I found.
