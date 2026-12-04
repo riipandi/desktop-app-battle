@@ -7,11 +7,11 @@ Guide for AI agents (Claude Code, Codex, etc.) working in this repository.
 Compare three Rust desktop UI frameworks on performance and practical criteria,
 using the same test app and the same measurement method for each.
 
-| Key     | Framework | Source                                                      |
-|---------|-----------|-------------------------------------------------------------|
-| `rune`  | Rune      | https://github.com/anomalyco/rune                           |
-| `cpui`  | CPUI      | https://github.com/DEEIX-AI/cpui                            |
-| `gpui`  | GPUI      | https://github.com/zed-industries/zed/tree/main/crates/gpui |
+| Key    | Framework | Source                                                        |
+| ------ | --------- | ------------------------------------------------------------- |
+| `rune` | Rune      | <https://github.com/anomalyco/rune>                           |
+| `cpui` | CPUI      | <https://github.com/DEEIX-AI/cpui>                            |
+| `gpui` | GPUI      | <https://github.com/zed-industries/zed/tree/main/crates/gpui> |
 
 Use the `Key` column everywhere: folder names, file names, CSV columns.
 
@@ -19,19 +19,56 @@ Use the `Key` column everywhere: folder names, file names, CSV columns.
 
 ### A. Performance (measured, numbers)
 
-| Metric                | How                                                                    |
-|-----------------------|------------------------------------------------------------------------|
-| Cold start            | Time from process launch to first frame drawn (`hyperfine`, ≥ 20 runs) |
-| Idle memory           | RSS 5 s after first frame, single window                               |
-| Peak memory           | `/usr/bin/time -l` over the full stress scenario                       |
-| Idle CPU              | Average CPU % over 10 s with no input                                  |
-| Render stress         | Scroll a 10,000-row list; frame time p50/p95/p99, dropped frames       |
-| Multi-window overhead | RSS and open time for 1 main + 5 child windows                         |
-| Build time            | Clean release build and incremental build after a 1-line change        |
-| SQLite load           | Query 100,000 rows on a background thread → first rows visible in list |
-| SQLite responsiveness | Frame time p50/p95/p99 while a long query runs (UI must not freeze)     |
-| SQLite write          | Insert 10,000 rows in one transaction triggered from the UI; time and frame time |
-| SQLite search         | Type-to-filter (`LIKE`) over 100,000 rows; time from keystroke to list update |
+| Metric                | How                                                                                                                                                                                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cold start            | Time from process launch to first frame drawn (`hyperfine`, ≥ 20 runs)                                                                                                                                                        |
+| Idle memory           | RSS 5 s after first frame, single window                                                                                                                                                                                      |
+| Peak memory           | `/usr/bin/time -l` over the full stress scenario                                                                                                                                                                              |
+| Idle CPU              | Average CPU % over 10 s with no input                                                                                                                                                                                         |
+| GPU usage             | Per-process GPU time (ms/s) and GPU power (mW), idle and during scroll: `sudo powermetrics --samplers gpu_power,tasks --show-process-gpu`                                                                                     |
+| Graphics memory       | `footprint -p <pid>` categories IOAccelerator / IOSurface / graphics, idle and with 5 child windows                                                                                                                           |
+| Energy                | Combined CPU+GPU power (mW) from `powermetrics` over the same scenario — CPU-rendered and GPU-rendered frameworks are compared on total cost, not GPU alone                                                                   |
+| Render stress         | Scroll a 10,000-row list; frame time p50/p95/p99, dropped frames                                                                                                                                                              |
+| Multi-window overhead | RSS and open time for 1 main + 5 child windows                                                                                                                                                                                |
+| Build time            | Clean release build and incremental build after a 1-line change                                                                                                                                                               |
+| Test time             | `cargo test --release`: test build time and run time (median of 5); passed/failed/ignored (`scripts/bench-test.sh`)                                                                                                           |
+| Total build + test    | Clean release build + test build + test run, from scratch (`total_ms` in `<key>-test.json`)                                                                                                                                   |
+| Edit-to-screen        | Debug loop without hot reload: incremental build + launch to first frame (`scripts/bench-iterate.sh`); with hot reload: time from save to visible change, timed by hand                                                       |
+| SQLite load           | Query 100,000 rows on a background thread → first rows visible in list                                                                                                                                                        |
+| SQLite responsiveness | Frame time p50/p95/p99 while a long query runs (UI must not freeze)                                                                                                                                                           |
+| SQLite write          | Insert 10,000 rows in one transaction triggered from the UI; time and frame time                                                                                                                                              |
+| SQLite search         | Type-to-filter (`LIKE`) over 100,000 rows; time from keystroke to list update                                                                                                                                                 |
+| HTTP load             | Fetch `items.json` (10,000 rows, ~1 MB), parse, show in list; time to first visible row                                                                                                                                       |
+| HTTP concurrent       | 100 parallel small requests (`items/<n>.json`); total time, peak RSS                                                                                                                                                          |
+| HTTP responsiveness   | Frame time p50/p95/p99 during a slow fetch (`?delay_ms=2000`)                                                                                                                                                                 |
+| Update check          | Time to fetch and verify the update manifest; binary size added by the updater                                                                                                                                                |
+| Input latency         | Click/keystroke → next presented frame, p50/p95/p99, measured in-app with synthetic events (`--scenario=input-latency`)                                                                                                       |
+| Text input            | Typing into a 10,000-line plain textarea at 30 keys/s: keystroke-to-frame p50/p95/p99, dropped frames, CPU (`--scenario=textarea-type`)                                                                                       |
+| Code editor           | 10,000-line syntax-highlighted Rust file: open time, typing latency, scroll frame time, select-all + delete + undo time (`--scenario=editor-open,editor-type,editor-scroll`)                                                  |
+| Layout                | Relayout cost for 5,000 nested flex/grid nodes: first layout, relayout after a window resize, and after changing one leaf (`--scenario=layout-stress`)                                                                        |
+| Live resize           | Frame time and visual artifacts (blank/stretched frames) while the window is resized programmatically from 800×600 to 1600×1000 and back (`--scenario=resize`)                                                                |
+| Soak / leaks          | Open and close a child window 1,000 times, then 1 h idle: RSS growth and handle count (`scripts/bench-soak.sh`)                                                                                                               |
+| Occluded / hidden     | CPU and GPU while the window is minimized or fully covered; should drop to near zero                                                                                                                                          |
+| High refresh rate     | Achieved frame rate on a 120 Hz (ProMotion) display during scroll and animation                                                                                                                                               |
+| Heavy text            | Render a 1 MB text block and a 100,000-character label; mixed scripts (Latin, CJK, Arabic, emoji) shaping time                                                                                                                |
+| Images                | Show 1,000 thumbnails in a scrolling grid: decode time, memory, scroll frame time (`--scenario=images`)                                                                                                                       |
+| Warm vs cold start    | Cold start after `sudo purge` (run by the user) vs warm start                                                                                                                                                                 |
+| DPI change            | Time and frame drops when a window moves between displays with different scale factors (manual)                                                                                                                               |
+| CSV load              | Open a 100,000-row × 12-column CSV (~20 MB): time to first visible rows, total parse time, peak RSS, frame time during load; sort by a column (`--scenario=csv-load,csv-sort`)                                                |
+| Markdown load         | Open a 1 MB Markdown document (headings, lists, tables, code blocks, links, images): parse + first render time, scroll frame time, memory (`--scenario=md-load,md-scroll`)                                                    |
+| File watch            | Time from an external write to the file until the view shows the change (`--scenario=file-watch`)                                                                                                                             |
+| Route switch          | Time from navigation (click or shortcut) to the new screen's first frame, cold (first visit) and warm (revisit); memory after visiting all routes 100 times (`--scenario=routes`)                                             |
+| Theme switch          | Time from a theme change to the repainted frame in all open windows (main + 5 children), and the cost of loading a theme file (`--scenario=theme-switch`)                                                                     |
+| Web view load         | Open the web view on `https://browserleaks.com/webgl`: time to the page `load` event, RSS and process count added (WebKit helper processes included), frame time of the native UI while the page loads (`--scenario=webview`) |
+| Packaging time        | Time to produce `.app` and `.dmg` from a release build (`scripts/package-macos.sh`)                                                                                                                                           |
+
+HTTP rules: requests go only to the local fixture server
+(`scripts/http-fixtures.sh` then `scripts/http-server.py <dir> --port 8787`),
+never the internet, so network noise does not enter the numbers. Every app uses
+the same HTTP client crate and version (`ureq` with default rustls TLS, pinned;
+concurrency via a fixed pool of 8 threads) unless the framework ships its own
+HTTP client, in which case measure both and record which is which. The base URL
+is given with `--http-base=<url>`.
 
 SQLite rules: every app uses the same crate and version (`rusqlite` with the
 `bundled` feature, pinned) and the same seed database from
@@ -42,11 +79,11 @@ framework executor, async runtime) in `docs/research/<key>.md`.
 
 ### B. Size (measured, bytes)
 
-| Metric       | How                                                                         |
-|--------------|-----------------------------------------------------------------------------|
-| Binary size  | Release binary with the shared release profile below, after `strip`         |
-| Bundle size  | Final distributable: `.app` folder and `.dmg` (macOS); note others if built |
-| Dependencies | Number of crates in `cargo tree --prefix none -e normal \| sort -u \| wc -l`  |
+| Metric       | How                                                                          |
+| ------------ | ---------------------------------------------------------------------------- |
+| Binary size  | Release binary with the shared release profile below, after `strip`          |
+| Bundle size  | Final distributable: `.app` folder and `.dmg` (macOS); note others if built  |
+| Dependencies | Number of crates in `cargo tree --prefix none -e normal \| sort -u \| wc -l` |
 
 ### C. Features (yes / partial / no, with evidence)
 
@@ -62,10 +99,153 @@ framework executor, async runtime) in `docs/research/<key>.md`.
 - **Background work and data**: built-in executor or async support, how to
   update UI state from another thread, ease of integrating SQLite (or any
   blocking I/O) without freezing the UI.
+- **Fonts**: (1) use a font installed on the system by family name (test with
+  `Menlo` and `Helvetica Neue` on macOS); (2) embed fonts in the binary and use
+  them: Allo for sans, Obel Mono for monospace (files in `assets/fonts/`).
+  Check weights (Regular/Medium/Bold), fallback for missing glyphs, and
+  whether CFF `.otf` or variable fonts load. Measure the binary size and
+  startup cost added by the embedded fonts.
+- **HTTP fetch**: built-in HTTP client or not, how async requests integrate
+  with the UI loop, cancellation when a window closes, progress reporting.
+- **Application update**: built-in or recommended updater, manifest format,
+  signature verification, download with progress, replacing the installed
+  `.app`/`.exe` and relaunching, update channels, rollback. Default updater
+  for all apps: `cargo-packager-updater` (pinned) unless the framework has its
+  own; record the reason if it does not fit a framework.
+- **Application menu**: native menu bar support; on macOS the app-name menu with the standard
+  items (About, Settings, Services, Hide, Hide Others, Show All, Quit) and system behavior
+  (Services, Window menu window list, Help search, Edit menu items added by the system); keyboard
+  accelerators; standard Edit actions reaching text fields; checkmark/radio items, submenus,
+  enable/disable and relabel at runtime; per-window menus vs one app-wide menu; context menus.
+  On Windows/Linux: native in-window menu bar or a custom-drawn one, and how it coexists with a
+  custom titlebar. Record what is built in, what needs an external crate (e.g. `muda`) or
+  platform code, and what is impossible.
+- **Keyboard shortcuts**: binding scopes (app-wide, per window, per focused element), key
+  chords/sequences, how bindings interact with focused text input (which one wins), runtime
+  rebinding from a config file, shortcuts shown in menus from the same source, global hotkeys
+  while the app is not focused (built in or via `global-hotkey`), layout independence (shortcuts
+  on non-QWERTY layouts such as AZERTY/Dvorak), focus traversal with Tab/Shift+Tab, and list
+  keyboard navigation.
+- **Hot reload**: whether the framework (or a tool it supports, e.g. `subsecond`/`dx` hot
+  patching, live style/layout reload, a scripting or markup layer) can apply code or UI changes
+  to a running app without restart. Record what kinds of change it handles (styles, layout,
+  logic, new widgets), whether app state survives, setup cost, platform limits, and the
+  edit-to-screen time measured against the rebuild-and-restart baseline. Try it on the bench
+  app: change a label and a color in the main window and record what happens.
+- **Window customization**: custom titlebar (hide native titlebar, draw into the titlebar area,
+  keep and reposition native window controls, drag region, double-click to zoom), frameless
+  windows with custom controls, transparency and vibrancy/blur, rounded corners, window shadow,
+  min/max size, always on top, fullscreen, light/dark appearance following the system, theming
+  (colors, styles), and custom cursors. Record per platform (macOS / Windows / Linux) what is
+  built in, what needs platform-specific code (e.g. `objc2` calls), and what is impossible.
+- **Testing**: what the framework offers for automated tests: a test harness or
+  test context, headless runs (no display, usable in CI), simulated input
+  (click, key, scroll), driving windows and state, waiting for async tasks,
+  snapshot/visual tests, and accessibility tree access for end-to-end tools.
+  Each app must have tests (see "Test app" item 9), and we record how much code
+  they needed, which ones were impossible, and `cargo test --release` run time.
+- **Text input and editing**: built-in single-line and multi-line text widgets, selection,
+  undo/redo, IME composition, caret movement by word/line, large-document performance, and
+  whether a code-editor component exists (line numbers, syntax highlighting, multiple cursors).
+- **Layout system**: model (flexbox, grid, stack, absolute, constraints), scroll containers,
+  text wrapping and intrinsic sizing, min/max constraints, percentage and fractional sizes,
+  alignment and gaps, responsive layout on resize, RTL mirroring, and layout debugging tools.
+- **Accessibility**: accessibility tree (e.g. AccessKit), VoiceOver/Narrator/Orca support,
+  roles and labels, focus order, keyboard-only use, reduce-motion and increased-contrast settings.
+- **IME and internationalization**: CJK input methods with composition, RTL text (Arabic,
+  Hebrew), complex scripts (Devanagari, Thai), emoji including ZWJ sequences, bidi in one line.
+- **Clipboard and drag and drop**: text, images, and files; drag files from Finder/Explorer into
+  the app and out of the app.
+- **Native dialogs**: open/save file, folder picker, alert/confirm, color/font pickers.
+- **Notifications**: system notifications with actions; permission flow on macOS.
+- **Single instance and deep links**: second launch focuses the first instance, `battle://` URL
+  scheme, file associations, opening files dropped on the Dock icon.
+- **Autostart, Dock, and taskbar**: login item, Dock badge, taskbar progress, Dock menu.
+- **Secure storage**: Keychain / Credential Manager / Secret Service.
+- **Animation**: animation/transition API, springs, interruptible animations, reduce motion.
+- **Widget breadth**: ready widgets (button, input, textarea, select, checkbox, radio, slider,
+  table, tree, tabs, date picker, tooltip, popover, rich text); count those written by hand.
+- **Theme support**: theme system and design tokens (colors, typography, spacing, radii,
+  shadows), light/dark following the system and switching live, user-selected themes at runtime,
+  high-contrast theme and the system "increase contrast" setting, system accent color, themes
+  loaded from a file and reloaded on change, per-widget style overrides, and whether built-in
+  widgets follow the theme without extra code. Record what the framework ships vs what was built.
+- **Screen and page routing**: navigation model (router, stack, tabs, sidebar), route parameters,
+  back/forward history with Cmd+[ / Cmd+] and mouse/trackpad back gestures, deep links into a
+  route (`battle://route/...`), per-route state kept or rebuilt on return, lazy loading of
+  routes, transitions, and nested routes (a route inside a child window). Record whether the
+  framework ships a router or it was hand-built.
+- **Web view embedding**: built-in web view or an external crate (e.g. `wry`), embedding inside a
+  native layout vs a separate window, JS ↔ Rust messaging, navigation events, WebGL/GPU support
+  inside the web view, cookies/storage isolation, and how it coexists with the custom titlebar,
+  menus, and keyboard shortcuts. Test page: `https://browserleaks.com/webgl`.
+- **File processing**: open/parse/display local files off the UI thread with progress and
+  cancellation: CSV in a sortable table view, Markdown rendered as rich text (headings, lists,
+  tables, code blocks with highlighting, links, images), large files streamed, file watching and
+  reload on external change, encoding handling (UTF-8 with BOM, invalid bytes). Record whether
+  the framework ships table or Markdown widgets or they had to be built by hand.
+- **App customization and installer**: app icon (macOS `.icns` with all sizes, light/dark/tinted
+  variants where the OS supports them; Windows `.ico`; Linux icon theme sizes), runtime Dock or
+  taskbar icon change, bundle metadata (name, bundle id, version, category, copyright, minimum
+  OS, usage descriptions in `Info.plist`), and the installer: macOS DMG with custom background,
+  icon positions, `Applications` shortcut, window size, volume icon, and optional license
+  agreement; Windows MSI/NSIS branding; Linux `.desktop` file. Record what the framework's or
+  recommended bundler supports declaratively vs what needs a custom script.
 - **Platform support**: macOS, Windows, Linux (X11/Wayland). Primary test
   machine is macOS arm64; for other platforms, cite documentation or source code.
 - **Maturity**: license, latest release, commit activity, documentation,
   examples, crates.io availability.
+
+### D. Developer experience (subjective, scored 1–5)
+
+Scored per framework after its bench app is built. Each score needs a short justification with
+concrete examples (code snippets, error messages, time lost). Objective proxies are recorded next to
+the score where they exist.
+
+| Aspect           | What to judge                                                                | Proxy                                               |
+| ---------------- | ---------------------------------------------------------------------------- | --------------------------------------------------- |
+| API ergonomics   | How natural state, layout, events, and windows feel to write                 | Lines of app code (`tokei apps/<key>-bench/src`)    |
+| Documentation    | Docs, examples, and API reference cover what the bench app needed            | Count of things found only by reading source        |
+| Learning curve   | Time from zero to a working window with a list and a button                  | Minutes, from the friction log                      |
+| Compiler errors  | Type and macro errors are understandable and point to the cause              | Worst error message, quoted                         |
+| Iteration speed  | Edit → see result loop; hot reload or not                                    | Edit-to-screen time (criteria A)                    |
+| Debugging        | Inspector, layout debug overlay, logging, panics with useful context         | Tools available                                     |
+| Async and state  | Background work and shared state across windows without fighting it          | Workarounds needed                                  |
+| Stability        | Crashes, API churn, breaking changes between commits                         | Crashes hit while building                          |
+| Ecosystem        | Ready widgets (text input, list, menu), third-party crates, community        | Widgets that had to be written by hand              |
+| AI-assistant fit | How often an AI coding agent wrote wrong/invented APIs and needed correction | Count from the friction log                         |
+| Runtime errors   | Panics and runtime errors point to the cause; inspector or debug overlay     | Examples quoted                                     |
+| Architecture fit | State and logic can live outside the UI and be tested without it             | Lines of logic testable without the framework       |
+| Upgrade cost     | Effort to move to a newer framework version                                  | Lines changed in an upgrade (e.g. gpui git → 0.2.2) |
+
+The executor keeps a **friction log** in `docs/research/<key>.md` under "DX notes" while building:
+each entry is what was attempted, what went wrong, and how long it took. Scores are assigned from
+that log at report time, by one reviewer for all three frameworks so the scale is consistent.
+
+### E. Quality, security, and release (measured or yes/no)
+
+| Aspect           | How                                                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Supply chain     | `cargo audit` advisories, `cargo deny check` (licenses, bans, sources, unmaintained), crate count (`scripts/bench-audit.sh`) |
+| Unsafe code      | `cargo geiger` unsafe usage in the framework and its dependencies                                                            |
+| Hardened runtime | App signs with hardened runtime and passes notarization                                                                      |
+| Mac App Store    | App runs with App Sandbox entitlements (files, network) without crashing                                                     |
+| Crash handling   | A panic on a background thread does not kill the UI; a crash-report hook is possible                                         |
+| Universal binary | arm64 + x86_64 build works; size of the universal binary                                                                     |
+| License          | Framework and full dependency tree are compatible with a commercial closed-source app                                        |
+
+### F. Project health (data from GitHub and crates.io)
+
+| Aspect          | How                                                                               |
+| --------------- | --------------------------------------------------------------------------------- |
+| Bus factor      | Contributors with ≥ 10 commits in the last 6 months; share of the top contributor |
+| Backing         | Company or individual; funding; who uses it in production                         |
+| Release cadence | Releases and tags in the last 12 months; semver policy                            |
+| Issue response  | Median time to first response on issues opened in the last 90 days                |
+| Roadmap         | Public roadmap; are the gaps found here (tray, menus, etc.) planned               |
+
+Collected by `scripts/project-health.sh` (uses `gh` and the crates.io API) into
+`results/<date>/<key>-health.json`.
 
 Every feature claim needs evidence: a file path and line in the framework repo,
 a documentation link, or a working example in `apps/`. Write "unverified"
@@ -73,12 +253,15 @@ when there is no evidence. Do not guess.
 
 ## Repository layout
 
-```
+```text
 apps/<key>-bench/         Standalone Cargo crate per framework (no shared workspace)
 scripts/                  Measurement and packaging scripts (bash, POSIX tools + jq)
 results/<date>/           Raw output per run: CSV/JSON + machine.txt
 docs/research/<key>.md    Research notes per framework
 docs/REPORT.md            Final comparison report
+assets/fonts/             Embedded fonts (Allo, Obel Mono), shared by all apps
+assets/themes/            Shared theme tokens (light, dark, high-contrast)
+assets/icon/, assets/dmg/ App icon (.icns + PNG sizes) and DMG background/license (`make icon`)
 vendor/                   Framework clones for source reading (gitignored)
 ```
 
@@ -90,19 +273,206 @@ mix their builds and distort build-time and dependency numbers.
 
 Every `apps/<key>-bench` implements the same behavior:
 
-1. Main window 1024×768 with a title, a button, and a 10,000-row virtual list.
-2. "Open child" button opens a 400×300 child window. Repeatable up to 5 times.
-3. Tray icon with a menu: Show, Hide, Open child, Quit.
+1. Main window 1024×768 with a title, a button, and a 10,000-row virtual list. The main window
+   uses a **custom titlebar**: native titlebar hidden, content drawn into the titlebar area (app
+   title plus the search box), native macOS traffic lights kept and repositioned to fit a 40 px
+   bar, the bar drags the window, and double-click zooms (follows the system setting).
+   `--native-titlebar` switches back to the standard titlebar (for comparison).
+
+2. "Open child" button opens a 400×300 child window. Repeatable up to 5 times. Children use a
+   frameless window with fully custom close/minimize buttons, rounded corners, and a
+   translucent (vibrancy/blur) background where supported. The UI follows the system light/dark
+   appearance and switches live when it changes.
+
+3. Tray icon with a menu: Show, Hide, Open child, Quit. Application menu bar, same structure
+   everywhere (shortcuts shown for macOS; use Ctrl instead of Cmd on Windows/Linux):
+   - **App menu (macOS only, titled with the app name)**: About <App>, Check for Updates…,
+     Settings… (Cmd+,), Services submenu (system-provided), Hide <App> (Cmd+H), Hide Others
+     (Opt+Cmd+H), Show All, Quit <App> (Cmd+Q). On Windows/Linux, About and Check for Updates
+     move to Help, Settings to File (or Edit → Preferences on Linux), and Quit/Exit to File.
+   - **File**: New Window / Open child (Cmd+N), Load from DB (Cmd+O), Fetch from HTTP
+     (Shift+Cmd+O), Recent submenu (last 3 actions, updated at runtime), Close Window (Cmd+W).
+   - **Edit**: Undo, Redo, Cut, Copy, Paste, Select All, Find (Cmd+F, focuses search). On macOS
+     these must work in the search box through the standard responder actions, including
+     system-added items (AutoFill, Emoji & Symbols, Start Dictation) when the system adds them.
+   - **View**: Toggle Dark Mode (checkmark item), Show Fonts Window, Zoom In/Out/Reset (Cmd+=,
+     Cmd+-, Cmd+0, scales UI text), Enter Full Screen (Ctrl+Cmd+F on macOS, F11 elsewhere).
+   - **Window**: Minimize (Cmd+M), Zoom, Bring All to Front, and the list of open windows
+     (macOS adds this automatically when the menu is registered as the Windows menu).
+   - **Help**: Documentation (opens a URL), and on macOS the system Help search field.
+   - Dynamic state: "Insert 10k" is disabled while a DB write runs; the dark-mode checkmark
+     follows the current appearance.
+   - Context menu (right-click) on a list row: Copy Name, Copy as JSON, Delete Row.
+   - **Keyboard shortcuts** (in addition to the menu accelerators above):
+     - List: Up/Down, PageUp/PageDown, Home/End move the selection; Enter opens the row in a
+       child window; Cmd+C copies the selected row.
+     - Escape closes the focused child window; Tab/Shift+Tab cycles focus (search box, buttons,
+       list).
+     - Chord: Cmd+K then Cmd+T toggles dark mode.
+     - Global hotkey Ctrl+Opt+Space shows/hides the main window even when the app is in the
+       background.
+     - `--keymap=<file.json>` overrides bindings at startup (format: `{"action": "shortcut"}`),
+       and the menu shows the overridden shortcut.
+     - When the search box is focused, text editing keys (Cmd+A, Cmd+Z, arrows) go to the text
+       field, not to list or app bindings.
+
 4. SQLite panel: "Load" button fills the list from `items` table (100,000
    rows), a search box filters with `LIKE`, and an "Insert 10k" button writes
    rows in one transaction. All database calls run off the UI thread.
    Database path is given with `--db=<path>`.
-5. CLI flags for automation:
+
+5. Fonts: UI text uses embedded Allo; the list rows' id column and the search box use embedded Obel
+   Mono. A "Fonts" child window shows sample text in Allo, Obel Mono, and two system fonts
+   (`Helvetica Neue`, `Menlo`), each in Regular/Medium/Bold. `--no-embedded-fonts` uses system
+   fonts only (to measure the cost of embedding at startup).
+
+6. HTTP panel: "Fetch" loads `items.json` into the list; "Fetch 100" runs the 100 small requests
+   and shows a progress count. Requests run off the UI thread and are cancelled when their window
+   closes. The base URL is given with `--http-base=<url>`.
+
+7. Update: "Check for updates" in the main window and tray menu reads the manifest at
+   `--update-url=<url>` (served by the local fixture server), verifies the signature, and shows
+   "up to date" or "update available". Download, install, and relaunch are verified later at the
+   packaging stage using a signed bundle; the app only needs the code path wired.
+
+8. CLI flags for automation:
    - `--exit-after-first-frame`: print `FIRST_FRAME_MS=<n>` to stdout, then exit.
-   - `--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write>`: run the
-     scenario, print metrics as one JSON line to stdout, then exit.
-6. If the framework lacks a feature, keep the app working without it and record
-   the gap in `docs/research/<key>.md`. Do not fake it.
+   - `--scenario=<name>`: run the scenario, print metrics as one JSON line to stdout, then exit.
+     Names: `idle`, `scroll`, `multiwindow`, `db-load`, `db-search`, `db-write`, `http-load`,
+     `http-concurrent`, `http-slow`, `update-check`.
+   - `--duration=<seconds>`: how long `idle` and `scroll` run (default 10), so external samplers
+     (`powermetrics`, `footprint`) get stable readings.
+   - On start, print `PID=<pid>` to stdout so scripts can attach samplers.
+   - Each time a window opens, print `WINDOW_ID=<CGWindowID> NAME=<main|child-N|fonts|...>`
+     (on macOS the `NSWindow.windowNumber`), so scripts can capture that window.
+   - `--state=<name>` opens the app in a fixed UI state for screenshots (see "Screenshots"):
+     loads data, opens the named window, applies the theme from `--theme=light|dark`, then
+     prints `STATE_READY` and keeps running.
+
+9. Tests (`cargo test`), using the framework's own test tooling where it exists, same cases in
+   every app:
+   - state logic: filter results for a query, insert updates the count;
+   - UI: click "Open child" opens a window; closing main closes children;
+   - UI: typing in the search box filters the list (with async DB work awaited);
+   - UI: scrolling the list to row 9,999 renders that row;
+   - headless: whether the UI tests run without a visible window or display.
+
+   Tests that the framework cannot support are marked `#[ignore]` with a reason, not deleted.
+
+10. If the framework lacks a feature, keep the app working without it and record the gap in
+    `docs/research/<key>.md`. Do not fake it.
+
+### Test app, phase 2
+
+Built after phase 1 (items 1–10) works and is verified. Same rules: identical behavior in every
+app, gaps recorded instead of faked.
+
+1. **Editor window** (File → Open Editor, Cmd+E): two tabs.
+   - Plain textarea loaded with `results/tmp/editor/plain.txt` (10,000 lines), Obel Mono.
+   - Code editor loaded with `results/tmp/editor/sample.rs` (10,000 lines): line numbers,
+     syntax highlighting with `syntect` (pinned, pure-Rust regex feature) unless the framework
+     ships its own highlighter, selection, undo/redo, current-line highlight.
+   - Fixtures from `scripts/editor-fixtures.sh` (deterministic).
+2. **Layout window** (View → Layout Demo): nested flex rows/columns, a grid with fractional
+   columns, wrapping text, min/max constraints, an absolutely positioned overlay, and an RTL
+   toggle that mirrors the layout. `--scenario=layout-stress` builds 5,000 nodes.
+3. **Images window**: 1,000 thumbnails generated from `scripts/image-fixtures.sh` in a scrolling
+   grid (`--scenario=images`).
+4. **Accessibility**: every control has a role and label; the list exposes rows; focus order is
+   logical. Verify with Accessibility Inspector and VoiceOver.
+5. **IME and i18n**: the search box and editor accept Japanese/Chinese composition and Arabic;
+   the Fonts window adds a mixed-script line (Latin, CJK, Arabic, Devanagari, Thai, emoji ZWJ).
+6. **Clipboard and drag and drop**: copy a row as text and as JSON; paste an image into the
+   editor window (shown, not saved); drop a `.json` file on the list to import rows; drag a row
+   out as a file.
+7. **Dialogs**: File → Export (save dialog, JSON), File → Import (open dialog), confirm dialog
+   before Delete Row, folder picker in Settings.
+8. **Notifications**: notify when "Insert 10k" finishes, with a "Show" action.
+9. **Single instance and deep link**: second launch focuses the first window; `battle://row/<id>`
+   opens that row; registering requires the bundled `.app`, so verify at packaging time.
+10. **Dock and autostart**: Dock badge with the number of open child windows, Dock menu with
+    "Open child", "Launch at login" toggle in Settings.
+11. **Secure storage**: Settings stores a dummy API token in the Keychain and reads it back.
+12. **Animation**: child windows fade/slide in; list selection animates; both respect reduce
+    motion.
+13. **Web view**: View → Web View (Cmd+Shift+W) opens `https://browserleaks.com/webgl` in an
+    in-app web view embedded in a native layout (toolbar with Back, Forward, Reload, URL label
+    above it). Use the framework's web view if it has one, otherwise `wry` (pinned). Send one
+    message each way (Rust → JS sets a banner; JS → Rust reports `navigator.userAgent` and the
+    WebGL renderer string, shown in the toolbar). If embedding is impossible, open a separate
+    `wry` window; record which. This test needs internet, unlike the HTTP benchmarks.
+14. **Crash handling**: `--scenario=panic-bg` panics on a background thread; the UI must survive
+    and show an error.
+15. **Routing**: the main window has a sidebar with routes Home (list), Data (SQLite + HTTP),
+    Files, Editor, Settings, and About, plus a detail route `/item/<id>` opened from the list.
+    Back/forward with Cmd+[ / Cmd+] and trackpad swipe; `--route=<path>` sets the start route;
+    `battle://route/<path>` navigates there (verified at packaging). Home keeps its scroll
+    position and search text when returning; Settings is rebuilt each visit.
+16. **Files window** (File → Open File…, Opt+Cmd+O; dropping a file on the window also opens it):
+    CSV opens in a sortable table (click header to sort, virtualized rows); Markdown renders as rich
+    text with syntax-highlighted code blocks (`pulldown-cmark` pinned, unless the framework ships a
+    Markdown widget) and local images; a "Watch" toggle reloads on external change (`notify`
+    pinned). Parsing runs off the UI thread with a progress bar and a Cancel button. Fixtures from
+    `scripts/file-fixtures.sh` (deterministic CSV and Markdown, plus a UTF-8 BOM CSV and one with
+    invalid bytes).
+17. **Themes**: View → Theme submenu with radio items System, Light, Dark, High Contrast; the
+    accent color follows the macOS accent setting; `--theme-file=<file.json>` loads design tokens
+    (colors, font sizes, spacing, radius) from `assets/themes/*.json` and reloads them when the
+    file changes; all open windows switch together.
+18. **New scenarios**: `input-latency`, `textarea-type`, `editor-open`, `editor-type`,
+    `editor-scroll`, `layout-stress`, `resize`, `images`, `panic-bg`, `csv-load`, `csv-sort`,
+    `md-load`, `md-scroll`, `file-watch`, `routes`, `webview`, `theme-switch`, with the same JSON
+    output and frame-time definitions as phase 1.
+
+### Packaging stage
+
+After phase 2, each app is packaged for macOS with the same branding:
+
+- App icon from `assets/icon/` (1024 px master → `.icns` via `iconutil`, plus dark and tinted
+  variants where supported), display name "Battle <Framework>", bundle id
+  `dev.battle.<key>`, version `0.1.0`, category Developer Tools, minimum macOS from the
+  framework's requirement.
+- DMG with the background from `assets/dmg/background.png` (and `@2x`), app icon on the left,
+  `Applications` shortcut on the right, fixed window size, custom volume icon, and a license
+  agreement page.
+- Tool: the framework's own bundler if it has one, otherwise `cargo-packager` (pinned); a custom
+  script only where neither supports a feature (record which features needed it).
+- Signing: ad-hoc by default. Developer ID signing and notarization only when the user provides
+  credentials; agents never handle secrets.
+- Verify: `codesign -dv`, `spctl -a -vv` (expected to fail without Developer ID), mount the DMG
+  and check layout by screenshot, install, launch, then run the update flow end to end (item 7).
+- Measure: `.app` and `.dmg` size, packaging time.
+
+### Screenshots
+
+The report shows the same screens for every app, light and dark, captured with the
+**Screendrop MCP server** (`screendrop`, configured locally in Claude Code). The `tester` agent
+starts the app with `--state=<name> --theme=<light|dark>`, waits for `STATE_READY`, captures the
+window named by `WINDOW_ID` (window only, 2×, same display for all apps), and saves it to the path
+below. Menus, the tray menu, and the mounted DMG are captured as a screen region. Screendrop
+needs Screen Recording permission (granted by the user once). If the MCP server is not available
+in a session, stop and report it; do not fall back to another capture method silently.
+
+| State            | What is on screen                                                    |
+| ---------------- | -------------------------------------------------------------------- |
+| `main`           | Main window with custom titlebar, list loaded from SQLite            |
+| `main-native`    | Same with `--native-titlebar`                                        |
+| `children`       | Main window plus 3 child windows (frameless, translucent)            |
+| `fonts`          | Fonts window                                                         |
+| `menu-app`       | macOS app-name menu open                                             |
+| `menu-file`      | File menu open, Recent submenu expanded                              |
+| `tray`           | Tray menu open                                                       |
+| `context`        | Context menu on a list row                                           |
+| `editor`         | Code editor tab with `sample.rs` (phase 2)                           |
+| `layout`         | Layout demo, LTR and RTL (phase 2)                                   |
+| `files-csv`      | CSV table sorted by a column (phase 2)                               |
+| `files-md`       | Markdown document rendered (phase 2)                                 |
+| `webview`        | Web view on `https://browserleaks.com/webgl` (phase 2)               |
+| `dmg`            | Mounted DMG window (packaging stage)                                 |
+
+Output: `docs/screenshots/<key>/<state>-<light|dark>.png`, committed (PNG, lossless). States a
+framework cannot show get a placeholder entry in the report, not a fake image. The report places the
+three apps side by side per state.
 
 Shared release profile (copy into each `Cargo.toml`):
 
@@ -123,10 +493,14 @@ debug = false
 3. **Measure** (`tester` agent): run `scripts/`, store raw output in
    `results/<date>/`, record machine info (`sw_vers`, `uname -m`, `rustc -V`,
    CPU, RAM, power source).
-4. **Report**: write `docs/REPORT.md` from the raw results. Each number must
-   link to its raw file.
+4. **Report**: write `docs/REPORT.md` from the raw results. Each number must link to its raw
+   file. The report always includes a **time cost** table per framework: clean release build,
+   incremental build, test build, test run, total build + test, and edit-to-screen (with and
+   without hot reload), and the screenshots per state side by side (see "Screenshots").
 
-Work one framework at a time per step. Finish and verify before moving on.
+Research and app building may run in parallel across frameworks (separate
+folders). Measurement must run one framework at a time, never in parallel with
+builds or other measurements.
 
 ## Measurement rules
 
@@ -134,31 +508,54 @@ Work one framework at a time per step. Finish and verify before moving on.
 - Laptop on AC power, other heavy apps closed, display not sleeping.
 - Warm-up 3 runs, then at least 20 measured runs. Report median and p95, not
   only the mean.
+- `powermetrics` needs `sudo`; agents never run `sudo`. GPU/energy runs are
+  started by the user (script prints the exact command), other metrics are not.
 - Never edit raw results by hand. If a run is bad, rerun it and note why.
 - Pin each framework to a specific git commit or version in `Cargo.toml` and
   record it in the report.
 
 ## Conventions
 
+- Dependencies: every crate in every `Cargo.toml` (normal, dev, and build dependencies) uses an
+  exact version, `"=x.y.z"` (e.g. `gpui = "=0.2.2"`, `rusqlite = { version = "=x.y.z", ... }`).
+  Git dependencies use a full commit `rev`, never a branch. Commit each app's `Cargo.lock`.
 - Rust stable (see `rust-toolchain.toml`). Run `cargo fmt` and
   `cargo clippy -- -D warnings` in each app before committing.
 - Scripts: `bash` with `set -euo pipefail`; check that required tools exist.
-- Docs and code comments in English.
+- Docs and code comments in English. Markdown is checked with `rumdl` (`.rumdl.toml`): run
+  `make fmt-md` before committing docs.
 - Commit messages: Conventional Commits (`feat(gpui): ...`, `docs: ...`).
+- **Atomic commits**: every agent commits its own work as it goes, one logical change per
+  commit:
+  - One concern per commit: one feature, fix, script, or doc topic. Do not mix frameworks
+    (`apps/gpui-bench` and `apps/rune-bench` never share a commit), and do not mix code with
+    unrelated doc or config changes.
+  - Each commit leaves the tree working: the touched app builds, `cargo fmt`/`clippy` pass,
+    scripts pass `bash -n`, Markdown passes `rumdl check`.
+  - `Cargo.toml` and its `Cargo.lock` change in the same commit.
+  - Stage explicit paths only (`git add <path>...`, or `git add -p`), never `git add -A`,
+    `git add .`, or `git commit -a`: several agents share this working tree, and you must not
+    commit someone else's half-done files. Check `git diff --cached --stat` before committing.
+  - If `.git/index.lock` exists, another agent is committing: wait a few seconds and retry; never
+    delete the lock.
+  - Do not push, amend, rebase, or force anything unless the user asks. The main session pushes.
+  - Raw results are committed per run (`results/<date>/` for one framework in one commit), and
+    never edited afterwards.
 - Do not commit build output, `vendor/`, or `.dmg`/`.app` files. Commit sizes
   and numbers instead.
 
 ## Required tools
 
-`rustup`, `cargo`, `hyperfine`, `jq`, `gh`, `sqlite3`. macOS: Xcode Command Line Tools.
-Install missing ones with `brew install hyperfine`.
+`rustup`, `cargo`, `hyperfine`, `jq`, `gh`, `sqlite3`, `python3` (fixture server), `rumdl`
+(Markdown lint/format). macOS: Xcode Command Line Tools. Run `make prepare` to install missing
+tools.
 
 ## Claude Code agents
 
 Defined in `.claude/agents/`:
 
 | Agent        | Model      | Use for                                               |
-|--------------|------------|-------------------------------------------------------|
+| ------------ | ---------- | ----------------------------------------------------- |
 | `researcher` | Sonnet 5.5 | Reading framework source/docs, filling research notes |
 | `executor`   | Sonnet 5.5 | Writing bench apps, scripts, and fixes                |
 | `tester`     | Sonnet 5.5 | Running builds, benchmarks, and recording results     |
