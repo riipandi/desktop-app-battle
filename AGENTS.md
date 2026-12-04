@@ -167,6 +167,12 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
 - **Clipboard and drag and drop**: text, images, and files; drag files from Finder/Explorer into
   the app and out of the app.
 - **Native dialogs**: open/save file, folder picker, alert/confirm, color/font pickers.
+- **About window**: the standard macOS About panel (`orderFrontStandardAboutPanel` with name,
+  version, build, copyright, credits, and icon from the bundle) and a fully custom About window
+  (own layout, app icon, version and build, framework name and pinned version, links that open in
+  the browser, a scrollable credits/licenses list, a "Copy version info" button). Check that it
+  opens once (a second click focuses it), is not resizable, closes with Esc and Cmd+W, and appears
+  from the app menu on macOS and Help on Windows/Linux. Record what is built in.
 - **Notifications**: system notifications with actions; permission flow on macOS.
 - **Single instance and deep links**: second launch focuses the first instance, `battle://` URL
   scheme, file associations, opening files dropped on the Dock icon.
@@ -300,10 +306,11 @@ Every `apps/<key>-bench` implements the same behavior:
    windows stay reachable from the tray and the global hotkey. Application
    menu bar, same structure everywhere (shortcuts shown for macOS; use Ctrl instead of Cmd on
    Windows/Linux):
-   - **App menu (macOS only, titled with the app name)**: About <App>, Check for Updates…,
-     Settings… (Cmd+,), Services submenu (system-provided), Hide <App> (Cmd+H), Hide Others
-     (Opt+Cmd+H), Show All, Quit <App> (Cmd+Q). On Windows/Linux, About and Check for Updates
-     move to Help, Settings to File (or Edit → Preferences on Linux), and Quit/Exit to File.
+   - **App menu (macOS only, titled with the app name)**: About <App> (opens the custom About
+     window; Opt+click opens the standard macOS About panel), Check for Updates…, Settings… (Cmd+,),
+     Services submenu (system-provided), Hide <App> (Cmd+H), Hide Others (Opt+Cmd+H), Show All, Quit
+     <App> (Cmd+Q). On Windows/Linux, About and Check for Updates move to Help, Settings to File (or
+     Edit → Preferences on Linux), and Quit/Exit to File.
    - **File**: New Window / Open child (Cmd+N), Load from DB (Cmd+O), Fetch from HTTP
      (Shift+Cmd+O), Recent submenu (last 3 actions, updated at runtime), Close Window (Cmd+W).
    - **Edit**: Undo, Redo, Cut, Copy, Paste, Select All, Find (Cmd+F, focuses search). On macOS
@@ -478,6 +485,7 @@ in a session, stop and report it; do not fall back to another capture method sil
 | `tray`           | Tray menu open                                                       |
 | `tray-only`      | Cmd+Tab switcher and Dock with the app in tray-only mode (absent)    |
 | `context`        | Context menu on a list row                                           |
+| `about`          | Custom About window                                                  |
 | `editor`         | Code editor tab with `sample.rs` (phase 2)                           |
 | `layout`         | Layout demo, LTR and RTL (phase 2)                                   |
 | `files-csv`      | CSV table sorted by a column (phase 2)                               |
