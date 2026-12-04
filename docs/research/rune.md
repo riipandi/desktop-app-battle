@@ -1587,6 +1587,54 @@ Manager and the Secret Service are not wired).
   headless UI test that clicks Save Token and Remove Token. `State` starts with the real Keychain in
   the app and a map in tests, so no test touches the real one by accident.
 
+## Animation and micro-interactions
+
+Rune's motion is declarative: an element property (`opacity`, `scale`, `rotate`, a layout size,
+hover and press tracks, a presence `Transition`) animates when it changes, on the curve the element
+names (`opacity_motion`, `scale_motion`, `frame_motion`, `hover_motion`, `press_motion`,
+`transition_motion`) or on Rune's default spring. That makes docs/design.md "Motion" mostly a matter
+of passing the theme's `motion` tokens (`motion.rs`: durations, the cubic Bezier, `press_scale`,
+`tooltip_delay_ms`) to these calls. Reduce Motion is Rune's: it turns `press_scale` off, shortens
+timed curves to a crossfade and lands layout and transform changes at once (`Cx::is_reduced_motion`
+tells the app, which the bar chart checks for its own hand-made tween). Every animation is
+interruptible (a change starts from the value on screen).
+
+| Element (design.md)        | How                                                                                                                               | Status  |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| Button hover and press     | `hover_motion`, `press_scale(press_scale)`, `press_brightness(0.92)`, `press_motion`, `fast_ms`                                   | done    |
+| Disabled to enabled        | `opacity` 0.4 / 1.0 with `opacity_motion(fast_ms)`                                                                                | done    |
+| Focus ring                 | Rune draws it with its own motion; there is no hook for a duration (`focus_ring` takes width, offset, color)                      | gap     |
+| Checkbox, radio, toggle    | Rune-kit's `Switch` on `Kit.motion.control`, set to `fast_ms` (`theme::kit`); the knob slide is the kit's                         | partial |
+| Grid row hover, selection  | Rune-kit's `Table` on `Kit.motion.hover` (`fast_ms`); the selection fill is the kit's                                             | partial |
+| Sort arrow rotation        | The kit draws the arrow itself; no rotation hook                                                                                  | gap     |
+| Sidebar selection          | One highlight element with `matched(..)` and `matched_motion(normal_ms)` flies to the new row                                     | done    |
+| Sidebar collapse           | `Tx::motion_curve` on the token curve (`normal_ms`), none under Reduce Motion                                                     | done    |
+| Tooltip                    | `help_delay(tooltip_delay_ms)`; the fade is Rune's tooltip, on `Kit.motion.overlay`                                               | partial |
+| Error banner, crash banner | `Transition::offset(0, -8)` plus `opacity`, `transition_motion(normal_ms)`; `Tx::animated()` because a task, not input, brings it | done    |
+| Progress bar               | `frame_motion(normal_ms)` on the fill; the indeterminate shimmer is not built                                                     | partial |
+| Long-running button        | Rune-kit `Spinner` plus the loading text, accessible name unchanged (`busy_button`)                                               | done    |
+| Child window open          | Content `opacity` 0 to 1 and `scale` 0.96 to 1 on `normal_ms`, started at the first presented frame (`Tx::animated()`)            | done    |
+| Empty state to loaded rows | `Transition::opacity` on the grid, `transition_motion(normal_ms)`, `Tx::animated()` on the first rows                             | done    |
+
+- **Cause rule.** Rune plays an entrance or a change only in a commit that input caused; a poll, a
+  wake or a task result lands at once unless the handler calls `Tx::animated()`. Every row above
+  that is driven by a task needed it, which is easy to forget (the banner did not slide until `poll`
+  called it).
+- **Child window open and `multiwindow`.** `open_ms_each` ends at the first presented frame, which
+  is now the first frame of the fade (the content is transparent in it); the five windows read 89.6
+  ms for the first and about 105 ms for the others (no number from before the animation was taken in
+  this batch).
+- **Cost.** The scenarios still pass `scripts/check-schema.sh` (`multiwindow`, `routes`,
+  `sidebar-toggle`, `db-load`, `scroll`, `panic-bg`, `theme-switch`); `routes` warm p50 was 23 to 39
+  ms and p95 73 to 123 ms over several runs on a busy machine, with and without the sidebar
+  highlight flight, so no animation is blamed for it. A micro-animation that costs frames is not
+  visible in these numbers.
+- **Idle.** Separately, and not caused by this item: `idle` now records about 60 presented frames
+  per second and 10 to 17% of a core on the Home route (see KI-133).
+- Tests: the tokens reach the kit's motion, a busy button shows a spinner and keeps its name, the
+  child view's content element, and (earlier) the bar chart's Reduce Motion jump. What a transition
+  looks like frame by frame was not captured.
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1897,6 +1945,20 @@ history; the other agents were compiling at the same time on this machine.
   - Build (about 40 min): a trait for the store so the UI test does not write to the real Keychain;
     the real round trip passed on the first run with no prompt.
   - AI-assistant fit: 0 invented APIs.
+- **Animation (item 12).**
+  - Checking Rune first (about 15 min): the `El` motion calls cover almost every row of the table;
+    the docs say which commits animate (`Tx::animated`) and what Reduce Motion does to each.
+  - Build (about 2.5 h, 1 h of it chasing idle frames): the unprompted-commit rule cost a round (a
+    banner brought by a task appeared without sliding). The child test failed because an element at
+    opacity 0 is not in the accessibility tree: the test's window is not a tracked child, so it
+    shows at once.
+  - Chasing `idle` (about 1 h): after the motion work `idle` recorded 300 frames in 5 s. Switching
+    off, one at a time, the sidebar highlight, the buttons' motion, the Trend sparklines, the kit
+    tokens, the tooltip delay, the root drop handler, the Dock menu and each batch C poll changed
+    nothing; a build of the commit before batch C (`c788d25`) showed the same 298 frames and 16%
+    CPU, so it is older than this batch and its cause is open (KI-133).
+  - AI-assistant fit: 0 invented APIs; one wrong a11y role string in a test ("progressbar", Rune
+    says "progress-indicator").
 
 ## Next steps
 

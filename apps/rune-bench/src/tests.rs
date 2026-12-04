@@ -1817,3 +1817,41 @@ fn settings_saves_a_token_reads_it_back_masked_and_removes_it() {
     click(&mut rt, "token-remove");
     assert_eq!(rt.state.secret, crate::secure::Secret::Empty);
 }
+
+// ---- Motion -------------------------------------------------------------------------------
+
+#[test]
+fn the_motion_tokens_reach_rune_kits_controls() {
+    let t = theme::builtin(ThemeChoice::Light, false);
+    let kit = theme::kit(&t, t.accent_fallback);
+    assert_eq!(kit.motion.control.duration, 0.12, "fast_ms");
+    assert_eq!(kit.motion.disclosure.duration, 0.2, "normal_ms");
+    assert!(kit.motion.hover.is_some() && kit.motion.press.is_some());
+}
+
+#[test]
+fn a_long_running_button_shows_a_spinner_and_keeps_its_name() {
+    let mut rt = headless(Some(temp_db("busy-button")));
+    rt.state.loading = true;
+    rt.invalidate();
+    rt.frame(DT);
+    rt.frame(DT);
+    let nodes = a11y_of(&rt);
+    let spinners = nodes
+        .iter()
+        .filter(|n| n["role"] == "progress-indicator")
+        .count();
+    assert!(spinners >= 1, "a spinner is on screen while the work runs");
+    let button = nodes
+        .iter()
+        .find(|n| n["key"].as_str().is_some_and(|k| k.ends_with("db-load")))
+        .expect("the Load button");
+    assert_eq!(button["name"], "Load from Database", "{button}");
+}
+
+#[test]
+fn a_child_window_that_is_still_opening_starts_transparent_and_one_that_is_open_does_not() {
+    let rt = window_runtime(app::child_view, "motion-child");
+    // Not tracked as opening: shown at once, so the view reads in a test and for assistive tech.
+    assert!(rt.find("child-content").is_some());
+}

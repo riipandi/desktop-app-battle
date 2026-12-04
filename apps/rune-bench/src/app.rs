@@ -194,6 +194,8 @@ pub struct State {
     pub web: crate::web::WebState,
     /// What the Dock badge shows now, and what Settings knows about the login item.
     pub dock_badge: u32,
+    /// Which banners (error, crash) the last poll saw, so a new one slides in.
+    pub banners_seen: (bool, bool),
     pub login: crate::dock::Login,
     /// The dummy API token in the Keychain (Settings), and the store the headless calls use.
     pub secret: crate::secure::Secret,
@@ -308,6 +310,7 @@ impl State {
             terminal: crate::terminal_ui::Terminal::new(),
             web: crate::web::WebState::new(),
             dock_badge: 0,
+            banners_seen: (false, false),
             login: crate::dock::Login::Unknown,
             secret: crate::secure::Secret::Unknown,
             secret_store: crate::secure::default_store(),
@@ -519,6 +522,7 @@ impl State {
                 // A "Load" or a fetch that finished first wins.
                 match rows {
                     Ok(rows) if s.source.is_empty() && !s.loading => {
+                        tx.animated();
                         s.status = format!(
                             "{} rows · Loaded from SQLite in {}",
                             fmt_count(rows.len()),
@@ -573,6 +577,8 @@ impl State {
     fn land_chunk(&mut self, chunk: Vec<Row>, first: bool, tx: &mut Tx) {
         tx.instant();
         if first {
+            // The grid replaces the empty state with a fade although no input caused this.
+            tx.animated();
             self.replace_source(chunk);
             bench::mark_rows_landed();
         } else {
@@ -920,7 +926,9 @@ impl State {
                     presented_key.clone(),
                     at.saturating_duration_since(requested).as_secs_f64() * 1000.0,
                 );
-                handle.update(move |s, _| {
+                handle.update(move |s, tx| {
+                    // The open animation plays although no input caused this commit.
+                    tx.animated();
                     if let Some(c) = s.children.iter_mut().find(|c| c.key == key) {
                         c.open_ms = Some(ms);
                     }
@@ -1460,6 +1468,12 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     changed |= s.terminal_poll();
     changed |= s.web.poll();
     s.sync_dock();
+    // A banner that a task brought slides in although no input caused it.
+    let banners = (s.error.is_some(), s.crash.is_some());
+    if (banners.0 && !s.banners_seen.0) || (banners.1 && !s.banners_seen.1) {
+        tx.animated();
+    }
+    s.banners_seen = banners;
     changed |= bench::state_step(s, tx);
     changed |= bench::step(s, tx);
     changed

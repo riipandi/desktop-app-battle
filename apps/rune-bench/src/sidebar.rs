@@ -6,7 +6,7 @@
 //! the layout change on the curve the handler names (`Tx::motion_curve`), and a clipped wrapper
 //! with a fixed-width inner column makes the rows slide instead of squash.
 
-use rune::{Color, Cursor, Curve, Drag, Easing, El, Phase, Tx, col, el};
+use rune::{Color, Cursor, Curve, Drag, El, Phase, Tx, col, el};
 
 use crate::app::State;
 use crate::theme::Tokens;
@@ -66,10 +66,7 @@ impl Pane {
 
 /// The curve of a toggle: 200 ms, `cubic-bezier(0.2, 0, 0, 1)`.
 fn curve() -> Curve {
-    Curve::tween(
-        ANIMATION_MS as f32 / 1000.0,
-        Easing::cubic(0.2, 0.0, 0.0, 1.0),
-    )
+    crate::motion::Motion::default().normal()
 }
 
 impl State {
@@ -118,6 +115,11 @@ pub fn toggle_button(s: &State, t: &Tokens, accent: Color) -> El {
         .radius(t.radius_md)
         .center()
         .hover_fill(t.surface_alt)
+        .hover_motion(t.motion.fast(), t.motion.fast())
+        .press_scale(t.motion.press_scale)
+        .press_motion(t.motion.fast(), t.motion.fast())
+        // The tooltip waits `tooltip_delay_ms`, then fades in on the overlay spring (`fast_ms`).
+        .help_delay(f64::from(t.motion.tooltip_delay_ms) / 1000.0)
         .focus_ring(2.0, 1.0, accent)
         .child(glyph)
         .on_press_tx(|s: &mut State, tx| s.toggle_sidebar(tx))

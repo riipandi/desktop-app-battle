@@ -65,6 +65,19 @@ impl Motion {
         bez(y1, y2, 0.5 * (lo + hi))
     }
 
+    /// The `fast_ms`, `normal_ms` and `slow_ms` tweens on the token's easing.
+    pub fn fast(&self) -> Curve {
+        self.curve(self.fast_ms)
+    }
+
+    pub fn normal(&self) -> Curve {
+        self.curve(self.normal_ms)
+    }
+
+    pub fn slow(&self) -> Curve {
+        self.curve(self.slow_ms)
+    }
+
     /// A Rune tween of `ms` on this easing, for `Tx::motion_curve`.
     pub fn curve(&self, ms: f32) -> Curve {
         let [a, b, c, d] = self.easing;

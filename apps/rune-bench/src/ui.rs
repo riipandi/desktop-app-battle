@@ -82,6 +82,50 @@ pub(crate) fn button(
     caption: &str,
     enabled: bool,
 ) -> El {
+    button_with(t, accent, z, key, caption, enabled, None)
+}
+
+/// A button whose work is running: the label becomes a spinner and `loading` (docs/design.md
+/// "Motion", long-running button). The accessible name stays `caption`.
+pub(crate) fn busy_button(
+    t: &Tokens,
+    accent: Color,
+    z: f32,
+    key: &'static str,
+    caption: &str,
+    loading: &str,
+    busy: bool,
+) -> El {
+    button_with(t, accent, z, key, caption, !busy, busy.then_some(loading))
+}
+
+fn button_with(
+    t: &Tokens,
+    accent: Color,
+    z: f32,
+    key: &'static str,
+    caption: &str,
+    enabled: bool,
+    loading: Option<&str>,
+) -> El {
+    let m = &t.motion;
+    let ink = if enabled { t.text } else { t.text_muted };
+    let face = text(loading.unwrap_or(caption).to_string())
+        .font(font(t, z, t.font_md, 500.0))
+        .color(ink);
+    let content = match loading {
+        Some(_) => rune::row()
+            .items_center()
+            .gap(t.space_sm)
+            .child(
+                rune_kit::Spinner::new()
+                    .size(14.0)
+                    .color(t.text_muted)
+                    .build(&theme::kit(t, accent)),
+            )
+            .child(face),
+        None => rune::row().items_center().child(face),
+    };
     let b = el()
         .key(key)
         .role("button")
@@ -90,18 +134,22 @@ pub(crate) fn button(
         .px(t.space_md)
         .radius(t.radius_md)
         .center()
-        .child(
-            text(caption.to_string())
-                .font(font(t, z, t.font_md, 500.0))
-                .color(if enabled { t.text } else { t.text_muted }),
-        );
+        .fill(t.surface_alt)
+        // Disabled to enabled fades from 40% to 100% on `fast_ms`.
+        .opacity(if enabled { 1.0 } else { 0.4 })
+        .opacity_motion(m.fast())
+        .child(content);
     if enabled {
         b.focusable(true)
-            .fill(t.surface_alt)
             .hover_fill(t.border)
+            .hover_motion(m.fast(), m.fast())
+            // The press scales to `press_scale` and darkens.
+            .press_scale(m.press_scale)
+            .press_brightness(0.92)
+            .press_motion(m.fast(), m.fast())
             .focus_ring(2.0, 1.0, accent)
     } else {
-        b.disabled(true).fill(t.surface)
+        b.disabled(true)
     }
 }
 
@@ -117,6 +165,22 @@ pub(crate) fn action(
 ) -> El {
     let b = button(t, accent, z, key, caption, enabled);
     if enabled { b.on_press_tx(on_press) } else { b }
+}
+
+/// A long-running button with its press handler (only when idle).
+#[allow(clippy::too_many_arguments)]
+fn long_action(
+    t: &Tokens,
+    accent: Color,
+    z: f32,
+    key: &'static str,
+    caption: &str,
+    loading: &str,
+    busy: bool,
+    on_press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let b = busy_button(t, accent, z, key, caption, loading, busy);
+    if busy { b } else { b.on_press_tx(on_press) }
 }
 
 // ---- data grid ----------------------------------------------------------------------------
@@ -244,6 +308,9 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     .on_drop_files(|s: &mut State, files, _| s.import_dropped(files))
     .accepts_extensions(&["json"])
     .key("list")
+    // Rows that replace the empty state fade in on `normal_ms` (no layout jump).
+    .transition(rune::Transition::opacity())
+    .transition_motion(t.motion.normal(), t.motion.fast())
     .grow(1.0)
     .min_h(0.0)
 }
@@ -282,41 +349,45 @@ fn framework_label() -> String {
 fn toolbar(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     let group = || row().items_center().gap(t.space_sm);
     let db = group()
-        .child(action(
+        .child(long_action(
             t,
             accent,
             z,
             "db-load",
             "Load from Database",
-            !s.loading,
+            "Loading…",
+            s.loading,
             |s, _| s.start_load(),
         ))
-        .child(action(
+        .child(long_action(
             t,
             accent,
             z,
             "db-insert",
             "Insert 10,000 Rows",
-            !s.writing,
+            "Inserting…",
+            s.writing,
             |s, _| s.start_insert(),
         ));
     let net = group()
-        .child(action(
+        .child(long_action(
             t,
             accent,
             z,
             "http-fetch",
             "Fetch from Server",
-            !s.fetching,
+            "Fetching…",
+            s.fetching,
             |s, _| s.start_fetch(None),
         ))
-        .child(action(
+        .child(long_action(
             t,
             accent,
             z,
             "http-fetch-100",
             "Fetch 100 Requests",
-            !s.fetching,
+            "Fetching…",
+            s.fetching,
             |s, _| s.start_fetch_many(),
         ));
     let mut windows = group()
@@ -365,11 +436,18 @@ fn toolbar(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
         .child(windows)
 }
 
+/// A banner slides down 8 px and fades in; dismissing it slides up and fades out.
+fn banner_motion() -> rune::Transition {
+    rune::Transition::offset(0.0, -8.0).combined(rune::Transition::opacity())
+}
+
 /// The banner for a background panic: what failed and a Dismiss button.
 fn crash_banner(t: &Tokens, accent: Color, z: f32, report: &crate::crash::Report) -> El {
     let message = report.banner();
     row()
         .key("crash-banner")
+        .transition(banner_motion())
+        .transition_motion(t.motion.normal(), t.motion.normal())
         .role("alert")
         .label(message.clone())
         .w_full()
@@ -419,6 +497,8 @@ fn banner(s: &State, t: &Tokens, accent: Color, z: f32, kind: ErrorKind) -> El {
     let _ = s;
     row()
         .key("banner")
+        .transition(banner_motion())
+        .transition_motion(t.motion.normal(), t.motion.normal())
         .role("alert")
         .label(message)
         .w_full()
@@ -510,7 +590,9 @@ fn status_bar(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
                     el().w(track * s.progress.clamp(0.0, 1.0))
                         .h(6.0)
                         .radius(3.0)
-                        .fill(accent),
+                        .fill(accent)
+                        // A new value eases on `normal_ms`.
+                        .frame_motion(t.motion.normal()),
                 ),
         );
     }
@@ -633,12 +715,31 @@ fn sidebar(s: &State, t: &Tokens, accent: Color) -> El {
     // Rune-kit's `Sidebar::build` has its own scroll viewport and no way to give it a scroll bar,
     // so the list is built the way it builds it (a focus group whose selection follows focus) in
     // a viewport of the app's, with the app's bar.
+    // The selection highlight is one element that slides to the new row on `normal_ms`
+    // (`El::matched`: the old one leaves and the new one flies from its place); the rows draw no
+    // selected fill of their own.
+    let mut plain = kit.clone();
+    plain.c.pressed = Color::TRANSPARENT;
     let rows = Route::SIDEBAR.map(|route| {
-        SidebarRow::new(route.title())
-            .selected(s.route().section() == route)
-            .on_select(move |s: &mut State, tx: &mut Tx| s.navigate(route, tx))
-            .build(&kit)
-            .key(format!("route{}", route.path()))
+        let selected = s.route().section() == route;
+        let mut cell = col().w_full();
+        if selected {
+            cell = cell.child(
+                el().key("sidebar-highlight")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radius(t.radius_md)
+                    .fill(t.selection)
+                    .matched("sidebar-highlight")
+                    .matched_motion(t.motion.normal()),
+            );
+        }
+        cell.child(
+            SidebarRow::new(route.title())
+                .selected(selected)
+                .on_select(move |s: &mut State, tx: &mut Tx| s.navigate(route, tx))
+                .build(&plain)
+                .key(format!("route{}", route.path())),
+        )
     });
     let list = col()
         .key("sidebar-list")
@@ -749,22 +850,24 @@ fn data_page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
         .child(
             row()
                 .gap(t.space_sm)
-                .child(action(
+                .child(long_action(
                     t,
                     accent,
                     z,
                     "data-load",
                     "Load from Database",
-                    !s.loading,
+                    "Loading…",
+                    s.loading,
                     |s, _| s.start_load(),
                 ))
-                .child(action(
+                .child(long_action(
                     t,
                     accent,
                     z,
                     "data-insert",
                     "Insert 10,000 Rows",
-                    !s.writing,
+                    "Inserting…",
+                    s.writing,
                     |s, _| s.start_insert(),
                 )),
         );
@@ -781,22 +884,24 @@ fn data_page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
         .child(
             row()
                 .gap(t.space_sm)
-                .child(action(
+                .child(long_action(
                     t,
                     accent,
                     z,
                     "data-fetch",
                     "Fetch from Server",
-                    !s.fetching,
+                    "Fetching…",
+                    s.fetching,
                     |s, _| s.start_fetch(None),
                 ))
-                .child(action(
+                .child(long_action(
                     t,
                     accent,
                     z,
                     "data-fetch-100",
                     "Fetch 100 Requests",
-                    !s.fetching,
+                    "Fetching…",
+                    s.fetching,
                     |s, _| s.start_fetch_many(),
                 )),
         );
@@ -1028,6 +1133,9 @@ fn caption_button(t: &Tokens, accent: Color, key: &'static str, glyph: &str, nam
         .radius(11.0)
         .fill(t.surface_alt)
         .hover_fill(t.border)
+        .hover_motion(t.motion.fast(), t.motion.fast())
+        .press_scale(t.motion.press_scale)
+        .press_motion(t.motion.fast(), t.motion.fast())
         .focus_ring(2.0, 1.0, accent)
         .center()
         .child(
@@ -1105,14 +1213,31 @@ pub fn child_view(s: &State, cx: &mut Cx<State>) -> El {
         )));
     // Translucent fill over the system material: vibrancy on macOS, blur where the platform
     // offers it, the plain fill elsewhere. Rounded corners are the element's own radius.
+    // Opening fades the content in and scales it up from 96% on `normal_ms` (it starts at the
+    // first presented frame); Reduce Motion turns the scale off and fades only.
+    let opening = s
+        .children
+        .iter()
+        .any(|c| c.key == key && c.open_ms.is_none());
+    let shown = !opening;
     col()
         .w_full()
         .h_full()
         .radius(t.radius_lg)
         .fill(t.background.alpha(0.78))
         .system_material(SystemMaterial::Popover)
-        .child(bar)
-        .child(body)
+        .child(
+            col()
+                .key("child-content")
+                .w_full()
+                .h_full()
+                .opacity(if shown { 1.0 } else { 0.0 })
+                .opacity_motion(t.motion.normal())
+                .scale(if shown { 1.0 } else { 0.96 })
+                .scale_motion(t.motion.normal())
+                .child(bar)
+                .child(body),
+        )
 }
 
 /// One line in six scripts (AGENTS.md, phase 2 item 5): Latin, Japanese and Chinese, Arabic

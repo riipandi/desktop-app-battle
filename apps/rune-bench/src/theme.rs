@@ -261,6 +261,15 @@ pub fn kit(t: &Tokens, accent: Color) -> Kit {
     c.success.icon = t.success;
     k.ty.ui = TextStyle::new(t.font_md, 400.0).lh(20.0);
     k.radius.md = t.radius_md;
+    // Rune-kit's own controls (the switch, the data grid, overlays) move on the theme's tokens.
+    let m = &t.motion;
+    k.motion = rune_kit::Motion {
+        control: rune::Spring::new(m.fast_ms / 1000.0, 0.0),
+        overlay: rune::Spring::new(m.fast_ms / 1000.0, 0.0),
+        disclosure: rune::Spring::new(m.normal_ms / 1000.0, 0.0),
+        hover: Some((m.fast().into(), m.fast().into())),
+        press: Some((m.fast().into(), m.fast().into())),
+    };
     k
 }
 
