@@ -48,7 +48,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 6   | Clipboard and drag and drop           | partial KI-097 | partial KI-075 | partial KI-077 |
 | 7   | Dialogs                               | partial KI-098 | partial KI-078 | partial KI-082 |
 | 8   | Notifications                         | partial KI-097 | partial KI-080 | partial KI-089 |
-| 9   | Single instance and deep link         | partial KI-130 | partial KI-114 | done KI-116    |
+| 9   | Single instance and deep link         | partial KI-130 | done KI-114    | done KI-116    |
 | 10  | Dock and autostart                    | partial KI-131 | partial KI-115 | partial KI-117 |
 | 11  | Secure storage                        | partial KI-132 | done           | done           |
 | 12  | Animation                             | partial KI-134 | partial KI-119 | partial KI-118 |
@@ -67,8 +67,8 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | ------------------------------------------ | ---------- | ---------- | ---------- | ---------------------------------------------------------------- |
 | `.app` and `.dmg` (`make bundles`)         | done       | done       | done       | `dist/bundles.json` (not committed)                              |
 | DMG license page                           | gap KI-031 | gap KI-031 | gap KI-031 | `scripts/package-macos.sh`                                       |
-| URL scheme and file associations in bundle | todo       | todo       | done       | bundle side done in `scripts/package-macos.sh`; app handler todo |
-| Update flow end to end                     | todo       | todo       | done       | `scripts/update-e2e.sh`, scenario `update-install`               |
+| URL scheme and file associations in bundle | todo       | done       | done       | bundle side done in `scripts/package-macos.sh`; app handler todo |
+| Update flow end to end                     | todo       | done       | done       | `scripts/update-e2e.sh`, scenario `update-install`               |
 | DMG volume icon                            | done       | done       | done       | `scripts/package-macos.sh` (`--volicon`)                         |
 | Screenshots                                | todo       | todo       | todo       | `docs/screenshots/<key>/`                                        |
 | Preliminary benchmark                      | done       | done       | done       | `results/2026-12-04-prelim/`                                     |
