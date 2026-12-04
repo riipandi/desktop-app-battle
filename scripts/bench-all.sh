@@ -7,7 +7,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 SCRIPTS="$ROOT/scripts"
 ALL_KEYS="rune cpui gpui"
-ALL_SCENARIOS="idle scroll multiwindow db-load db-search db-write"
+ALL_SCENARIOS="idle scroll multiwindow db-load db-search db-write http-load http-concurrent http-slow update-check tray-anim"
 SKIP_BUILD=0
 WITH_SOAK=0
 SOAK_DURATION="${SOAK_DURATION:-3600}"

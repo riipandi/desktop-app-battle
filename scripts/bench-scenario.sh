@@ -8,7 +8,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 RUNS="${SCENARIO_RUNS:-20}"
 WARMUP="${SCENARIO_WARMUP:-3}"
 TIMEOUT="${SCENARIO_TIMEOUT:-300}"
-SCENARIOS="idle scroll multiwindow db-load db-search db-write"
+SCENARIOS="idle scroll multiwindow db-load db-search db-write http-load http-concurrent http-slow update-check tray-anim"
 
 usage() {
   cat <<USAGE
@@ -21,11 +21,23 @@ Each run is wrapped with /usr/bin/time -l (macOS) to capture peak RSS. For
 db-* scenarios every run (including warm-up) gets a fresh copy of the seed
 database via --db=<copy>; the copy is deleted afterwards.
 
+http-* and update-check start scripts/http-server.py on a free port for the
+duration of the script (stopped on exit) and pass --http-base=<url>. The HTTP
+fixtures (results/tmp/http) are generated when missing. update-check serves a
+fresh signed manifest set from scripts/update-fixtures.sh (random key pair per
+invocation) and passes --update-url and --update-pubkey; UPDATE_MANIFEST picks
+latest (update available, default) or current (up to date). tray-anim runs
+with --duration=\$TRAY_ANIM_DURATION (default 60).
+
+Every recorded app line is checked with scripts/check-schema.sh. A line that
+fails is still recorded (with "schema_ok": false) and its problems go to the
+errors log; the script then exits non-zero.
+
 Output: results/<date>/<key>-<scenario>.jsonl, one line appended per measured run:
 
   {"key":..., "scenario":..., "run":N, "timestamp":..., "exit_code":0,
    "peak_rss_bytes":..., "peak_footprint_bytes":..., "wall_seconds":...,
-   "app": <JSON line printed by the app, unmodified>}
+   "schema_ok": true, "app": <JSON line printed by the app, unmodified>}
 
 Runs that fail (non-zero exit, timeout, no JSON line) are not appended; their
 stderr goes to results/<date>/<key>-<scenario>.errors.log and the script exits
@@ -41,6 +53,8 @@ Environment:
   RESULTS_DIR       Output directory (default: results/<YYYY-MM-DD>)
   SEED_DB           Seed database (default: results/tmp/seed.db, generated
                     with scripts/seed-db.sh when missing)
+  UPDATE_MANIFEST   latest or current (update-check only, default: latest)
+  TRAY_ANIM_DURATION  Seconds for tray-anim (default: 60)
 USAGE
 }
 
@@ -90,7 +104,64 @@ OUT="$RESULTS_DIR/$KEY-$SCENARIO.jsonl"
 ERRLOG="$RESULTS_DIR/$KEY-$SCENARIO.errors.log"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/bench-scenario.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+SERVER_PID=""
+cleanup() {
+  if [[ -n "$SERVER_PID" ]]; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    { wait "$SERVER_PID"; } 2>/dev/null || true
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# start_server <dir>: serve <dir> on a free local port; sets BASE_URL.
+start_server() {
+  local dir="$1" port i
+  port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  python3 "$ROOT/scripts/http-server.py" "$dir" --port "$port" >"$WORK/server.log" 2>&1 &
+  SERVER_PID=$!
+  BASE_URL="http://127.0.0.1:$port"
+  for ((i = 0; i < 50; i++)); do
+    curl -fsS -o /dev/null "$BASE_URL/items.json" 2>/dev/null && return 0
+    kill -0 "$SERVER_PID" 2>/dev/null || die "fixture server exited: $(cat "$WORK/server.log")"
+    sleep 0.1
+  done
+  die "fixture server did not answer on $BASE_URL"
+}
+
+EXTRA_ARGS=()
+case "$SCENARIO" in
+  http-* | update-check)
+    require_tool python3
+    require_tool curl
+    HTTP_DIR="$ROOT/results/tmp/http"
+    if [[ ! -f "$HTTP_DIR/items.json" || ! -f "$HTTP_DIR/items/100.json" ]]; then
+      info "HTTP fixtures missing, generating $HTTP_DIR"
+      bash "$ROOT/scripts/http-fixtures.sh" "$HTTP_DIR" >&2
+    fi
+    if [[ "$SCENARIO" == "update-check" ]]; then
+      case "${UPDATE_MANIFEST:-latest}" in
+        latest | current) ;;
+        *) die "UPDATE_MANIFEST must be latest or current (got '$UPDATE_MANIFEST')" ;;
+      esac
+      # The manifests embed the server URL, so pick the port first, then generate.
+      mkdir -p "$WORK/serve"
+      ln -s "$HTTP_DIR/items.json" "$WORK/serve/items.json"
+      start_server "$WORK/serve" # serves items.json only until the manifests exist
+      fixture_out="$(bash "$ROOT/scripts/update-fixtures.sh" --base-url="$BASE_URL/update" "$WORK/serve/update")" ||
+        die "update-fixtures.sh failed"
+      pubkey="$(printf '%s\n' "$fixture_out" | sed -n 's/^pubkey=//p' | head -n1)"
+      [[ -n "$pubkey" ]] || die "update-fixtures.sh printed no pubkey"
+      EXTRA_ARGS+=("--update-url=$BASE_URL/update/${UPDATE_MANIFEST:-latest}.json" "--update-pubkey=$pubkey")
+    else
+      start_server "$HTTP_DIR"
+    fi
+    EXTRA_ARGS+=("--http-base=$BASE_URL")
+    info "fixture server: $BASE_URL"
+    ;;
+  tray-anim) EXTRA_ARGS+=("--duration=${TRAY_ANIM_DURATION:-60}") ;;
+esac
 
 if is_darwin; then
   TIME_FLAG="-l"
@@ -109,7 +180,7 @@ R_ERR=""
 # run_once: one execution of the app. Sets the R_* variables; returns non-zero
 # if the run is unusable.
 run_once() {
-  local args=("--scenario=$SCENARIO")
+  local args=("--scenario=$SCENARIO" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
   local out="$WORK/stdout" err="$WORK/stderr" tfile="$WORK/time" flag="$WORK/timed-out"
   rm -f "$out" "$err" "$tfile" "$flag"
   R_EXIT=0 R_RSS="null" R_FOOTPRINT="null" R_WALL="null" R_APP="" R_ERR=""
@@ -187,11 +258,23 @@ while [[ $i -le $WARMUP ]]; do
 done
 
 FAILED=0
+SCHEMA_BAD=0
 i=1
 while [[ $i -le $RUNS ]]; do
   info "run $i/$RUNS"
   if run_once; then
+    SCHEMA_OK=true
+    if ! schema_msgs="$(printf '%s\n' "$R_APP" | bash "$ROOT/scripts/check-schema.sh" - "$SCENARIO" 2>&1)"; then
+      SCHEMA_OK=false
+      SCHEMA_BAD=$((SCHEMA_BAD + 1))
+      warn "run $i: schema check failed (see $ERRLOG)"
+      {
+        printf '%s run %s: schema check failed\n' "$(iso_now)" "$i"
+        printf '%s\n' "$schema_msgs"
+      } >>"$ERRLOG"
+    fi
     jq -cn \
+      --argjson schema_ok "$SCHEMA_OK" \
       --arg key "$KEY" \
       --arg scenario "$SCENARIO" \
       --argjson run "$i" \
@@ -204,7 +287,7 @@ while [[ $i -le $RUNS ]]; do
       '{key: $key, scenario: $scenario, run: $run, timestamp: $timestamp,
         exit_code: $exit_code, peak_rss_bytes: $peak_rss_bytes,
         peak_footprint_bytes: $peak_footprint_bytes, wall_seconds: $wall_seconds,
-        app: $app}' >>"$OUT"
+        schema_ok: $schema_ok, app: $app}' >>"$OUT"
   else
     warn "run $i failed: $R_ERR"
     {
@@ -217,4 +300,5 @@ while [[ $i -le $RUNS ]]; do
 done
 
 [[ $FAILED -eq 0 ]] || die "$FAILED of $RUNS runs failed (see $ERRLOG)"
+[[ $SCHEMA_BAD -eq 0 ]] || die "$SCHEMA_BAD of $RUNS runs recorded with invalid schema (see $ERRLOG)"
 info "done: $OUT"
