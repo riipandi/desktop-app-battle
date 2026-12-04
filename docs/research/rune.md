@@ -1962,24 +1962,29 @@ history; the other agents were compiling at the same time on this machine.
 
 ## Next steps
 
-Batch B is done for Rune (routing, themes, editor, layout, images, accessibility, IME, clipboard and
-drag and drop, dialogs, notifications, crash handling, the collapsible sidebar and scroll bars; see
-the ledger for each cell and the KI numbers behind the `partial` ones). What is left:
+Batch C is done for Rune (Files, Charts, Terminal, Web view, single instance and deep links, Dock
+and login item, Keychain, motion; the ledger has each cell and the KI number behind each `partial`).
+What is left:
 
-- Batch C (items 9 to 13, 16, 18, 19 and the micro-animations of item 12). Rune-kit already ships
-  `Markdown` (the `markdown` feature adds `pulldown-cmark`), `LineChart` and `BarChart`, and a
-  `Table` for the CSV view; check them before hand-building. The theme files now carry `motion`
-  tokens that `theme.rs` does not read yet (`parse` ignores unknown keys; the sidebar's 200 ms
-  curve is a constant in `sidebar.rs`). Scroll bars on the Markdown, CSV and terminal views
-  belong with those items (`theme::scrollbar`).
+- **Find the idle frames (KI-133).** `idle` presents about 60 frames per second and uses 10 to 17%
+  of a core with the sidebar open, in the commit before batch C as well. It halves with the sidebar
+  collapsed. Not the layout hook, the motion tokens, the polls, the Dock menu or the drop handler.
+  Next: bisect the batch B commits (`sidebar`, `scroll bars`) and try the app with the scroll bars
+  off; check whether the prelim idle run had a covered window (KI-074). This decides whether Rune's
+  idle numbers in the full benchmark mean anything.
+- **Memory of the scatter and the Markdown tree (KI-111, KI-121).** The 1 MB Markdown document is
+  one element tree (656 ms to the first frame, 789 MB, 9 frames per second while scrolling) and
+  100,000 `Shape::rect` ops cost about 400 MB. A virtual list of per-block `Markdown` elements and a
+  `live_scale` camera would show how much of that is the app's choice.
 - Things that need a person or a bundle: KI-073 (live accent and Increase Contrast), KI-093
   (VoiceOver, a real input source), KI-097 (native Delete Row alert, Finder drags, a notification
   with its Show button), KI-120 (sidebar drag with a mouse, Reduce Motion), KI-104 ("Show scroll
-  bars" settings).
-- Open performance finding: `CodeEditor` edits at 10,000 lines cost 0.4 to 1.4 s per frame
-  (KI-084). Worth a profile (gutter, styled text layout or highlight) before the full benchmark.
-- Measurement hygiene: run scenarios with the window uncovered (KI-074); a covered Rune window does
-  not draw, so a scenario waits for frames that never come. The first failed `routes` run noted
-  under Routing was this (exit 1 with nothing on stderr), and `fail()` now says why.
-- Shared-crate versions: Rune uses `notify` 9 (as gpui); cpui uses 8. Align before the report
-  compares crate counts.
+  bars" settings), KI-112 (real Open panel and Finder drop for Files), KI-122 (trackpad pinch, bar
+  growth with Reduce Motion), KI-127 (typing in the shell, selection, IME), KI-129 (shortcuts with
+  the page focused), KI-130 (URL scheme from the installed app), KI-131 (Dock menu, login item),
+  KI-132 (Keychain from a signed app), KI-135 (watching the transitions).
+- Open performance finding: `CodeEditor` edits at 10,000 lines cost 0.4 to 1.4 s per frame (KI-084).
+- Measurement hygiene: run scenarios with the window uncovered (KI-074); the `webview` scenario
+  needs the internet; `term-flood` and the file scenarios need `scripts/file-fixtures.sh` output.
+- Shared-crate versions: `csv`, `notify`, `pulldown-cmark`, `rio-vt` resolve to the same versions in
+  the three lockfiles (checked); `rustc-hash` 2 is in the tree next to 1.1 through Rune.
