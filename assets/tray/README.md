@@ -12,3 +12,7 @@ not scale these files or reuse the app icon in the tray.
 The `busy` variants (`trayBusyTemplate*`, `tray-busy*`) add a status badge in the top-right
 corner. Apps switch to them while a database write or HTTP fetch runs and switch back when it
 finishes; this is the "dynamic icon update" case in AGENTS.md.
+
+`macos/anim/trayAnim{0..7}Template{,@2x}.png` and `color/anim/tray-anim{0..7}-{16,24,32}.png` are
+eight frames of a "working" animation (a wave across the three bars). Play them in order at 10
+frames per second while a long task runs, then return to the idle icon.

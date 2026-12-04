@@ -283,7 +283,7 @@ def px(v):
     return math.floor(v + 0.5)
 
 
-def render_tray(size, variant, template):
+def render_tray(size, variant, template, heights=None):
     u = size / 18.0  # pixels per unit
     c = Canvas(size, size)
     # Integer pixel layout so all three bars get the same width at every size.
@@ -292,7 +292,7 @@ def render_tray(size, variant, template):
     total = 3 * bar_w + 2 * gap
     left = (size - total) // 2
     base = px(15.5 * u)
-    heights = list(TRAY_HEIGHTS)
+    heights = list(heights or TRAY_HEIGHTS)
     radius = max(0.6, 0.9 * u)
     for i, (h, color) in enumerate(zip(heights, TRAY_COLORS)):
         x0 = left + i * (bar_w + gap)
@@ -339,6 +339,18 @@ def write_ico(path, png_paths):
         f.write(header + entries + data)
 
 
+TRAY_ANIM_FRAMES = 8
+
+
+def tray_anim_heights(frame):
+    """Bar heights for one frame of the 'working' animation: a wave across the three bars."""
+    out = []
+    for i in range(3):
+        phase = 2 * math.pi * (frame / TRAY_ANIM_FRAMES - i / 3)
+        out.append(round(4.0 + 9.0 * (0.5 + 0.5 * math.sin(phase)), 3))
+    return out
+
+
 def render_tray_set(out):
     for variant, mac_name in (("idle", "trayTemplate"), ("busy", "trayBusyTemplate")):
         for scale, suffix in ((1, ""), (2, "@2x")):
@@ -353,6 +365,15 @@ def render_tray_set(out):
             paths.append(p)
         write_ico(f"{out}/{'tray' if variant == 'idle' else 'tray-busy'}.ico",
                   [p for p in paths if not p.endswith("-20.png")])
+    # Animation frames for the "working" state, played at 10 fps while a long task runs.
+    for f in range(TRAY_ANIM_FRAMES):
+        h = tray_anim_heights(f)
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            img = render_tray(18 * scale, "idle", template=True, heights=h)
+            write_png(f"{out}/macos/anim/trayAnim{f}Template{suffix}.png", img.w, img.h, img.px)
+        for size in (16, 24, 32):
+            img = render_tray(size, "idle", template=False, heights=h)
+            write_png(f"{out}/color/anim/tray-anim{f}-{size}.png", size, size, img.px)
 
 
 if __name__ == "__main__":
