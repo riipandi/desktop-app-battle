@@ -31,7 +31,7 @@ endef
 # cargo_tool <crate> — prebuilt binary via cargo-binstall when available, else build from source.
 cargo_tool = if command -v cargo-binstall >/dev/null 2>&1; then $(CARGO) binstall --no-confirm $(1); else $(CARGO) install $(1) --locked; fi
 
-.PHONY: check-diagrams help prepare build run test check lint fmt fmt-md lint-md lint-sh
+.PHONY: check-diagrams check-shared help prepare build run test check lint fmt fmt-md lint-md lint-sh
 .PHONY: bundles icon seed fixtures fixtures-editor fixtures-images fixtures-files serve machine-info bench
 .PHONY: bench-startup bench-scenario bench-size bench-build bench-test bench-iterate
 .PHONY: bench-audit bench-soak health stats clean clean-results
@@ -76,6 +76,9 @@ lint-sh: ## Syntax-check scripts (bash -n, shellcheck if installed)
 	@for f in scripts/*.sh; do bash -n "$$f"; done
 	@if command -v shellcheck >/dev/null 2>&1; then shellcheck -x scripts/*.sh; \
 	 else echo "shellcheck not installed; ran bash -n only (make prepare)"; fi
+
+check-shared: ## Verify apps/*/src/term_input.rs match shared/term_input.rs (SHA-256)
+	@scripts/check-shared.sh
 
 # ─── Fixtures ───────────────────────────────────────────────────────────────
 
