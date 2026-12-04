@@ -855,3 +855,82 @@ fn ui_images_action_opens_one_window(cx: &mut TestAppContext) {
     }
     assert_eq!(visual.windows().len(), 2, "one images window, not three");
 }
+
+fn search_text(main: WindowHandle<MainView>, visual: &mut VisualTestContext) -> String {
+    main.read_with(visual, |view, cx| {
+        view.search.read(cx).content().to_string()
+    })
+    .expect("read")
+}
+
+/// IME composition in the search box: marked text is replaced while it is composed, then
+/// committed; Arabic goes in through the same path; an emoji ZWJ family is one grapheme, so
+/// one Backspace removes all of it.
+#[gpui::test]
+fn ui_search_box_accepts_composition_arabic_and_emoji_sequences(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (main, visual) = open_main(cx, None);
+    visual.simulate_click(layout::search(), Modifiers::none());
+    let search = main
+        .read_with(visual, |view, _| view.search.clone())
+        .expect("read");
+    visual.update(|window, cx| {
+        search.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "\u{306b}", Some(1..1), window, cx);
+            assert_eq!(input.marked_text_range(window, cx), Some(0..1));
+            input.replace_and_mark_text_in_range(None, "\u{306b}\u{307b}", Some(2..2), window, cx);
+            input.replace_text_in_range(None, "\u{65e5}\u{672c}", window, cx);
+            assert_eq!(input.marked_text_range(window, cx), None);
+            input.replace_text_in_range(None, " \u{645}\u{631}\u{62d}\u{628}\u{627}", window, cx);
+        })
+    });
+    assert_eq!(
+        search_text(main, visual),
+        "\u{65e5}\u{672c} \u{645}\u{631}\u{62d}\u{628}\u{627}"
+    );
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
+    visual.simulate_input(family);
+    assert!(search_text(main, visual).ends_with(family));
+    visual.simulate_keystrokes("backspace");
+    assert_eq!(
+        search_text(main, visual),
+        "\u{65e5}\u{672c} \u{645}\u{631}\u{62d}\u{628}\u{627}",
+        "the whole ZWJ sequence goes with one Backspace"
+    );
+}
+
+/// Keyboard-only use: Tab visits every control once, in `tab_index` order (search box, the
+/// six toolbar buttons, the two empty-state buttons, the list, the six sidebar entries), then
+/// wraps; Shift+Tab walks the same way back. (The test calls `focus_next` and `focus_prev`, which
+/// the Tab bindings call: the headless app has no active window for the global handler.)
+#[gpui::test]
+fn ui_tab_visits_every_control_once_and_shift_tab_goes_back(cx: &mut TestAppContext) {
+    let (_main, visual) = open_main(cx, None);
+    visual.simulate_click(layout::search(), Modifiers::none());
+    let focused = |visual: &mut VisualTestContext| visual.update(|window, cx| window.focused(cx));
+    let first = focused(visual);
+    assert!(first.is_some(), "the search box has focus");
+    let mut forward = vec![first.clone()];
+    for _ in 0..40 {
+        visual.update(|window, _| window.focus_next());
+        let next = focused(visual);
+        if next == first {
+            break;
+        }
+        forward.push(next);
+    }
+    assert_eq!(forward.len(), 1 + 6 + 2 + 1 + 6);
+    for (index, handle) in forward.iter().enumerate() {
+        assert!(
+            forward[..index].iter().all(|seen| seen != handle),
+            "control {index} was visited twice"
+        );
+    }
+    let mut backward = Vec::new();
+    for _ in 1..forward.len() {
+        visual.update(|window, _| window.focus_prev());
+        backward.push(focused(visual));
+    }
+    backward.reverse();
+    assert_eq!(backward[..], forward[1..], "Shift+Tab retraces the order");
+}

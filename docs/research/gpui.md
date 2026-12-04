@@ -1135,6 +1135,63 @@ folder shows the empty state), light and dark screenshots, and the `images` scen
   waits for a presented frame (the scenario's report) cannot finish in a test. The done state is set
   before that wait for this reason.
 
+## Accessibility
+
+Verdict: **no accessibility tree in 0.2.2; VoiceOver cannot read anything inside a window**. The
+crate has no accessibility API (a search of `gpui-0.2.2/src` for `accesskit` and `accessibility`
+finds only an unrelated doc comment, `app.rs:1805`). Git `main` (rev `e0c88ef`, the checkout in
+`vendor/gpui`) has one: an AccessKit tree per window, `aria_label` and `accessibility_id` on
+elements, `Element::a11y_role`, a macOS adapter (`accesskit_macos` in `gpui_macos`), a guide
+(`_accessibility.rs`) and `examples/a11y`. That is not published, so using it means leaving the
+`=0.2.2` pin (KI-053).
+
+- Evidence from the running app (`osascript`, System Events reading the AX tree of the process, no
+  keystrokes): the main window is an `AXWindow` / `AXStandardWindow` titled `Battle GPUI` with four
+  elements: `AXButton` close, `AXButton` full screen, `AXButton` minimize (the native traffic
+  lights) and one empty `AXGroup` (GPUI's content view). The toolbar, the search box, the grid and
+  its rows do not exist for assistive technology. The seven menu bar items are real native menus
+  and are readable.
+- What works without a tree: window titles (set for every window), the native menu bar with its
+  accelerators, native alerts and open/save panels (dialogs, below), full keyboard use with Tab,
+  Shift+Tab, the list keys and a 2 px focus ring, and the increased-contrast setting (read through
+  `objc2` for the High Contrast theme, KI-060).
+- Test: `ui_tab_visits_every_control_once_and_shift_tab_goes_back` (headless): from the search box
+  Tab visits 16 controls once each (search box, six toolbar buttons, two empty-state buttons, the
+  list, six sidebar entries) and wraps; Shift+Tab retraces the order.
+- What is possible on 0.2.2 and was not tried: add `accessibilityChildren` and the NSAccessibility
+  protocol to the content view with `objc2` (`class_addMethod` on the view, `NSAccessibilityElement`
+  per control, frames from the layout). The app would have to describe every control, its frame in
+  screen coordinates and its press action by hand, and keep that in sync with the layout every
+  frame; the estimate is a few hundred lines for the toolbar and the sidebar, and a virtual list
+  needs rows reported as they scroll. A newer GPUI makes this a label per element instead.
+- Reduce Motion: no API in 0.2.2; it can be read with `objc2` (`NSWorkspace`), see the animation
+  item. VoiceOver itself was not run (it needs a person to turn it on and listen), nor Accessibility
+  Inspector.
+
+## IME and internationalization
+
+Verdict:
+**works through GPUI's text shaping and input-method bridge; a live input source was not tried**.
+Verified by two headless tests (`ui_search_box_accepts_composition_arabic_and_emoji_sequences`,
+`ui_editor_accepts_input_method_composition`) and screenshots of the Fonts window (light and dark).
+
+- Mixed-script line: the Fonts window starts with one line (`fonts::MIXED_SCRIPTS`, the same string
+  in every app): Latin, Japanese, Chinese, Arabic, Devanagari, Thai and an emoji ZWJ family.
+  CoreText shapes all of it: the Han and kana come from the platform fallback (neither Allo nor Obel
+  Mono has them), the Arabic is joined and runs right to left inside the line, the Devanagari
+  conjunct and the Thai marks are shaped, and the family is one color glyph. No tofu boxes. The
+  window is 500 px high so the sample and the twelve rows fit.
+- Search box and editor: both implement `EntityInputHandler` (`replace_and_mark_text_in_range`,
+  `replace_text_in_range`, `marked_text_range`, `bounds_for_range` for the candidate window). The
+  tests drive them with a Japanese composition (marked text replaced, then committed) and an Arabic
+  word, and check that one Backspace removes a whole ZWJ family (carets move by grapheme with
+  `unicode-segmentation`). While a composition is marked the search box already filters the list
+  with the marked text, because every change emits `Changed`.
+- Not verified: composition with a real input source (Hiragana, Pinyin). The tests call the handler
+  directly; the macOS side (`NSTextInputClient` in GPUI's view) was not exercised, and the caret
+  and candidate window position (`bounds_for_range`) were not looked at. Caret movement is logical,
+  not visual, inside the right-to-left run. Shaping time was not measured.
+
 ## Next steps (batch B, not done)
 
 Items 5 (images window and the `images` scenario), 6 (accessibility, IME gaps beyond the editor
@@ -1193,6 +1250,7 @@ stopwatch was used.
 | Editor, syntax highlighting, input method                              | No text widget to copy: `examples/input.rs` is single-line. `Window::dispatch_event` is `pub` but returns a private type, so `error: type `gpui::window::DispatchEventResult` is private` at the call (even with `let _ =`). Row clicks for `input-latency` needed an `NSEvent` posted through `objc2`.                                  | About 4 hours for the buffer, the view, the input handler, syntect, tests and the scenarios; the clicks 20 minutes. The first run of the editor drew correctly, which the compiler errors before it did not predict. |
 | Layout demo, stress tree, resize                                       | No way to time layout from the app: frame times hide it at 60 Hz. A wrapper `Element` between `request_layout` and `prepaint` works because layout is computed in between. `grid_cols` takes a count only.                                                                                                                               | About 1 hour including the scenarios.                                                                                                                                                                                |
 | Images window and `images` scenario                                    | `Image::to_image_data` needs an `SvgRenderer`, a type 0.2.2 does not export, so a helper with that parameter does not compile; `on_next_frame` callbacks never run in the test platform, so a test that waited for a presented frame hung at `Decoding`.                                                                                 | A closure captures the renderer; the done state no longer waits for a frame. About 1.5 hours including the screenshots.                                                                                              |
+| Accessibility, IME, Fonts mixed-script line                            | The AX tree was empty to every query (only the traffic lights and an empty group), so there was nothing to label; `simulate_keystrokes("tab")` did nothing in a test because `cx.active_window()` is `None` in the headless app, so the global Tab handler never ran.                                                                    | Recorded the gap; the test calls `focus_next` directly. About 1 hour.                                                                                                                                                |
 
 Scores and proxies (to be finalized with the other apps):
 

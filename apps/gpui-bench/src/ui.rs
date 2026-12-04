@@ -509,7 +509,7 @@ impl MainView {
         if self.shared.read(cx).fonts_window.is_some() {
             return;
         }
-        let bounds = Bounds::centered(None, size(px(620.), px(400.)), cx);
+        let bounds = Bounds::centered(None, size(px(620.), px(500.)), cx);
         let handle = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -1685,6 +1685,23 @@ impl Render for FontsView {
             .text_color(theme.text)
             .font_family(fonts.sans)
             .text_size(px(theme.font_md))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.spacing_xs))
+                    .child(
+                        div()
+                            .text_size(px(theme.font_sm))
+                            .text_color(theme.text_muted)
+                            .child("Mixed scripts"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme.font_lg))
+                            .child(crate::fonts::MIXED_SCRIPTS),
+                    ),
+            )
             .children(families.into_iter().map(|family| {
                 div()
                     .flex()
