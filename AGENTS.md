@@ -61,6 +61,11 @@ Use the `Key` column everywhere: folder names, file names, CSV columns.
 | Theme switch          | Time from a theme change to the repainted frame in all open windows (main + 5 children), and the cost of loading a theme file (`--scenario=theme-switch`)                                                                     |
 | Web view load         | Open the web view on `https://browserleaks.com/webgl`: time to the page `load` event, RSS and process count added (WebKit helper processes included), frame time of the native UI while the page loads (`--scenario=webview`) |
 | Tray animation        | CPU % and RSS growth while the tray icon animates at 10 fps for 60 s (`--scenario=tray-anim`)                                                                                                                                 |
+| Live chart            | 4 line series × 10,000 points, appending 60 points/s per series and redrawing every frame: frame time p50/p95/p99, dropped frames, CPU, RSS over 60 s (`--scenario=chart-stream`)                                             |
+| Chart interaction     | Hover tooltip latency and pan/zoom frame time on a 100,000-point scatter plot (`--scenario=chart-interact`)                                                                                                                   |
+| Terminal throughput   | Time to drain 10 MB of output (`cat` of a fixture file) through the embedded terminal, and frame time while it scrolls (`--scenario=term-flood`)                                                                              |
+| Terminal latency      | Keystroke to echoed glyph on screen, p50/p95/p99, in a shell inside the embedded terminal (`--scenario=term-echo`)                                                                                                            |
+| Terminal resize       | Time to reflow 10,000 scrollback lines after a window resize; RSS with full scrollback (`--scenario=term-resize`)                                                                                                             |
 | Packaging time        | Time to produce `.app` and `.dmg` from a release build (`scripts/package-macos.sh`)                                                                                                                                           |
 
 HTTP rules: requests go only to the local fixture server
@@ -212,6 +217,20 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
   icon positions, `Applications` shortcut, window size, volume icon, and optional license
   agreement; Windows MSI/NSIS branding; Linux `.desktop` file. Record what the framework's or
   recommended bundler supports declaratively vs what needs a custom script.
+- **Charts and dynamic visualization**: a drawing API for paths, polylines, fills, gradients, and
+  clipping (canvas or custom element), how many primitives it handles per frame, built-in or
+  ecosystem chart widgets, real-time updates without rebuilding the whole tree, hover hit-testing,
+  tooltips, trackpad pan and pinch zoom, animated transitions between data sets, and charts that
+  follow the theme. Charts are drawn with the framework's own drawing API so the comparison
+  measures the framework, not a chart library; record whether a chart widget exists anyway.
+- **Embedded terminal**: render a terminal grid inside a native layout from a terminal engine that
+  supplies state but no renderer: Rio-VT, the engine behind
+  [librio](https://rioterm.com/docs/librio) (Rust, includes the PTY), or
+  [libghostty-vt](https://github.com/ghostty-org/ghostty) (Zig/C API, no PTY). All three apps use
+  the same engine at the same pinned revision; default to Rio-VT through its Rust crate, and use
+  libghostty-vt only if Rio-VT cannot be built. Judge: drawing a monospace cell grid fast (dirty
+  rows only), true color and text attributes, cursor styles, selection and copy, scrollback, mouse
+  reporting, IME input, resize and reflow, and the Obel Mono font in the grid.
 - **Platform support**: macOS, Windows, Linux (X11/Wayland). Primary test
   machine is macOS arm64; for other platforms, cite documentation or source code.
 - **Maturity**: license, latest release, commit activity, documentation,
@@ -447,10 +466,20 @@ app, gaps recorded instead of faked.
     accent color follows the macOS accent setting; `--theme-file=<file.json>` loads design tokens
     (colors, font sizes, spacing, radius) from `assets/themes/*.json` and reloads them when the
     file changes; all open windows switch together.
-18. **New scenarios**: `input-latency`, `textarea-type`, `editor-open`, `editor-type`,
+18. **Charts window** (View → Charts): a live line chart (4 series, 10,000 points each, streaming
+    from a deterministic in-app generator), a bar chart of item counts per category from SQLite
+    that animates when the data reloads, a 100,000-point scatter plot with hover tooltip and
+    pan/zoom, and a sparkline column in the main list. All drawn with the framework's drawing API,
+    using the theme's colors.
+19. **Terminal window** (View → Terminal, Ctrl+Backquote): an embedded terminal running the user's
+    login shell through the engine above, Obel Mono at 13 px, 10,000 lines of scrollback, selection
+    with copy, and resize reflow. The `term-*` scenarios run fixed commands (`cat` of
+    `results/tmp/files/term-10mb.txt`, an echo loop) instead of an interactive shell.
+20. **New scenarios**: `input-latency`, `textarea-type`, `editor-open`, `editor-type`,
     `editor-scroll`, `layout-stress`, `resize`, `images`, `panic-bg`, `csv-load`, `csv-sort`,
-    `md-load`, `md-scroll`, `file-watch`, `routes`, `webview`, `theme-switch`, with the same JSON
-    output and frame-time definitions as phase 1.
+    `md-load`, `md-scroll`, `file-watch`, `routes`, `webview`, `theme-switch`, `chart-stream`,
+    `chart-interact`, `term-flood`, `term-echo`, `term-resize`, with the same JSON output and
+    frame-time definitions as phase 1.
 
 ### Packaging stage
 
@@ -498,6 +527,8 @@ in a session, stop and report it; do not fall back to another capture method sil
 | `files-csv`      | CSV table sorted by a column (phase 2)                               |
 | `files-md`       | Markdown document rendered (phase 2)                                 |
 | `webview`        | Web view on `https://browserleaks.com/webgl` (phase 2)               |
+| `charts`         | Charts window with the live chart running (phase 2)                  |
+| `terminal`       | Terminal window after `ls -la` with colored output (phase 2)         |
 | `dmg`            | Mounted DMG window (packaging stage)                                 |
 
 Output: `docs/screenshots/<key>/<state>-<light|dark>.png`, committed (PNG, lossless). States a
