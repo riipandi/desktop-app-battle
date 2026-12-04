@@ -1,0 +1,397 @@
+//! GPUI benchmark app. See AGENTS.md ("Test app") for the behavior shared by all apps and
+//! docs/research/gpui.md ("Bench app implementation") for the measurement definitions.
+
+mod actions;
+mod bench;
+mod db;
+mod fonts;
+mod net;
+mod ops;
+mod platform;
+mod scenario;
+mod text_input;
+mod tray;
+mod ui;
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use gpui::{App, AppContext as _, Application, WindowHandle};
+
+use crate::bench::{ms, since_process_start_ms};
+use crate::fonts::Fonts;
+use crate::net::Fetcher;
+use crate::scenario::{FirstFrame, Scenario};
+use crate::tray::TrayCommand;
+use crate::ui::{Endpoints, MainView, Shared, frame_presented, open_main_window};
+
+const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
+const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
+[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|http-load|http-concurrent|http-slow|update-check>] \
+[--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
+[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context>] [--theme=light|dark]";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClientKind {
+    Ureq,
+    Native,
+}
+
+struct Cli {
+    exit_after_first_frame: bool,
+    scenario: Option<Scenario>,
+    duration_seconds: f64,
+    db: Option<PathBuf>,
+    http_base: String,
+    client: ClientKind,
+    update_url: Option<String>,
+    update_pubkey: Option<String>,
+    embedded_fonts: bool,
+    native_titlebar: bool,
+    keymap: Option<PathBuf>,
+    state: Option<String>,
+    dark: Option<bool>,
+}
+
+fn parse_cli() -> Result<Cli, String> {
+    let mut cli = Cli {
+        exit_after_first_frame: false,
+        scenario: None,
+        duration_seconds: 10.0,
+        db: None,
+        http_base: DEFAULT_HTTP_BASE.to_string(),
+        client: ClientKind::Ureq,
+        update_url: None,
+        update_pubkey: None,
+        embedded_fonts: true,
+        native_titlebar: false,
+        keymap: None,
+        state: None,
+        dark: None,
+    };
+    for argument in std::env::args().skip(1) {
+        match argument.split_once('=') {
+            None if argument == "--exit-after-first-frame" => cli.exit_after_first_frame = true,
+            None if argument == "--no-embedded-fonts" => cli.embedded_fonts = false,
+            None if argument == "--native-titlebar" => cli.native_titlebar = true,
+            Some(("--scenario", name)) => {
+                cli.scenario = Some(
+                    Scenario::parse(name).ok_or_else(|| format!("unknown scenario '{name}'"))?,
+                )
+            }
+            Some(("--duration", value)) => {
+                cli.duration_seconds = value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|seconds| *seconds > 0.0)
+                    .ok_or_else(|| format!("invalid --duration '{value}'"))?
+            }
+            Some(("--db", path)) => cli.db = Some(PathBuf::from(path)),
+            Some(("--http-base", base)) => cli.http_base = base.trim_end_matches('/').to_string(),
+            Some(("--http-client", "ureq")) => cli.client = ClientKind::Ureq,
+            Some(("--http-client", "native")) => cli.client = ClientKind::Native,
+            Some(("--update-url", url)) => cli.update_url = Some(url.to_string()),
+            Some(("--update-pubkey", key)) => cli.update_pubkey = Some(key.to_string()),
+            Some(("--keymap", path)) => cli.keymap = Some(PathBuf::from(path)),
+            Some(("--state", name)) if scenario::STATES.contains(&name) => {
+                cli.state = Some(name.to_string())
+            }
+            Some(("--theme", "light")) => cli.dark = Some(false),
+            Some(("--theme", "dark")) => cli.dark = Some(true),
+            _ => return Err(format!("unknown argument '{argument}'")),
+        }
+    }
+    if cli.state.as_deref() == Some("main-native") {
+        cli.native_titlebar = true;
+    }
+    if let Some(scenario) = cli.scenario
+        && scenario.needs_db()
+        && cli.db.is_none()
+    {
+        return Err(format!("--scenario={} needs --db=<path>", scenario.name()));
+    }
+    Ok(cli)
+}
+
+enum Startup {
+    Interactive,
+    ExitAfterFirstFrame,
+    Scenario(Scenario, f64),
+    State(String),
+}
+
+fn main() {
+    let entry = Instant::now();
+    let cli = match parse_cli() {
+        Ok(cli) => cli,
+        Err(message) => {
+            eprintln!("gpui-bench: {message}\n{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    println!("PID={}", std::process::id());
+
+    let startup = match (cli.scenario, cli.exit_after_first_frame, cli.state.clone()) {
+        (Some(scenario), _, _) => Startup::Scenario(scenario, cli.duration_seconds),
+        (None, true, _) => Startup::ExitAfterFirstFrame,
+        (None, false, Some(state)) => Startup::State(state),
+        (None, false, None) => Startup::Interactive,
+    };
+    Application::new().run(move |cx: &mut App| {
+        #[cfg(feature = "hotpatch")]
+        install_hotpatch(cx);
+        launch(cx, cli, startup, entry)
+    });
+}
+
+fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
+    let fonts = if cli.embedded_fonts {
+        match fonts::load_embedded(cx) {
+            Ok(_) => Fonts::embedded(),
+            Err(error) => {
+                eprintln!("embedded fonts failed to load: {error:#}; using system fonts");
+                Fonts::system()
+            }
+        }
+    } else {
+        Fonts::system()
+    };
+    cx.set_global(fonts);
+    cx.set_global(actions::UiState {
+        dark_override: cli.dark,
+        ..Default::default()
+    });
+    let overrides = match &cli.keymap {
+        Some(path) => actions::load_keymap(path).unwrap_or_else(|error| {
+            eprintln!("keymap {}: {error}", path.display());
+            Default::default()
+        }),
+        None => Default::default(),
+    };
+    actions::bind_keys(cx, &overrides);
+
+    let fetcher = match cli.client {
+        ClientKind::Ureq => Fetcher::ureq(),
+        ClientKind::Native => Fetcher::Native(cx.http_client()),
+    };
+    let update_url = cli
+        .update_url
+        .unwrap_or_else(|| format!("{}/update/latest.json", cli.http_base));
+    let has_db = cli.db.is_some();
+    let endpoints = Endpoints {
+        db: cli.db,
+        http_base: cli.http_base,
+        fetcher,
+        update_url,
+        update_pubkey: cli
+            .update_pubkey
+            .unwrap_or_else(|| net::UPDATE_PUBKEY.trim().to_string()),
+        native_titlebar: cli.native_titlebar,
+    };
+
+    let shared = cx.new(|_| Shared::default());
+    let main = match open_main_window(cx, shared.clone(), endpoints) {
+        Ok(handle) => handle,
+        Err(error) => {
+            eprintln!("failed to open the main window: {error:#}");
+            std::process::exit(1);
+        }
+    };
+    cx.activate(true);
+
+    let dark = main
+        .update(cx, |_, window, _| {
+            ui::Theme::is_dark_appearance(window.appearance())
+        })
+        .unwrap_or(false);
+    actions::sync_system_appearance(cx, dark);
+    actions::register_global_handlers(cx, main);
+    actions::apply_menus(cx);
+    platform::set_help_menu();
+
+    setup_tray(cx, main, &shared);
+
+    main.update(cx, |view, window, cx| {
+        let presented = frame_presented(window);
+        view.startup_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let Ok(at) = presented.recv().await else {
+                return;
+            };
+            let first_frame = first_frame_ms(at, entry);
+            match startup {
+                Startup::Interactive => {
+                    this.update(cx, |view, cx| {
+                        view.status = format!("first frame: {:.1} ms", first_frame.ms).into();
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Startup::ExitAfterFirstFrame => {
+                    println!("FIRST_FRAME_MS={:.2}", first_frame.ms);
+                    cx.update(|_, cx| cx.quit()).ok();
+                }
+                Startup::State(name) => {
+                    match scenario::prepare_state(&name, has_db, this, cx).await {
+                        Ok(()) => println!("STATE_READY"),
+                        Err(error) => {
+                            eprintln!("state {name} failed: {error:#}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                Startup::Scenario(scenario, duration) => {
+                    match scenario::run(scenario, duration, first_frame, this, cx).await {
+                        Ok(json) => {
+                            println!("{json}");
+                            cx.update(|_, cx| cx.quit()).ok();
+                        }
+                        Err(error) => {
+                            eprintln!("scenario {} failed: {error:#}", scenario.name());
+                            std::process::exit(1);
+                        }
+                    }
+                }
+            }
+        }));
+    })
+    .ok();
+}
+
+/// FIRST_FRAME_MS: from process creation to the first presented frame. `at` is the instant
+/// the second next-frame callback ran (see `frame_presented`). Falls back to the `main()`
+/// entry time where the process start time is not available.
+fn first_frame_ms(at: Instant, entry: Instant) -> FirstFrame {
+    match since_process_start_ms() {
+        Some(since_start) => FirstFrame {
+            ms: since_start - ms(at.elapsed()),
+            origin: "process_start",
+        },
+        None => FirstFrame {
+            ms: ms(at.duration_since(entry)),
+            origin: "main_entry",
+        },
+    }
+}
+
+fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {
+    use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+    use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+
+    let manager = match GlobalHotKeyManager::new() {
+        Ok(manager) => manager,
+        Err(error) => {
+            eprintln!("global hotkey unavailable: {error}");
+            return;
+        }
+    };
+    let hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
+    if let Err(error) = manager.register(hotkey) {
+        eprintln!("global hotkey Ctrl+Opt+Space not registered: {error}");
+        return;
+    }
+    GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+        if event.id == hotkey.id() && event.state == HotKeyState::Pressed {
+            sender.try_send(TrayCommand::ToggleVisibility).ok();
+        }
+    }));
+    // The registration lives as long as the manager; the app runs until it quits.
+    std::mem::forget(manager);
+}
+
+fn setup_tray(cx: &mut App, main: WindowHandle<MainView>, shared: &gpui::Entity<Shared>) {
+    let (sender, receiver) = async_channel::unbounded();
+    setup_hotkey(sender.clone());
+    match tray::create(sender) {
+        Ok(tray) => cx.set_global(tray),
+        Err(error) => {
+            eprintln!("tray unavailable: {error}");
+            return;
+        }
+    }
+    cx.observe(shared, |shared, cx| {
+        let count = shared.read(cx).children.len();
+        if let Some(tray) = cx.try_global::<tray::Tray>() {
+            tray.set_open_child_label(&format!("Open child ({count}/{})", ui::MAX_CHILDREN));
+        }
+    })
+    .detach();
+
+    cx.spawn(async move |cx| {
+        while let Ok(command) = receiver.recv().await {
+            let handled = cx.update(|cx| handle_tray_command(cx, main, command));
+            if handled.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+fn handle_tray_command(cx: &mut App, main: WindowHandle<MainView>, command: TrayCommand) {
+    match command {
+        TrayCommand::Show => {
+            cx.activate(true);
+            main.update(cx, |_, window, _| window.activate_window())
+                .ok();
+        }
+        TrayCommand::Hide => {
+            // GPUI has no hide/show for a single window: macOS hides the whole app, other
+            // platforms can only minimize.
+            #[cfg(target_os = "macos")]
+            cx.hide();
+            #[cfg(not(target_os = "macos"))]
+            main.update(cx, |_, window, _| window.minimize_window())
+                .ok();
+        }
+        TrayCommand::OpenChild => {
+            main.update(cx, |view, _, cx| {
+                view.open_child(cx);
+            })
+            .ok();
+        }
+        TrayCommand::CheckUpdates => {
+            main.update(cx, |view, window, cx| view.start_update_check(window, cx))
+                .ok();
+        }
+        TrayCommand::Clicked => {
+            main.update(cx, |view, _, cx| {
+                view.shared.update(cx, |shared, cx| {
+                    shared.tray_clicks += 1;
+                    cx.notify();
+                });
+            })
+            .ok();
+        }
+        TrayCommand::ToggleVisibility => {
+            let active = cx.active_window().is_some();
+            handle_tray_command(
+                cx,
+                main,
+                if active {
+                    TrayCommand::Hide
+                } else {
+                    TrayCommand::Show
+                },
+            );
+        }
+        TrayCommand::Quit => cx.quit(),
+    }
+}
+
+/// Connects to `dx serve --hotpatch` and redraws every window after a patch is applied.
+#[cfg(feature = "hotpatch")]
+fn install_hotpatch(cx: &mut App) {
+    let (sender, receiver) = async_channel::unbounded();
+    subsecond::register_handler(std::sync::Arc::new(move || {
+        sender.try_send(()).ok();
+    }));
+    dioxus_devtools::connect_subsecond();
+    cx.spawn(async move |cx| {
+        while receiver.recv().await.is_ok() {
+            if cx.update(|cx| cx.refresh_windows()).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}

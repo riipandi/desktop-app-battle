@@ -1,0 +1,189 @@
+//! Platform code GPUI 0.2.2 does not offer: hiding the native traffic lights of a frameless
+//! window and starting a native window drag from a custom titlebar. macOS only; other
+//! platforms use `Window::start_window_move` or have nothing to do.
+
+use gpui::Window;
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use gpui::Window;
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    /// The `NSWindow` behind a GPUI window, via the raw AppKit view handle.
+    fn ns_window(window: &Window) -> Option<*mut AnyObject> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+            return None;
+        };
+        let view = handle.ns_view.as_ptr().cast::<AnyObject>();
+        // SAFETY: `view` is the live NSView of this window; `-window` returns its NSWindow.
+        let ns_window: *mut AnyObject = unsafe { msg_send![view, window] };
+        (!ns_window.is_null()).then_some(ns_window)
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn window_number(window: &Window) -> Option<i64> {
+        let ns_window = ns_window(window)?;
+        // SAFETY: `windowNumber` is a plain getter on a live NSWindow.
+        let number: isize = unsafe { msg_send![ns_window, windowNumber] };
+        Some(number as i64)
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn hide_traffic_lights(window: &Window) -> bool {
+        let Some(ns_window) = ns_window(window) else {
+            return false;
+        };
+        // NSWindowCloseButton = 0, NSWindowMiniaturizeButton = 1, NSWindowZoomButton = 2.
+        for kind in 0isize..3 {
+            // SAFETY: standard AppKit calls on the main thread with valid receivers.
+            unsafe {
+                let button: *mut AnyObject = msg_send![ns_window, standardWindowButton: kind];
+                if !button.is_null() {
+                    let _: () = msg_send![button, setHidden: true];
+                }
+            }
+        }
+        true
+    }
+
+    pub fn show_about_panel() {
+        let Some(application) = AnyClass::get(c"NSApplication") else {
+            return;
+        };
+        // SAFETY: AppKit call on the main thread (invoked from an action handler).
+        unsafe {
+            let shared: *mut AnyObject = msg_send![application, sharedApplication];
+            let _: () =
+                msg_send![shared, orderFrontStandardAboutPanel: std::ptr::null_mut::<AnyObject>()];
+        }
+    }
+
+    pub fn bring_all_to_front() {
+        let Some(application) = AnyClass::get(c"NSApplication") else {
+            return;
+        };
+        // SAFETY: as above.
+        unsafe {
+            let shared: *mut AnyObject = msg_send![application, sharedApplication];
+            let _: () = msg_send![shared, arrangeInFront: std::ptr::null_mut::<AnyObject>()];
+        }
+    }
+
+    /// Registers the submenu titled "Help" as NSApp's help menu, which makes AppKit add the
+    /// system search field to it. GPUI 0.2.2 only does this kind of registration for "Window".
+    pub fn set_help_menu() {
+        let Some(application) = AnyClass::get(c"NSApplication") else {
+            return;
+        };
+        // SAFETY: as above; every pointer is checked for null before it is used.
+        unsafe {
+            let shared: *mut AnyObject = msg_send![application, sharedApplication];
+            let main_menu: *mut AnyObject = msg_send![shared, mainMenu];
+            if main_menu.is_null() {
+                return;
+            }
+            let Some(string_class) = AnyClass::get(c"NSString") else {
+                return;
+            };
+            let help: *mut AnyObject =
+                msg_send![string_class, stringWithUTF8String: c"Help".as_ptr()];
+            let count: isize = msg_send![main_menu, numberOfItems];
+            for index in 0..count {
+                let item: *mut AnyObject = msg_send![main_menu, itemAtIndex: index];
+                let title: *mut AnyObject = msg_send![item, title];
+                let equals: bool = msg_send![title, isEqualToString: help];
+                if equals {
+                    let submenu: *mut AnyObject = msg_send![item, submenu];
+                    let _: () = msg_send![shared, setHelpMenu: submenu];
+                }
+            }
+        }
+    }
+
+    pub fn start_drag(window: &Window) -> bool {
+        let Some(ns_window) = ns_window(window) else {
+            return false;
+        };
+        let Some(application) = AnyClass::get(c"NSApplication") else {
+            return false;
+        };
+        // SAFETY: called from the mouse-down handler on the main thread, so `currentEvent`
+        // is the mouse-down event that AppKit is dispatching.
+        unsafe {
+            let shared: *mut AnyObject = msg_send![application, sharedApplication];
+            let event: *mut AnyObject = msg_send![shared, currentEvent];
+            if event.is_null() {
+                return false;
+            }
+            let _: () = msg_send![ns_window, performWindowDragWithEvent: event];
+        }
+        true
+    }
+}
+
+/// Hides the native close/minimize/zoom buttons (macOS). Returns false where unsupported.
+pub fn hide_traffic_lights(window: &Window) -> bool {
+    // GPUI's test windows have no native window: asking for the raw handle panics.
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac::hide_traffic_lights(window)
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        let _ = window;
+        false
+    }
+}
+
+/// Starts moving the window with the pointer. Call from a mouse-down handler.
+pub fn start_window_drag(window: &Window) {
+    #[cfg(target_os = "macos")]
+    {
+        mac::start_drag(window);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        window.start_window_move();
+    }
+}
+
+/// Shows the standard About panel (macOS); elsewhere GPUI has nothing to call.
+pub fn show_about_panel() {
+    #[cfg(target_os = "macos")]
+    mac::show_about_panel();
+}
+
+/// Brings every window of the app to the front (macOS `arrangeInFront:`).
+pub fn bring_all_to_front() {
+    #[cfg(target_os = "macos")]
+    mac::bring_all_to_front();
+}
+
+/// Lets AppKit treat the "Help" menu as the help menu (search field). macOS only.
+pub fn set_help_menu() {
+    #[cfg(target_os = "macos")]
+    mac::set_help_menu();
+}
+
+/// `NSWindow.windowNumber` (the CGWindowID `screencapture -l` takes). None elsewhere.
+pub fn window_number(window: &Window) -> Option<i64> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac::window_number(window)
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+/// Prints `WINDOW_ID=<id> NAME=<name>` so scripts can capture the window.
+pub fn announce_window(window: &Window, name: &str) {
+    if let Some(id) = window_number(window) {
+        println!("WINDOW_ID={id} NAME={name}");
+    }
+}

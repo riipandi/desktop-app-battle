@@ -1,0 +1,138 @@
+//! Blocking SQLite work. Every function here runs on a background thread and
+//! never touches UI types except `SharedString` (a plain `Arc<str>`).
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::SharedString;
+use rusqlite::{Connection, OpenFlags, params};
+
+/// Rows in the first chunk sent to the UI, so the first rows show up quickly.
+const FIRST_CHUNK: usize = 200;
+/// Rows per later chunk.
+const CHUNK: usize = 5_000;
+/// Rows written by "Insert 10k".
+pub const INSERT_ROWS: usize = 10_000;
+
+/// One list row. Both columns are formatted on the background thread.
+pub struct Row {
+    pub id: SharedString,
+    pub text: SharedString,
+}
+
+pub enum QueryMessage {
+    Rows(Vec<Row>),
+    Progress(usize),
+    Done { total: usize, work_ms: f64 },
+    Failed(String),
+}
+
+pub fn format_row(id: i64, name: &str, category: &str, price: f64, created_at: &str) -> Row {
+    Row {
+        id: format!("{id}").into(),
+        text: format!("{name}   {category}   {price:.2}   {created_at}").into(),
+    }
+}
+
+/// Streams `SELECT ... FROM items [WHERE name LIKE ?] ORDER BY id` to `sender` in chunks.
+/// `pattern` is the full LIKE pattern (for example `%alpha%`).
+pub fn stream_items(
+    path: &Path,
+    pattern: Option<&str>,
+    cancel: &AtomicBool,
+    sender: &async_channel::Sender<QueryMessage>,
+) {
+    let started = Instant::now();
+    let result = (|| -> rusqlite::Result<usize> {
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let sql = if pattern.is_some() {
+            "SELECT id, name, category, price, created_at FROM items WHERE name LIKE ?1 ORDER BY id"
+        } else {
+            "SELECT id, name, category, price, created_at FROM items ORDER BY id"
+        };
+        let mut statement = connection.prepare(sql)?;
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Row> {
+            Ok(format_row(
+                row.get::<_, i64>(0)?,
+                &row.get::<_, String>(1)?,
+                &row.get::<_, String>(2)?,
+                row.get::<_, f64>(3)?,
+                &row.get::<_, String>(4)?,
+            ))
+        };
+        let mut rows = match pattern {
+            Some(pattern) => statement.query(params![pattern])?,
+            None => statement.query([])?,
+        };
+        let mut chunk: Vec<Row> = Vec::with_capacity(FIRST_CHUNK);
+        let mut limit = FIRST_CHUNK;
+        let mut total = 0usize;
+        while let Some(row) = rows.next()? {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(total);
+            }
+            chunk.push(map_row(row)?);
+            total += 1;
+            if chunk.len() >= limit {
+                let full = std::mem::replace(&mut chunk, Vec::with_capacity(CHUNK));
+                if sender.send_blocking(QueryMessage::Rows(full)).is_err() {
+                    return Ok(total);
+                }
+                limit = CHUNK;
+            }
+        }
+        if !chunk.is_empty() {
+            sender.send_blocking(QueryMessage::Rows(chunk)).ok();
+        }
+        Ok(total)
+    })();
+    let work_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let message = match result {
+        Ok(total) => QueryMessage::Done { total, work_ms },
+        Err(error) => QueryMessage::Failed(error.to_string()),
+    };
+    sender.send_blocking(message).ok();
+}
+
+pub struct InsertReport {
+    pub inserted: usize,
+    pub total_rows: i64,
+    pub insert_ms: f64,
+}
+
+/// Inserts `INSERT_ROWS` rows in a single transaction, then counts the table.
+pub fn insert_items(path: &Path) -> Result<InsertReport, String> {
+    let run = || -> rusqlite::Result<InsertReport> {
+        let mut connection = Connection::open(path)?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        let started = Instant::now();
+        let transaction = connection.transaction()?;
+        {
+            let mut statement = transaction.prepare(
+                "INSERT INTO items (name, category, price, created_at) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for index in 0..INSERT_ROWS {
+                statement.execute(params![
+                    format!("inserted-{index:06}"),
+                    "tools",
+                    1.0 + (index % 9_990) as f64 / 100.0,
+                    "2025-01-01 00:00:00",
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        let insert_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let total_rows =
+            connection.query_row("SELECT count(*) FROM items", [], |row| row.get(0))?;
+        Ok(InsertReport {
+            inserted: INSERT_ROWS,
+            total_rows,
+            insert_ms,
+        })
+    };
+    run().map_err(|error| error.to_string())
+}

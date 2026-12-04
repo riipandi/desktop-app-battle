@@ -1,0 +1,430 @@
+//! Actions, key bindings (with `--keymap` overrides), the application menu and the handlers
+//! that work from any window.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use gpui::{
+    App, BorrowAppContext as _, Global, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType,
+    WindowHandle, actions,
+};
+
+use crate::text_input;
+use crate::ui::MainView;
+
+pub const APP_NAME: &str = "GPUI Bench";
+pub const DOCUMENTATION_URL: &str = "https://github.com/zed-industries/zed/tree/main/crates/gpui";
+pub const LIST_CONTEXT: &str = "RowList";
+pub const CHILD_CONTEXT: &str = "Child";
+
+actions!(
+    bench,
+    [
+        OpenChild,
+        LoadFromDb,
+        FetchHttp,
+        InsertRows,
+        CloseWindow,
+        Find,
+        ToggleDarkMode,
+        ShowFonts,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        ToggleFullscreen,
+        MinimizeWindow,
+        ZoomWindow,
+        BringAllToFront,
+        About,
+        CheckUpdates,
+        Settings,
+        OpenDocumentation,
+        HideApp,
+        HideOthers,
+        ShowAll,
+        Quit,
+        Undo,
+        Redo,
+        Noop,
+        SelectNext,
+        SelectPrev,
+        PageDown,
+        PageUp,
+        SelectFirst,
+        SelectLast,
+        OpenRow,
+        CopyName,
+        CopyJson,
+        DeleteRow,
+        CloseChild,
+        FocusNext,
+        FocusPrev,
+    ]
+);
+
+/// Mutable UI state read by every window; changing it refreshes all windows and the menus.
+#[derive(Default)]
+pub struct UiState {
+    /// `Some(true)` forces dark, `Some(false)` forces light, `None` follows the system.
+    pub dark_override: Option<bool>,
+    pub zoom_steps: i32,
+    /// Last actions, newest first (File > Recent).
+    pub recent: Vec<String>,
+    pub writing: bool,
+    pub system_dark: bool,
+}
+
+impl Global for UiState {}
+
+impl UiState {
+    pub fn zoom(&self) -> f32 {
+        1.1f32.powi(self.zoom_steps.clamp(-4, 8))
+    }
+
+    pub fn is_dark(&self) -> bool {
+        self.dark_override.unwrap_or(self.system_dark)
+    }
+}
+
+/// `(name in --keymap files, default shortcut, key context, builder)`.
+type Entry = (
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    fn(&str, Option<&str>) -> KeyBinding,
+);
+
+macro_rules! entry {
+    ($name:literal, $default:literal, $context:expr, $action:expr) => {
+        ($name, $default, $context, |keys, context| {
+            KeyBinding::new(keys, $action, context)
+        })
+    };
+}
+
+fn table() -> Vec<Entry> {
+    vec![
+        entry!("open_child", "cmd-n", None, OpenChild),
+        entry!("load_from_db", "cmd-o", None, LoadFromDb),
+        entry!("fetch_http", "shift-cmd-o", None, FetchHttp),
+        entry!("close_window", "cmd-w", None, CloseWindow),
+        entry!("find", "cmd-f", None, Find),
+        entry!("toggle_dark_mode", "cmd-k cmd-t", None, ToggleDarkMode),
+        entry!("show_fonts", "", None, ShowFonts),
+        entry!("zoom_in", "cmd-=", None, ZoomIn),
+        entry!("zoom_out", "cmd--", None, ZoomOut),
+        entry!("zoom_reset", "cmd-0", None, ZoomReset),
+        entry!("toggle_fullscreen", "ctrl-cmd-f", None, ToggleFullscreen),
+        entry!("minimize", "cmd-m", None, MinimizeWindow),
+        entry!("settings", "cmd-,", None, Settings),
+        entry!("hide_app", "cmd-h", None, HideApp),
+        entry!("hide_others", "alt-cmd-h", None, HideOthers),
+        entry!("quit", "cmd-q", None, Quit),
+        entry!("undo", "cmd-z", None, Undo),
+        entry!("redo", "shift-cmd-z", None, Redo),
+        entry!("focus_next", "tab", None, FocusNext),
+        entry!("focus_prev", "shift-tab", None, FocusPrev),
+        entry!("select_next", "down", Some(LIST_CONTEXT), SelectNext),
+        entry!("select_prev", "up", Some(LIST_CONTEXT), SelectPrev),
+        entry!("page_down", "pagedown", Some(LIST_CONTEXT), PageDown),
+        entry!("page_up", "pageup", Some(LIST_CONTEXT), PageUp),
+        entry!("select_first", "home", Some(LIST_CONTEXT), SelectFirst),
+        entry!("select_last", "end", Some(LIST_CONTEXT), SelectLast),
+        entry!("open_row", "enter", Some(LIST_CONTEXT), OpenRow),
+        entry!("copy_row", "cmd-c", Some(LIST_CONTEXT), text_input::Copy),
+        entry!("close_child", "escape", Some(CHILD_CONTEXT), CloseChild),
+    ]
+}
+
+/// Shortcut text for the current platform: `cmd` becomes `ctrl` outside macOS and the
+/// full-screen shortcut is F11.
+fn platform_keys(keys: &str) -> String {
+    if cfg!(target_os = "macos") {
+        keys.to_string()
+    } else if keys == "ctrl-cmd-f" {
+        "f11".to_string()
+    } else {
+        keys.replace("cmd", "ctrl")
+    }
+}
+
+/// Loads `{"action_name": "shortcut"}`. An empty shortcut removes the default binding.
+pub fn load_keymap(path: &Path) -> Result<HashMap<String, String>, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    serde_json::from_str(&text).map_err(|error| error.to_string())
+}
+
+/// Binds the defaults and the text-input bindings, applying `overrides`. Menus read the same
+/// keymap, so they show the overridden shortcuts without further work.
+pub fn bind_keys(cx: &mut App, overrides: &HashMap<String, String>) {
+    let known: Vec<&str> = table().iter().map(|entry| entry.0).collect();
+    for name in overrides.keys() {
+        if !known.contains(&name.as_str()) {
+            eprintln!("keymap: unknown action '{name}'");
+        }
+    }
+    cx.clear_key_bindings();
+    cx.bind_keys(text_input::key_bindings());
+    let bindings: Vec<KeyBinding> = table()
+        .into_iter()
+        .filter_map(|(name, default, context, build)| {
+            let keys = overrides.get(name).map_or(default, String::as_str);
+            (!keys.is_empty()).then(|| build(&platform_keys(keys), context))
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}
+
+fn menu_item(name: impl Into<gpui::SharedString>, action: impl gpui::Action) -> MenuItem {
+    MenuItem::action(name, action)
+}
+
+/// Builds the menu bar. GPUI 0.2.2 menu items have no checkmark or enabled flag, so the
+/// dark-mode state is shown as a text prefix and the menu is rebuilt whenever it changes.
+pub fn menus(state: &UiState) -> Vec<Menu> {
+    let mut app_menu = vec![
+        menu_item(format!("About {APP_NAME}"), About),
+        menu_item("Check for Updates\u{2026}", CheckUpdates),
+        MenuItem::separator(),
+        menu_item("Settings\u{2026}", Settings),
+        MenuItem::separator(),
+        MenuItem::os_submenu("Services", SystemMenuType::Services),
+        MenuItem::separator(),
+        menu_item(format!("Hide {APP_NAME}"), HideApp),
+        menu_item("Hide Others", HideOthers),
+        menu_item("Show All", ShowAll),
+        MenuItem::separator(),
+        menu_item(format!("Quit {APP_NAME}"), Quit),
+    ];
+    let mut file = vec![
+        menu_item("Open child", OpenChild),
+        menu_item("Load from DB", LoadFromDb),
+        menu_item("Fetch from HTTP", FetchHttp),
+        // Enabled only while the main window handles `InsertRows`, which it stops doing
+        // during a write: GPUI derives menu enablement from action availability.
+        menu_item("Insert 10k rows", InsertRows),
+        MenuItem::separator(),
+        MenuItem::submenu(Menu {
+            name: "Recent".into(),
+            items: if state.recent.is_empty() {
+                vec![menu_item("(none)", Noop)]
+            } else {
+                state
+                    .recent
+                    .iter()
+                    .map(|label| menu_item(label.clone(), Noop))
+                    .collect()
+            },
+        }),
+        MenuItem::separator(),
+        menu_item("Close Window", CloseWindow),
+    ];
+    let mut help = vec![menu_item("Documentation", OpenDocumentation)];
+    if !cfg!(target_os = "macos") {
+        file.push(MenuItem::separator());
+        file.push(menu_item("Settings\u{2026}", Settings));
+        file.push(menu_item("Exit", Quit));
+        help.push(MenuItem::separator());
+        help.push(menu_item(format!("About {APP_NAME}"), About));
+        help.push(menu_item("Check for Updates\u{2026}", CheckUpdates));
+        app_menu.clear();
+    }
+    let dark_label = if state.is_dark() {
+        "\u{2713} Toggle Dark Mode"
+    } else {
+        "    Toggle Dark Mode"
+    };
+    let mut menus = Vec::new();
+    if cfg!(target_os = "macos") {
+        menus.push(Menu {
+            name: APP_NAME.into(),
+            items: app_menu,
+        });
+    }
+    menus.extend([
+        Menu {
+            name: "File".into(),
+            items: file,
+        },
+        Menu {
+            name: "Edit".into(),
+            items: vec![
+                MenuItem::os_action("Undo", Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", text_input::Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", text_input::Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", text_input::Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", text_input::SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                menu_item("Find", Find),
+            ],
+        },
+        Menu {
+            name: "View".into(),
+            items: vec![
+                menu_item(dark_label, ToggleDarkMode),
+                menu_item("Show Fonts Window", ShowFonts),
+                MenuItem::separator(),
+                menu_item("Zoom In", ZoomIn),
+                menu_item("Zoom Out", ZoomOut),
+                menu_item("Actual Size", ZoomReset),
+                MenuItem::separator(),
+                menu_item("Enter Full Screen", ToggleFullscreen),
+            ],
+        },
+        // GPUI marks the menu named "Window" as NSApp's windows menu (window list).
+        Menu {
+            name: "Window".into(),
+            items: vec![
+                menu_item("Minimize", MinimizeWindow),
+                menu_item("Zoom", ZoomWindow),
+                MenuItem::separator(),
+                menu_item("Bring All to Front", BringAllToFront),
+            ],
+        },
+        Menu {
+            name: "Help".into(),
+            items: help,
+        },
+    ]);
+    menus
+}
+
+/// Rebuilds the menu bar from the current state.
+pub fn apply_menus(cx: &mut App) {
+    let menus = menus(cx.global::<UiState>());
+    cx.set_menus(menus);
+}
+
+/// Records a user-visible action in File > Recent and refreshes the menus.
+pub fn note_recent(cx: &mut App, label: &str) {
+    cx.update_global::<UiState, _>(|state, _| {
+        state.recent.retain(|entry| entry != label);
+        state.recent.insert(0, label.to_string());
+        state.recent.truncate(3);
+    });
+    apply_menus(cx);
+}
+
+/// Registers the handlers that must work whatever window has focus.
+pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &HideApp, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &OpenDocumentation, cx| cx.open_url(DOCUMENTATION_URL));
+    cx.on_action(|_: &About, _| crate::platform::show_about_panel());
+    cx.on_action(|_: &BringAllToFront, _| crate::platform::bring_all_to_front());
+    cx.on_action(|_: &Noop, _| {});
+
+    cx.on_action(|_: &ToggleDarkMode, cx| {
+        cx.update_global::<UiState, _>(|state, _| state.dark_override = Some(!state.is_dark()));
+        apply_menus(cx);
+        cx.refresh_windows();
+    });
+    cx.on_action(|_: &ZoomIn, cx| change_zoom(cx, |steps| steps + 1));
+    cx.on_action(|_: &ZoomOut, cx| change_zoom(cx, |steps| steps - 1));
+    cx.on_action(|_: &ZoomReset, cx| change_zoom(cx, |_| 0));
+
+    cx.on_action(|_: &FocusNext, cx| {
+        if let Some(window) = cx.active_window() {
+            window.update(cx, |_, window, _| window.focus_next()).ok();
+        }
+    });
+    cx.on_action(|_: &FocusPrev, cx| {
+        if let Some(window) = cx.active_window() {
+            window.update(cx, |_, window, _| window.focus_prev()).ok();
+        }
+    });
+    cx.on_action(|_: &CloseWindow, cx| {
+        if let Some(window) = cx.active_window() {
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        }
+    });
+    cx.on_action(|_: &MinimizeWindow, cx| {
+        if let Some(window) = cx.active_window() {
+            window
+                .update(cx, |_, window, _| window.minimize_window())
+                .ok();
+        }
+    });
+    cx.on_action(|_: &ZoomWindow, cx| {
+        if let Some(window) = cx.active_window() {
+            window.update(cx, |_, window, _| window.zoom_window()).ok();
+        }
+    });
+    cx.on_action(|_: &ToggleFullscreen, cx| {
+        if let Some(window) = cx.active_window() {
+            window
+                .update(cx, |_, window, _| window.toggle_fullscreen())
+                .ok();
+        }
+    });
+
+    cx.on_action(move |_: &OpenChild, cx| {
+        main.update(cx, |view, _, cx| {
+            view.open_child(cx);
+        })
+        .ok();
+        note_recent(cx, "Open child");
+    });
+    cx.on_action(move |_: &ShowFonts, cx| {
+        main.update(cx, |view, _, cx| view.open_fonts(cx)).ok();
+    });
+    cx.on_action(move |_: &LoadFromDb, cx| {
+        main.update(cx, |view, window, cx| view.start_load(window, cx))
+            .ok();
+        note_recent(cx, "Load from DB");
+    });
+    cx.on_action(move |_: &FetchHttp, cx| {
+        main.update(cx, |view, window, cx| {
+            view.start_http_fetch(None, window, cx)
+        })
+        .ok();
+        note_recent(cx, "Fetch from HTTP");
+    });
+    cx.on_action(move |_: &CheckUpdates, cx| {
+        main.update(cx, |view, window, cx| view.start_update_check(window, cx))
+            .ok();
+        note_recent(cx, "Check for Updates");
+    });
+    cx.on_action(move |_: &Settings, cx| {
+        main.update(cx, |view, _, cx| {
+            view.status = "Settings: the bench app has no settings yet".into();
+            cx.notify();
+        })
+        .ok();
+    });
+    cx.on_action(move |_: &Find, cx| {
+        cx.activate(true);
+        main.update(cx, |view, window, cx| {
+            window.activate_window();
+            let handle = view.search.read(cx).focus_handle_ref().clone();
+            window.focus(&handle);
+        })
+        .ok();
+    });
+}
+
+fn change_zoom(cx: &mut App, change: impl FnOnce(i32) -> i32) {
+    cx.update_global::<UiState, _>(|state, _| {
+        state.zoom_steps = change(state.zoom_steps).clamp(-4, 8);
+    });
+    cx.refresh_windows();
+}
+
+/// Keeps `UiState::system_dark` in sync with the window appearance. The `bool` result says
+/// whether the effective theme may have changed.
+pub fn sync_system_appearance(cx: &mut App, dark: bool) {
+    let changed = cx.update_global::<UiState, _>(|state, _| {
+        let changed = state.system_dark != dark;
+        state.system_dark = dark;
+        changed
+    });
+    if changed {
+        apply_menus(cx);
+    }
+}

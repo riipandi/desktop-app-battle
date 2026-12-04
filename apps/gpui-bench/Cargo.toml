@@ -1,0 +1,52 @@
+[package]
+name = "gpui-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "GPUI benchmark app (desktop-app-battle)"
+
+[[bin]]
+name = "gpui-bench"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+tray-icon = "=0.28.0"
+async-channel = "=2.5.0"
+unicode-segmentation = "=1.13.3"
+libc = "=0.2.191"
+anyhow = "=1.0.105"
+futures = "=0.3.34"
+ureq = "=3.5.2"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+cargo-packager-updater = "=0.2.3"
+raw-window-handle = "=0.6.2"
+png = "=0.18.1"
+global-hotkey = "=0.11.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+
+[features]
+# Development only: hot patching through `dx serve --hotpatch` (not part of release builds).
+hotpatch = ["dep:subsecond", "dep:dioxus-devtools"]
+
+[dependencies.subsecond]
+version = "=0.7.10"
+optional = true
+
+[dependencies.dioxus-devtools]
+version = "=0.7.10"
+optional = true
+
+[dev-dependencies]
+gpui = { version = "=0.2.2", features = ["runtime_shaders", "test-support"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+debug = false
