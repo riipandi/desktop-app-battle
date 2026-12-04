@@ -1659,7 +1659,7 @@ the ledger for each cell and the KI numbers behind the `partial` ones). What is 
   belong with those items (`theme::scrollbar`).
 - Things that need a person or a bundle: KI-073 (live accent and Increase Contrast), KI-093
   (VoiceOver, a real input source), KI-097 (native Delete Row alert, Finder drags, a notification
-  with its Show button), KI-101 (sidebar drag with a mouse, Reduce Motion), KI-104 ("Show scroll
+  with its Show button), KI-120 (sidebar drag with a mouse, Reduce Motion), KI-104 ("Show scroll
   bars" settings).
 - Open performance finding: `CodeEditor` edits at 10,000 lines cost 0.4 to 1.4 s per frame
   (KI-084). Worth a profile (gutter, styled text layout or highlight) before the full benchmark.
