@@ -85,6 +85,10 @@ database work is identical; what differs is how each framework runs background
 work and pushes results back to the UI. Record that pattern (thread + channel,
 framework executor, async runtime) in `docs/research/<key>.md`.
 
+Shared parsers: CSV with the `csv` crate, Markdown with `pulldown-cmark` (unless the framework
+ships its own Markdown widget), terminal state with `rio-vt`, all at the same version in every
+app, so file and terminal scenarios measure the framework rather than the parser.
+
 Simulated data: every data set an app shows comes from a table in the seed database, never from an
 in-app generator: `items` for the data grid and category counts, `metrics` (4 series × 20,000
 points) for line charts and sparklines, and `points` (100,000 rows) for the scatter plot. "Live"
@@ -657,6 +661,8 @@ builds or other measurements.
     private index leaves the shared index holding old file versions, and the next agent's commit
     can silently revert that work. If `git diff --cached` shows changes you did not stage,
     unstage them with `git restore --staged <path>` before committing.
+  - Never run `git stash`, `git checkout`, `git reset`, or `git restore` on paths you do not own:
+    they change other agents' files in the shared working tree.
   - If `.git/index.lock` exists, another agent is committing: wait a few seconds and retry; never
     delete the lock.
   - Do not push, amend, rebase, or force anything unless the user asks. The main session pushes.

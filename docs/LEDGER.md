@@ -95,6 +95,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 2026-12-04 | The routing sidebar expands and collapses (button, menu, Ctrl+Cmd+S, drag)                                                                                 | Requested by the user; standard macOS sidebar behavior                                                    |
 | 2026-12-04 | Every scrollable area has a macOS-style scrollbar that follows the system "Show scroll bars" setting                                                       | Requested by the user                                                                                     |
 | 2026-12-04 | Micro-animations for hover, press, focus, toggles, selection, tooltips, banners, progress, with `motion` theme tokens                                      | Requested by the user; consistent motion across the three apps                                            |
+| 2026-12-05 | CSV parsed with the `csv` crate in every app                                                                                                               | gpui had its own parser; the same parser keeps `csv-load` about the framework                             |
 
 ## Work log
 
