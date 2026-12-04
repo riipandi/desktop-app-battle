@@ -85,7 +85,15 @@ pub fn check(url: &str, pubkey: &str, current_version: &str) -> Report {
             version: update.version.clone(),
             verified: true,
         },
-        Err(error) => Status::Failed(format!("download or signature check: {error}")),
+        // A bad signature is a result (`signature_valid: false`), not a failed check.
+        Err(
+            cargo_packager_updater::Error::Minisign(_)
+            | cargo_packager_updater::Error::SignatureUtf8(_),
+        ) => Status::Available {
+            version: update.version.clone(),
+            verified: false,
+        },
+        Err(error) => Status::Failed(format!("download: {error}")),
     };
     Report {
         status,

@@ -70,35 +70,35 @@ pub fn percentile(values: &[f64], percent: f64) -> f64 {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
-/// Frame intervals: time between consecutive painted (presented) frames of the main window while
-/// a recording is running. A frame is the `App::paint` callback of the heartbeat area, which
-/// runs once per drawn frame, just before the frame is presented.
+/// Frame intervals: time between consecutive presented frames of the main window while a
+/// recording runs. A frame is the `App::paint` callback of the heartbeat area, which runs once
+/// per drawn frame, just before the frame is presented (cpui has no present callback).
 #[derive(Default)]
 pub struct FrameRecorder {
     recording: bool,
+    ticks: usize,
     last: Option<Instant>,
     intervals_ms: Vec<f64>,
-    started: Option<Instant>,
 }
 
 impl FrameRecorder {
     pub fn start(&mut self) {
         *self = FrameRecorder {
             recording: true,
-            last: None,
-            intervals_ms: Vec::new(),
-            started: Some(Instant::now()),
+            ..FrameRecorder::default()
         };
     }
 
-    pub fn is_started(&self) -> bool {
-        self.started.is_some()
+    /// Ends the window: later frames are not counted, so `stats` can be read at any time.
+    pub fn stop(&mut self) {
+        self.recording = false;
     }
 
     pub fn tick(&mut self, now: Instant) {
         if !self.recording {
             return;
         }
+        self.ticks += 1;
         if let Some(last) = self.last {
             self.intervals_ms
                 .push(now.duration_since(last).as_secs_f64() * 1000.0);
@@ -111,31 +111,24 @@ impl FrameRecorder {
         &self.intervals_ms
     }
 
-    /// Frame statistics as JSON fields. A frame is dropped when its interval is longer than
-    /// two display refresh intervals.
+    /// Frame fields of docs/scenario-schema.md. A frame is dropped when its interval is longer
+    /// than two display refresh intervals. With fewer than two frames there is no interval, so
+    /// the percentiles are `null`.
     pub fn stats(&self, refresh_ms: f64) -> Map<String, Value> {
         let intervals = &self.intervals_ms;
         let threshold = 2.0 * refresh_ms;
-        let mean = if intervals.is_empty() {
-            0.0
-        } else {
-            intervals.iter().sum::<f64>() / intervals.len() as f64
-        };
-        let dropped = intervals.iter().filter(|ms| **ms > threshold).count();
-        let window_ms = self
-            .started
-            .map_or(0.0, |started| started.elapsed().as_secs_f64() * 1000.0);
         let round = |value: f64| (value * 100.0).round() / 100.0;
+        let some = |value: f64| (!intervals.is_empty()).then(|| round(value));
+        let mean = intervals.iter().sum::<f64>() / intervals.len().max(1) as f64;
         let Value::Object(map) = json!({
-            "frames": if intervals.is_empty() { 0 } else { intervals.len() + 1 },
-            "frame_window_ms": round(window_ms),
-            "frame_ms_mean": round(mean),
-            "frame_ms_p50": round(percentile(intervals, 50.0)),
-            "frame_ms_p95": round(percentile(intervals, 95.0)),
-            "frame_ms_p99": round(percentile(intervals, 99.0)),
-            "frame_ms_max": round(intervals.iter().copied().fold(0.0, f64::max)),
-            "dropped_frames": dropped,
+            "frames": self.ticks,
+            "frame_ms_p50": some(percentile(intervals, 50.0)),
+            "frame_ms_p95": some(percentile(intervals, 95.0)),
+            "frame_ms_p99": some(percentile(intervals, 99.0)),
+            "frame_ms_max": some(intervals.iter().copied().fold(0.0, f64::max)),
+            "dropped_frames": intervals.iter().filter(|ms| **ms > threshold).count(),
             "refresh_hz": round(1000.0 / refresh_ms),
+            "frame_ms_mean": some(mean),
             "dropped_threshold_ms": round(threshold),
         }) else {
             unreachable!()
@@ -260,6 +253,27 @@ mod tests {
         let stats = recorder.stats(16.67);
         assert_eq!(stats["frames"], 5);
         assert_eq!(stats["dropped_frames"], 1);
+    }
+
+    #[test]
+    fn fewer_than_two_frames_give_null_intervals() {
+        let mut recorder = FrameRecorder::default();
+        recorder.start();
+        recorder.tick(Instant::now());
+        let stats = recorder.stats(16.67);
+        assert_eq!(stats["frames"], 1);
+        assert!(stats["frame_ms_p50"].is_null());
+        assert_eq!(stats["dropped_frames"], 0);
+    }
+
+    #[test]
+    fn stop_freezes_the_window() {
+        let mut recorder = FrameRecorder::default();
+        recorder.start();
+        recorder.tick(Instant::now());
+        recorder.stop();
+        recorder.tick(Instant::now());
+        assert_eq!(recorder.stats(16.67)["frames"], 1);
     }
 
     #[test]

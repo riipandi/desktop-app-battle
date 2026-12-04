@@ -26,6 +26,9 @@ pub const MAX_CHILDREN: u32 = 5;
 pub const ROW_HEIGHT: u32 = 24;
 /// Tag of the heartbeat area whose `paint` callback marks each presented frame.
 const HEARTBEAT: u32 = 0;
+/// Tag of the 1x1 marker in child window `n` (`CHILD_TAG + n - 1`): its `paint` callback is the
+/// child's first presented frame.
+const CHILD_TAG: u32 = 100;
 /// Rows moved by PageUp / PageDown.
 const PAGE_ROWS: usize = 20;
 
@@ -135,10 +138,12 @@ pub struct QueryTrack {
     pub requested: Instant,
     /// First chunk applied to the list.
     pub first_update: Option<Instant>,
-    /// Last chunk applied: (when, rows, worker query time).
+    /// The worker finished: (when, rows, worker query time). Stamped on the worker thread.
     pub done: Option<(Instant, usize, f64)>,
     /// First painted frame after the first chunk was applied.
     pub visible: Option<Instant>,
+    /// First painted frame after the last chunk was applied.
+    pub done_visible: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -146,6 +151,8 @@ pub struct HttpTrack {
     pub gen_id: u64,
     pub requested: Instant,
     pub applied: Option<Instant>,
+    /// The worker finished fetching and parsing (stamped on the worker thread).
+    pub done_at: Option<Instant>,
     pub visible: Option<Instant>,
     pub fetch_ms: f64,
     pub parse_ms: f64,
@@ -161,14 +168,21 @@ pub struct Progress {
     pub failed: usize,
     pub bytes: usize,
     pub started: Option<Instant>,
+    /// When the worker answered the last request.
+    pub last_at: Option<Instant>,
     pub finished: Option<Instant>,
+    /// First painted frame after the last answer was applied.
+    pub visible: Option<Instant>,
 }
 
 #[derive(Debug)]
 pub struct InsertDone {
+    /// When the worker finished the transaction.
     pub at: Instant,
     pub inserted: usize,
     pub insert_ms: f64,
+    /// First painted frame after the result was applied.
+    pub visible: Option<Instant>,
 }
 
 pub struct Bench {
@@ -201,6 +215,7 @@ pub struct Bench {
     pub update_status: String,
     pub update_requested: Option<Instant>,
     pub update_report: Option<(Instant, update::Report)>,
+    pub update_visible: Option<Instant>,
 
     tray: Option<Tray>,
     menu: Option<AppMenu>,
@@ -232,6 +247,8 @@ pub struct Bench {
     counted_stamp: Option<std::time::Duration>,
     pub refresh_ms: f64,
     pub child_first_ui: [Option<Instant>; MAX_CHILDREN as usize],
+    /// First presented frame of each child window.
+    pub child_presented: [Option<Instant>; MAX_CHILDREN as usize],
     pub scenario: Option<Run>,
     pub scroll_target: Option<usize>,
     pub want_quit: bool,
@@ -269,6 +286,7 @@ impl Bench {
             update_status: "updates: not checked".into(),
             update_requested: None,
             update_report: None,
+            update_visible: None,
             tray: None,
             menu: None,
             hotkey: None,
@@ -297,6 +315,7 @@ impl Bench {
             counted_stamp: None,
             refresh_ms: 1000.0 / 60.0,
             child_first_ui: Default::default(),
+            child_presented: Default::default(),
             scenario: None,
             scroll_target: None,
             want_quit: false,
@@ -531,6 +550,7 @@ impl Bench {
         let reports: Vec<update::Report> = self.update_rx.try_iter().collect();
         for report in reports {
             self.update_status = report.status.label();
+            self.update_visible = None;
             self.update_report = Some((now, report));
         }
     }
@@ -552,11 +572,12 @@ impl Bench {
                 seq,
                 total,
                 query_ms,
+                at,
             } => {
                 let Some(track) = self.track.as_mut().filter(|track| track.seq == seq) else {
                     return;
                 };
-                track.done = Some((now, total, query_ms));
+                track.done = Some((at, total, query_ms));
                 if total == 0 {
                     track.first_update.get_or_insert(now);
                     self.source = Source::Rows(Vec::new());
@@ -568,12 +589,14 @@ impl Bench {
                 inserted,
                 total_rows,
                 insert_ms,
+                at,
             } => {
                 self.table_rows = Some(total_rows);
                 self.insert_done = Some(InsertDone {
-                    at: now,
+                    at,
                     inserted,
                     insert_ms,
+                    visible: None,
                 });
                 self.db_status = format!(
                     "database: inserted {inserted} rows in {insert_ms:.0} ms, table has {total_rows}"
@@ -591,6 +614,7 @@ impl Bench {
                 bytes,
                 fetch_ms,
                 parse_ms,
+                at,
             } => {
                 let Some(track) = self
                     .http_track
@@ -600,6 +624,7 @@ impl Bench {
                     return;
                 };
                 track.applied = Some(now);
+                track.done_at = Some(at);
                 track.fetch_ms = fetch_ms;
                 track.parse_ms = parse_ms;
                 track.bytes = bytes;
@@ -611,10 +636,16 @@ impl Bench {
                 self.source = Source::Rows(rows);
                 self.source_version += 1;
             }
-            http::Msg::Small { gen_id, ok, bytes } => {
+            http::Msg::Small {
+                gen_id,
+                ok,
+                bytes,
+                at,
+            } => {
                 if gen_id != self.progress.gen_id {
                     return;
                 }
+                self.progress.last_at = Some(self.progress.last_at.map_or(at, |last| last.max(at)));
                 if ok {
                     self.progress.done += 1;
                 } else {
@@ -647,7 +678,7 @@ impl Bench {
             progress.done, progress.total, progress.failed
         );
         if progress.done + progress.failed >= progress.total {
-            progress.finished = Some(now);
+            progress.finished = Some(progress.last_at.unwrap_or(now));
         }
     }
 
@@ -678,6 +709,7 @@ impl Bench {
             first_update: None,
             done: None,
             visible: None,
+            done_visible: None,
         });
         self.db_status = "database: querying...".into();
     }
@@ -721,6 +753,7 @@ impl Bench {
             gen_id,
             requested: now,
             applied: None,
+            done_at: None,
             visible: None,
             fetch_ms: 0.0,
             parse_ms: 0.0,
@@ -1097,6 +1130,8 @@ impl Bench {
                         ui.spacer();
                         ui.text(format_args!("Child {n}")).font_medium();
                         ui.spacer();
+                        // Invisible marker: its paint callback is this window's first frame.
+                        ui.custom_area(CHILD_TAG + n - 1, 1, 1);
                     });
                 ui.column().fill().p(16).gap(10).children(|ui| {
                     ui.heading(format_args!("Child window {n}"));
@@ -1196,6 +1231,14 @@ impl App for Bench {
     }
 
     fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+        if let Some(slot) = tag
+            .checked_sub(CHILD_TAG)
+            .map(|n| n as usize)
+            .filter(|n| *n < MAX_CHILDREN as usize)
+        {
+            self.child_presented[slot].get_or_insert_with(Instant::now);
+            return;
+        }
         if tag != HEARTBEAT {
             return;
         }
@@ -1276,17 +1319,30 @@ impl Bench {
 
     /// Marks the first painted frame that shows rows applied for the latest query or fetch.
     fn mark_visible(&mut self, now: Instant) {
-        if let Some(track) = &mut self.track
-            && track.visible.is_none()
-            && track.first_update.is_some()
-        {
-            track.visible = Some(now);
+        if let Some(track) = &mut self.track {
+            if track.visible.is_none() && track.first_update.is_some() {
+                track.visible = Some(now);
+            }
+            if track.done_visible.is_none() && track.done.is_some() {
+                track.done_visible = Some(now);
+            }
         }
         if let Some(track) = &mut self.http_track
             && track.visible.is_none()
             && track.applied.is_some()
         {
             track.visible = Some(now);
+        }
+        if let Some(done) = &mut self.insert_done
+            && done.visible.is_none()
+        {
+            done.visible = Some(now);
+        }
+        if self.progress.visible.is_none() && self.progress.finished.is_some() {
+            self.progress.visible = Some(now);
+        }
+        if self.update_visible.is_none() && self.update_report.is_some() {
+            self.update_visible = Some(now);
         }
     }
 

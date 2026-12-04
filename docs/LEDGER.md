@@ -29,7 +29,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 5   | Fonts (embedded and system)                         | done           | partial KI-010        | done                 |
 | 6   | HTTP panel                                          | done           | done                  | partial KI-015       |
 | 7   | Update check                                        | done           | done                  | done                 |
-| 8   | CLI flags and scenarios on the shared schema        | done KI-002    | todo KI-002           | done                 |
+| 8   | CLI flags and scenarios on the shared schema        | done KI-002    | done KI-002           | done                 |
 | 9   | Tests                                               | partial KI-021 | done                  | done                 |
 | —   | Hot reload                                          | gap KI-017     | done                  | gap KI-016           |
 

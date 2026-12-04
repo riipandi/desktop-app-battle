@@ -38,11 +38,14 @@ pub enum Msg {
         seq: u64,
         total: usize,
         query_ms: f64,
+        /// When the worker finished (before the UI thread saw the message).
+        at: Instant,
     },
     Inserted {
         inserted: usize,
         total_rows: i64,
         insert_ms: f64,
+        at: Instant,
     },
     Failed(String),
 }
@@ -207,6 +210,7 @@ fn stream(
         seq,
         total,
         query_ms: started.elapsed().as_secs_f64() * 1000.0,
+        at: Instant::now(),
     });
     Ok(())
 }
@@ -235,5 +239,6 @@ fn insert(connection: &mut Connection) -> rusqlite::Result<Msg> {
         inserted: INSERT_ROWS,
         total_rows,
         insert_ms,
+        at: Instant::now(),
     })
 }

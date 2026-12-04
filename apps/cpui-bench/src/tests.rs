@@ -423,3 +423,89 @@ fn embedded_fonts_load_and_weights_differ() {
         ink(&system, FontKind::Ui, FontWeight::NORMAL, text)
     );
 }
+
+/// KI-002: every scenario's JSON carries the common fields of docs/scenario-schema.md.
+#[test]
+fn scenario_json_has_all_common_fields() {
+    use crate::metrics::FrameRecorder;
+    use crate::scenario::{Common, build_report};
+    use serde_json::{Map, json};
+
+    let mut recorder = FrameRecorder::default();
+    recorder.start();
+    let at = Instant::now();
+    for frame in 0..4u64 {
+        recorder.tick(at + Duration::from_millis(frame * 17));
+    }
+    recorder.stop();
+    let mut extra = Map::new();
+    extra.insert("rows".into(), json!(10_000));
+    extra.insert("rows_per_s".into(), json!(2_000.0));
+    let report = build_report(
+        Common {
+            scenario: "scroll",
+            first_frame_ms: Some(120.456),
+            start_basis: "process_start",
+            rss_bytes: Some(1 << 27),
+            window_ms: 10_000.4,
+            cpu_percent: 22.0,
+            frames: recorder.stats(1000.0 / 60.0),
+            notes: Vec::new(),
+        },
+        extra,
+    );
+    for field in [
+        "key",
+        "scenario",
+        "schema",
+        "first_frame_ms",
+        "rss_bytes",
+        "cpu_percent",
+        "window_ms",
+        "frames",
+        "frame_ms_p50",
+        "frame_ms_p95",
+        "frame_ms_p99",
+        "frame_ms_max",
+        "dropped_frames",
+        "refresh_hz",
+        "notes",
+        "rows",
+        "rows_per_s",
+    ] {
+        assert!(report.get(field).is_some(), "missing field {field}");
+    }
+    assert_eq!(report["key"], "cpui");
+    assert_eq!(report["schema"], 1);
+    assert_eq!(report["frames"], 4);
+    assert_eq!(report["first_frame_ms"], 120.46);
+    assert!(report["notes"].is_null());
+    assert!(report["frame_ms_p50"].is_number());
+}
+
+/// A window with fewer than two frames reports null intervals and says why in `notes`.
+#[test]
+fn scenario_json_explains_null_frame_fields() {
+    use crate::metrics::FrameRecorder;
+    use crate::scenario::{Common, build_report};
+    use serde_json::Map;
+
+    let mut recorder = FrameRecorder::default();
+    recorder.start();
+    let report = build_report(
+        Common {
+            scenario: "idle",
+            first_frame_ms: None,
+            start_basis: "main_entry",
+            rss_bytes: None,
+            window_ms: 10_000.0,
+            cpu_percent: 0.5,
+            frames: recorder.stats(1000.0 / 60.0),
+            notes: Vec::new(),
+        },
+        Map::new(),
+    );
+    assert!(report["frame_ms_p50"].is_null());
+    assert_eq!(report["frames"], 0);
+    assert!(report["notes"].as_str().is_some_and(|n| !n.is_empty()));
+}

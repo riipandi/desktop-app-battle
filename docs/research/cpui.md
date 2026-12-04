@@ -449,35 +449,54 @@ needs 19.8 s wall including the test build and runs in 0.47 s.
   (`context.rs:855-864`).
 - **Dropped frame**: interval above 2x the nominal refresh interval of the main display, read from
   `CVDisplayLinkGetNominalOutputVideoRefreshPeriod` (60 Hz fallback). The JSON carries
-  `refresh_hz` and `dropped_threshold_ms`.
+  `refresh_hz` and, as an extra, `dropped_threshold_ms`.
 - Percentiles use nearest rank. RSS comes from `task_info(MACH_TASK_BASIC_INFO)` in-process; CPU
   from `getrusage`.
 
-### Scenarios (one JSON line each)
+### Scenarios (one JSON line each, schema 1)
 
-| Scenario                  | What the script does                                                    | Main fields                                                                                        |
-| ------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `idle`                    | no frames; timer thread wakes the loop at 5 s and at `--duration`       | `rss_bytes_at_5s`, `cpu_percent`, `cpu_percent_after_5s`                                           |
-| `scroll`                  | `scroll_to_row` at constant speed from row 0 to 9,999 over `--duration` | frame stats, `rows_per_second`                                                                     |
-| `multiwindow`             | main only for 1 s, then 5 children opened one after another             | `open_ms[]`, `open_total_ms`, `rss_main_only_bytes`, `rss_with_children_bytes`, `vibrancy_applied` |
-| `db-load`                 | start the 100k-row query, measure until rows are painted                | `first_rows_ms`, `first_rows_visible_ms`, `done_ms`, `query_ms`                                    |
-| `db-search`               | load, then "type" `a`, `al`, ... `alpha-00` (8 keystrokes)              | `keystroke_to_{update,visible,done}_ms_{p50,p95,max}`, per-key array                               |
-| `db-write`                | click "Insert 10k"                                                      | `click_to_done_ms`, `insert_ms`, `table_rows`                                                      |
-| `http-load` / `http-slow` | fetch `items.json` (`?delay_ms=2000` for slow)                          | `fetch_ms`, `parse_ms`, `first_rows_visible_ms`, frame stats                                       |
-| `http-concurrent`         | 100 requests on 8 threads                                               | `total_ms`, `ok`, `failed`, `bytes`                                                                |
-| `update-check`            | click "Check for updates"                                               | `manifest_ms`, `verify_ms`, `status`, `total_ms`                                                   |
+Every scenario prints the common fields of `docs/scenario-schema.md` (`key`, `scenario`, `schema`,
+`first_frame_ms`, `rss_bytes`, `cpu_percent`, `window_ms`, the frame fields, `refresh_hz`, `notes`)
+plus its own. `scripts/check-schema.sh` passes on one run of each of the ten.
 
-Every scenario waits 0.5 s after the first frame, uses the same code path as the button, and
-exits non-zero with a message on stderr when something fails. Typing is simulated by setting the
-search string: a windowed cpui app cannot inject key events. Frame recording runs from the action
-until the result is painted (db-load covers about 20 frames, db-write only 2, so the percentiles of
-the short runs are thin).
+| Scenario          | Trigger and window                                                                                          | Own fields                                                                                                  |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `idle`            | window starts 5 s after the first frame, lasts `--duration`; a timer thread wakes the loop at both ends     | `duration_s`, `rss_at_window_start_bytes`                                                                   |
+| `scroll`          | after 1 s settle, `scroll_to_row` at 2,000 rows/s over the 10,000 rows, wrapping, for `--duration`          | `rows`, `rows_per_s`, `duration_s`                                                                          |
+| `multiwindow`     | after 1 s settle, five children one after another; each timed from the request to its first presented frame | `children`, `open_ms_each`, `open_ms_total`, `rss_before_bytes`, `rss_after_bytes`, `vibrancy_applied`      |
+| `db-load`         | click Load; window ends at the first presented frame after the last chunk                                   | `rows`, `query_done_ms`, `rows_visible_ms`, `all_rows_visible_ms`, `query_ms`                               |
+| `db-search`       | load, 1 s settle, then type `alpha-00` one character at a time, no debounce, 100 ms between keystrokes      | `keystrokes`, `query`, `key_to_visible_ms_p50`, `key_to_visible_ms_max`, `key_to_done_ms_p50`, `final_rows` |
+| `db-write`        | click "Insert 10k"; ends at the first frame after the result status is applied                              | `rows_inserted`, `write_done_ms`, `rows_visible_ms`, `insert_ms`, `table_rows`                              |
+| `http-load`       | click Fetch (`items.json`); ends when the rows are presented                                                | `rows`, `fetch_done_ms`, `rows_visible_ms`, `client`, `fetch_ms`, `parse_ms`, `bytes`                       |
+| `http-slow`       | same with `?delay_ms=2000`                                                                                  | `delay_ms`, `fetch_done_ms`, `rows`, `client`                                                               |
+| `http-concurrent` | click "Fetch 100" on 8 threads; ends at the first frame after the last answer                               | `requests`, `concurrency`, `all_done_ms`, `client`, `ok`, `failed`, `bytes`                                 |
+| `update-check`    | click "Check for updates"; ends when the result is presented                                                | `check_ms`, `verify_ms`, `result`, `signature_valid`                                                        |
 
-Sample values from this session: scroll p50 16.67 ms, p95 18.8 ms, 0 dropped at 60 Hz; db-load
-first rows visible 6 to 11 ms, all 100,000 rows in 52 to 76 ms; db-search keystroke to list update
-p50 1.6 ms, to painted p50 5 ms; db-write 18 to 25 ms; http-load 12 to 14 ms to first visible row
-(fetch 5 ms, parse 4.7 ms); http-concurrent 100 requests in 42 to 47 ms; http-slow 122 frames in
-2.0 s with p95 22 ms and no dropped frame; update-check manifest 119 to 214 ms.
+Definitions that differ from the first version of this app (the cause of KI-002):
+
+- **Presented** is the `App::paint` callback of a marker custom area in the window, called while
+  the frame is drawn, just before it goes to the display. cpui has no present or frame-presented
+  hook. The main window has the 96x8 heartbeat; each child has an invisible 1x1 marker, which is
+  how a child's "first presented frame" is found (before, it was the child's first `ui` call).
+- **`*_done_ms`** is stamped on the worker thread when the work ends (`Instant` inside the
+  `QueryDone`, `Inserted`, `Items`, `Small` messages), not when the UI thread drains the message.
+- **`*_visible_ms`** is the first painted frame after the message was applied. For db-load and
+  http-load "rows visible" is the first chunk (200 rows for SQLite); `all_rows_visible_ms` is the
+  last chunk.
+- **Windows** are opened one at a time. The window of every scenario starts at the trigger and
+  ends at the first frame that shows the result; frame and CPU fields cover exactly that window.
+  Settle time is 1 s after the first frame (5 s for `idle`).
+- A window with fewer than two frames has `null` frame intervals and a note. `idle` always has
+  one or two frames, because the wake-up that starts the window redraws once.
+- **No debounce**: the search box has none; each simulated keystroke starts its query at once.
+- **update-check**: `signature_valid` is `true` or `false` only when the manifest announced a
+  newer version, because only the download verifies the signature (KI-032). With `current.json`
+  both `verify_ms` and `signature_valid` are `null`, with a note.
+- Typing is simulated by setting the search string: a windowed cpui app cannot inject key events.
+- Frame-time sample from one run on a loaded machine: scroll p50 16.67 ms, p95 18.31 ms, p99 28.32
+  ms, 1 dropped frame in 599; db-load first rows visible 3.3 ms, all 100,000 in 52 ms; db-write
+  done 37 ms, visible 39 ms; http-load done 19 ms, visible 30 ms; update-check 157 ms plus 110 ms
+  verify. These are smoke values for the schema check, not results.
 
 ### Patterns
 

@@ -25,11 +25,14 @@ pub enum Msg {
         bytes: usize,
         fetch_ms: f64,
         parse_ms: f64,
+        /// When the worker finished fetching and parsing.
+        at: Instant,
     },
     Small {
         gen_id: u64,
         ok: bool,
         bytes: usize,
+        at: Instant,
     },
     Failed {
         gen_id: u64,
@@ -238,6 +241,7 @@ fn run_items(agent: &ureq::Agent, generation: &AtomicU64, gen_id: u64, url: &str
             bytes: body.len(),
             fetch_ms,
             parse_ms: parse_started.elapsed().as_secs_f64() * 1000.0,
+            at: Instant::now(),
         },
         Err(error) => Msg::Failed { gen_id, error },
     }
@@ -249,6 +253,7 @@ fn run_small(agent: &ureq::Agent, generation: &AtomicU64, gen_id: u64, url: &str
             gen_id,
             ok: parse_one(&body).is_ok(),
             bytes: body.len(),
+            at: Instant::now(),
         },
         Ok(None) => Msg::Failed {
             gen_id,

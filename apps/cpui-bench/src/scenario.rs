@@ -1,26 +1,49 @@
 //! Scenario runner: `--scenario=<name>` drives the app through one scripted run, prints one
-//! JSON line with the metrics and exits. The scripted actions call the same methods the buttons
-//! call (`start_query`, `start_insert`, `ui.open_window`, ...); typing is simulated by setting
-//! the search string, because a windowed cpui app cannot inject key events.
+//! JSON line in the shared schema (docs/scenario-schema.md) and exits. The scripted actions call
+//! the same methods the buttons call (`start_query`, `start_insert`, `ui.open_window`, ...);
+//! typing is simulated by setting the search string, because a windowed cpui app cannot inject
+//! key events.
+//!
+//! "Presented" is the `App::paint` callback of a marker area in the window, which runs while the
+//! frame is drawn, just before it is handed to the display (cpui has no present callback).
 
 use std::time::{Duration, Instant};
 
 use cpui::Ui;
 use serde_json::{Map, Value, json};
 
-use crate::app::{Bench, child_options, child_window};
+use crate::app::{Bench, MAX_CHILDREN, child_options, child_window};
 use crate::cli::{Scenario, State};
 use crate::cmd::Cmd;
 use crate::metrics::{self, ms};
 
-/// Time between the first frame and the first scripted action.
-const SETTLE: Duration = Duration::from_millis(500);
+/// Time between the first frame and the first scripted action (the schema's settle time).
+const SETTLE: Duration = Duration::from_secs(1);
+/// `idle` waits this long after the first frame before its window starts.
+const IDLE_SETTLE: Duration = Duration::from_secs(5);
 /// A scenario that has not finished by now is aborted with exit status 1.
 const TIMEOUT: Duration = Duration::from_secs(120);
-const SEARCH_QUERIES: [&str; 8] = [
-    "a", "al", "alp", "alph", "alpha", "alpha-", "alpha-0", "alpha-00",
-];
+const SEARCH_TEXT: &str = "alpha-00";
 const SLOW_DELAY_MS: u32 = 2000;
+/// `scroll` moves the list this many rows per second (wrapping at the end).
+pub const SCROLL_ROWS_PER_S: f64 = 2_000.0;
+/// Pause between two simulated keystrokes of `db-search` (not a debounce: each keystroke starts
+/// its query at once).
+const KEY_PAUSE: Duration = Duration::from_millis(100);
+const HTTP_CLIENT: &str = "ureq";
+
+/// One measured window: from the scenario's trigger to its end.
+struct Window {
+    start: Instant,
+    cpu_start: f64,
+    ended: Option<Ended>,
+}
+
+struct Ended {
+    window_ms: f64,
+    cpu_percent: f64,
+    frames: Map<String, Value>,
+}
 
 pub struct Run {
     pub kind: Scenario,
@@ -28,12 +51,15 @@ pub struct Run {
     stage: u32,
     stage_at: Instant,
     mark: Option<Instant>,
+    mark_end: Option<Instant>,
+    t0_child: Option<Instant>,
     index: usize,
-    data: Map<String, Value>,
+    /// Per-item results (child open times, keystroke times).
     list: Vec<Value>,
-    cpu0: f64,
-    rss_probe: Option<u64>,
-    cpu_probe: Option<(f64, Instant)>,
+    keys: Vec<(f64, f64)>,
+    window: Option<Window>,
+    notes: Vec<String>,
+    rss_before: Option<u64>,
     finished: bool,
 }
 
@@ -46,12 +72,14 @@ impl Run {
             stage: 0,
             stage_at: now,
             mark: None,
+            mark_end: None,
+            t0_child: None,
             index: 0,
-            data: Map::new(),
             list: Vec::new(),
-            cpu0: metrics::cpu_seconds(),
-            rss_probe: None,
-            cpu_probe: None,
+            keys: Vec::new(),
+            window: None,
+            notes: Vec::new(),
+            rss_before: None,
             finished: false,
         }
     }
@@ -162,6 +190,57 @@ fn fail(message: &str) -> ! {
     std::process::exit(1);
 }
 
+/// Everything `build_report` needs besides the scenario's own fields.
+pub struct Common<'a> {
+    pub scenario: &'a str,
+    pub first_frame_ms: Option<f64>,
+    pub start_basis: &'a str,
+    pub rss_bytes: Option<u64>,
+    pub window_ms: f64,
+    pub cpu_percent: f64,
+    pub frames: Map<String, Value>,
+    pub notes: Vec<String>,
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+/// The JSON object of one scenario: the common fields of docs/scenario-schema.md, then the
+/// scenario's own (`extra`). Whatever could not be measured is `null` and `notes` says why.
+pub fn build_report(common: Common<'_>, extra: Map<String, Value>) -> Value {
+    let mut notes = common.notes;
+    if common.frames["frame_ms_p50"].is_null() {
+        notes.push(
+            "fewer than two frames were presented in the window, so frame intervals are null"
+                .into(),
+        );
+    }
+    let mut out = Map::new();
+    out.insert("key".into(), json!("cpui"));
+    out.insert("scenario".into(), json!(common.scenario));
+    out.insert("schema".into(), json!(1));
+    out.insert(
+        "first_frame_ms".into(),
+        json!(common.first_frame_ms.map(round2)),
+    );
+    out.insert("rss_bytes".into(), json!(common.rss_bytes));
+    out.insert("cpu_percent".into(), json!(round2(common.cpu_percent)));
+    out.insert("window_ms".into(), json!(round2(common.window_ms)));
+    out.extend(common.frames);
+    out.insert(
+        "notes".into(),
+        if notes.is_empty() {
+            Value::Null
+        } else {
+            json!(notes.join("; "))
+        },
+    );
+    out.insert("start_basis".into(), json!(common.start_basis));
+    out.extend(extra);
+    Value::Object(out)
+}
+
 impl Bench {
     /// Called from the first `update`, right after the first frame.
     pub fn begin_scenario(&mut self) {
@@ -181,61 +260,88 @@ impl Bench {
         self.scenario = Some(Run::new(kind));
         if kind == Scenario::Idle {
             // The idle scenario draws nothing, so two wake-ups from a timer thread are what
-            // run `update` to take the probes and to end the run.
+            // run `update` to start the window (5 s after the first frame) and to end it.
             if let Some(waker) = self.waker.clone() {
                 let duration = self.cfg.duration;
-                let probe = duration.min(5.0);
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs_f64(probe));
+                    std::thread::sleep(IDLE_SETTLE);
                     waker.wake();
-                    std::thread::sleep(Duration::from_secs_f64(duration - probe));
+                    std::thread::sleep(Duration::from_secs_f64(duration));
                     waker.wake();
                 });
             }
         }
     }
 
-    /// Idle scenario, called from `update`.
+    /// Starts the measured window now: frame recording and the CPU clock.
+    fn begin_window(&mut self) {
+        self.frames.start();
+        let run = self.run();
+        run.window = Some(Window {
+            start: Instant::now(),
+            cpu_start: metrics::cpu_seconds(),
+            ended: None,
+        });
+    }
+
+    /// Ends the measured window now (frames after this are not counted).
+    fn end_window(&mut self) {
+        let refresh_ms = self.refresh_ms;
+        self.frames.stop();
+        let frames = self.frames.stats(refresh_ms);
+        let cpu_now = metrics::cpu_seconds();
+        let run = self.run();
+        let Some(window) = run.window.as_mut().filter(|w| w.ended.is_none()) else {
+            return;
+        };
+        let wall = window.start.elapsed().as_secs_f64();
+        window.ended = Some(Ended {
+            window_ms: wall * 1000.0,
+            cpu_percent: (cpu_now - window.cpu_start) / wall.max(1e-9) * 100.0,
+            frames,
+        });
+    }
+
+    /// Idle scenario, called from `update`: the window starts 5 s after the first frame and lasts
+    /// `--duration` seconds.
     pub fn idle_step(&mut self) {
         let duration = self.cfg.duration;
-        let Some(run) = self.scenario.as_mut() else {
+        let Some(run) = self.scenario.as_ref() else {
             return;
         };
         if run.kind != Scenario::Idle || run.finished {
             return;
         }
-        let mut probed = false;
-        let elapsed = run.t0.elapsed().as_secs_f64();
-        let probe_at = duration.min(5.0);
-        if run.rss_probe.is_none() && elapsed >= probe_at - 0.01 {
-            run.rss_probe = metrics::rss_bytes();
-            run.cpu_probe = Some((metrics::cpu_seconds(), Instant::now()));
-            probed = true;
-        }
-        if elapsed >= duration - 0.01 {
-            let cpu_total = metrics::cpu_seconds() - run.cpu0;
-            let mut extra = Map::new();
-            extra.insert("duration_s".into(), json!(duration));
-            extra.insert("rss_bytes_at_5s".into(), json!(run.rss_probe));
-            extra.insert("cpu_seconds".into(), json!(round3(cpu_total)));
-            extra.insert(
-                "cpu_percent".into(),
-                json!(round3(cpu_total / elapsed * 100.0)),
-            );
-            if let Some((cpu_at_probe, at)) = run.cpu_probe
-                && duration > 5.0
-            {
-                let window = at.elapsed().as_secs_f64();
-                let cpu = metrics::cpu_seconds() - cpu_at_probe;
-                extra.insert(
-                    "cpu_percent_after_5s".into(),
-                    json!(round3(cpu / window * 100.0)),
-                );
+        match run.stage {
+            0 if run.t0.elapsed() >= IDLE_SETTLE - Duration::from_millis(50) => {
+                let rss = metrics::rss_bytes();
+                self.begin_window();
+                let run = self.run();
+                run.rss_before = rss;
+                run.goto(1);
+                self.trace_tray();
             }
-            self.finish(None, extra);
-        }
-        if probed {
-            self.trace_tray();
+            // The second wake-up comes `duration` after the first, a few ms before the window
+            // (which starts when `update` handles the first) is that old.
+            1 if run
+                .window
+                .as_ref()
+                .is_some_and(|w| w.start.elapsed().as_secs_f64() >= duration - 0.05) =>
+            {
+                self.end_window();
+                let run = self.run();
+                run.notes.push(
+                    "cpui draws on demand: the only frames in the window are the ones the \
+                     5 s wake-up and other system events caused, not a steady rate"
+                        .into(),
+                );
+                let mut extra = Map::new();
+                extra.insert("duration_s".into(), json!(duration));
+                let rss_start = run.rss_before;
+                extra.insert("rss_at_window_start_bytes".into(), json!(rss_start));
+                self.finish(None, extra);
+            }
+            _ => {}
         }
     }
 
@@ -263,9 +369,9 @@ impl Bench {
         match (kind, stage) {
             (Scenario::Idle, _) => {}
 
-            // Scroll the 10,000-row list to the end at a constant speed.
+            // Scroll the 10,000-row list at a fixed rate, wrapping at the end.
             (Scenario::Scroll, 0) if settled => {
-                self.frames.start();
+                self.begin_window();
                 let run = self.run();
                 run.mark = Some(now);
                 run.goto(1);
@@ -273,78 +379,98 @@ impl Bench {
             (Scenario::Scroll, 1) => {
                 let started = self.run().mark.unwrap_or(now);
                 let elapsed = now.duration_since(started).as_secs_f64();
-                let last = crate::data::PLACEHOLDER_ROWS - 1;
-                let target = ((elapsed / self.cfg.duration) * last as f64) as usize;
-                self.scroll_target = Some(target.min(last));
+                let rows = crate::data::PLACEHOLDER_ROWS;
+                self.scroll_target = Some((elapsed * SCROLL_ROWS_PER_S) as usize % rows);
                 if elapsed >= self.cfg.duration {
                     let mut extra = Map::new();
-                    extra.insert("rows".into(), json!(last + 1));
+                    extra.insert("rows".into(), json!(rows));
+                    extra.insert("rows_per_s".into(), json!(SCROLL_ROWS_PER_S));
                     extra.insert("duration_s".into(), json!(self.cfg.duration));
-                    extra.insert(
-                        "rows_per_second".into(),
-                        json!(round3(last as f64 / self.cfg.duration)),
-                    );
                     self.finish(Some(ui), extra);
                 }
             }
 
-            // Open five child windows one after the other.
-            (Scenario::Multiwindow, 0) if run_age(&self.scenario) >= Duration::from_secs(1) => {
+            // Open five child windows one after the other; each is timed from its request to
+            // its first presented frame.
+            (Scenario::Multiwindow, 0) if settled => {
                 let rss = metrics::rss_bytes();
+                self.begin_window();
                 let run = self.run();
-                run.data.insert("rss_main_only_bytes".into(), json!(rss));
+                run.rss_before = rss;
                 run.index = 0;
+                run.mark = Some(now);
                 run.goto(1);
             }
             (Scenario::Multiwindow, 1) => {
                 let n = self.run().index as u32 + 1;
                 ui.open_window(child_window(n), child_options(n));
                 let run = self.run();
-                run.mark = Some(now);
+                run.t0_child = Some(now);
                 run.goto(2);
             }
             (Scenario::Multiwindow, 2) => {
                 let index = self.run().index;
-                if self.child_first_ui[index].is_some() {
+                if let Some(presented) = self.child_presented[index] {
                     let run = self.run();
-                    let opened = now.duration_since(run.mark.unwrap_or(now));
-                    run.list.push(json!(ms(opened)));
+                    let requested = run.t0_child.unwrap_or(now);
+                    run.list
+                        .push(json!(ms(presented.saturating_duration_since(requested))));
                     run.index += 1;
-                    let next = if run.index >= crate::app::MAX_CHILDREN as usize {
-                        3
+                    if run.index >= MAX_CHILDREN as usize {
+                        run.mark_end = Some(presented);
+                        run.goto(3);
+                        self.end_window();
                     } else {
-                        1
-                    };
-                    run.goto(next);
+                        run.goto(1);
+                    }
                 }
             }
-            (Scenario::Multiwindow, 3) if settled_for(&self.scenario, Duration::from_secs(1)) => {
-                let rss = metrics::rss_bytes();
+            (Scenario::Multiwindow, 3) if run_stage_age(&self.scenario) >= SETTLE => {
+                let vibrancy = self.vibrancy.iter().filter(|v| **v).count();
                 let run = self.run();
-                let total: f64 = run.list.iter().filter_map(Value::as_f64).sum();
-                let mut extra = std::mem::take(&mut run.data);
+                let first = run.mark.unwrap_or(now);
+                let last = run.mark_end.unwrap_or(now);
+                let mut extra = Map::new();
                 extra.insert("children".into(), json!(run.list.len()));
                 extra.insert(
-                    "open_ms".into(),
+                    "open_ms_each".into(),
                     Value::Array(std::mem::take(&mut run.list)),
                 );
-                extra.insert("open_total_ms".into(), json!(round3(total)));
-                extra.insert("rss_with_children_bytes".into(), json!(rss));
                 extra.insert(
-                    "vibrancy_applied".into(),
-                    json!(self.vibrancy.iter().filter(|v| **v).count()),
+                    "open_ms_total".into(),
+                    json!(ms(last.saturating_duration_since(first))),
+                );
+                extra.insert("rss_before_bytes".into(), json!(run.rss_before));
+                extra.insert("rss_after_bytes".into(), json!(metrics::rss_bytes()));
+                extra.insert("vibrancy_applied".into(), json!(vibrancy));
+                run.notes.push(
+                    "frames cover the main window; the window ends at the last child's first \
+                     presented frame, rss_bytes and rss_after_bytes are read 1 s later; vibrancy \
+                     is added on a child's second pass, after its first frame"
+                        .into(),
                 );
                 self.finish(Some(ui), extra);
             }
 
             // db-load: click Load, measure until the rows are painted.
             (Scenario::DbLoad, 0) if settled => {
-                self.frames.start();
+                self.begin_window();
                 self.start_query(None);
                 self.run().goto(1);
             }
             (Scenario::DbLoad, 1) => {
-                if let Some(extra) = self.query_summary() {
+                if let Some(times) = self.query_times() {
+                    let mut extra = Map::new();
+                    extra.insert("rows".into(), json!(times.rows));
+                    extra.insert("query_done_ms".into(), json!(times.done_ms));
+                    extra.insert("rows_visible_ms".into(), json!(times.visible_ms));
+                    extra.insert("all_rows_visible_ms".into(), json!(times.all_visible_ms));
+                    extra.insert("query_ms".into(), json!(times.query_ms));
+                    self.run().notes.push(
+                        "rows_visible_ms is the first presented frame after the first 200-row \
+                         chunk; query_done_ms is when the worker had sent every row"
+                            .into(),
+                    );
                     self.finish(Some(ui), extra);
                 }
             }
@@ -355,93 +481,103 @@ impl Bench {
                 self.run().goto(1);
             }
             (Scenario::DbSearch, 1) => {
-                if self.query_summary().is_some() {
+                if self.query_times().is_some() {
                     self.run().goto(2);
                 }
             }
             (Scenario::DbSearch, 2) if settled => {
-                self.frames.start();
+                self.begin_window();
                 self.run().goto(3);
             }
             (Scenario::DbSearch, 3) => {
                 let index = self.run().index;
-                self.search = SEARCH_QUERIES[index].to_string();
+                self.search = SEARCH_TEXT[..=index].to_string();
                 self.on_search_changed();
                 self.run().goto(4);
             }
             (Scenario::DbSearch, 4) => {
-                if let Some(mut summary) = self.query_summary() {
-                    let index = self.run().index;
-                    summary.insert("query".into(), json!(SEARCH_QUERIES[index]));
+                if let Some(times) = self.query_times() {
                     let run = self.run();
-                    run.list.push(Value::Object(summary));
+                    run.keys.push((times.visible_ms, times.done_ms));
+                    run.list.push(json!(times.rows));
                     run.index += 1;
                     run.goto(5);
                 }
             }
-            (Scenario::DbSearch, 5)
-                if run_stage_age(&self.scenario) >= Duration::from_millis(100) =>
-            {
-                if self.run().index < SEARCH_QUERIES.len() {
+            (Scenario::DbSearch, 5) if run_stage_age(&self.scenario) >= KEY_PAUSE => {
+                if self.run().index < SEARCH_TEXT.len() {
                     self.run().goto(3);
                 } else {
                     let run = self.run();
-                    let keystrokes = std::mem::take(&mut run.list);
-                    let field = |name: &str| -> Vec<f64> {
-                        keystrokes.iter().filter_map(|k| k[name].as_f64()).collect()
-                    };
-                    let first = field("first_rows_ms");
-                    let visible = field("first_rows_visible_ms");
-                    let done = field("done_ms");
+                    let visible: Vec<f64> = run.keys.iter().map(|k| k.0).collect();
+                    let done: Vec<f64> = run.keys.iter().map(|k| k.1).collect();
                     let mut extra = Map::new();
-                    for (name, values) in
-                        [("update", &first), ("visible", &visible), ("done", &done)]
-                    {
-                        extra.insert(
-                            format!("keystroke_to_{name}_ms_p50"),
-                            json!(round3(metrics::percentile(values, 50.0))),
-                        );
-                        extra.insert(
-                            format!("keystroke_to_{name}_ms_p95"),
-                            json!(round3(metrics::percentile(values, 95.0))),
-                        );
-                        extra.insert(
-                            format!("keystroke_to_{name}_ms_max"),
-                            json!(round3(values.iter().copied().fold(0.0, f64::max))),
-                        );
-                    }
-                    extra.insert("keystrokes".into(), Value::Array(keystrokes));
+                    extra.insert("keystrokes".into(), json!(run.keys.len()));
+                    extra.insert("query".into(), json!(SEARCH_TEXT));
+                    extra.insert(
+                        "key_to_visible_ms_p50".into(),
+                        json!(round2(metrics::percentile(&visible, 50.0))),
+                    );
+                    extra.insert(
+                        "key_to_visible_ms_max".into(),
+                        json!(round2(visible.iter().copied().fold(0.0, f64::max))),
+                    );
+                    extra.insert(
+                        "key_to_done_ms_p50".into(),
+                        json!(round2(metrics::percentile(&done, 50.0))),
+                    );
+                    extra.insert(
+                        "final_rows".into(),
+                        run.list.last().cloned().unwrap_or(Value::Null),
+                    );
+                    extra.insert(
+                        "rows_per_keystroke".into(),
+                        Value::Array(std::mem::take(&mut run.list)),
+                    );
+                    run.notes.push(
+                        "no debounce (the app has none); each keystroke waits for its result to be \
+                         presented, then 100 ms, before the next; key_to_visible is to the first \
+                         presented frame with rows"
+                            .into(),
+                    );
                     self.finish(Some(ui), extra);
                 }
             }
 
-            // db-write: click "Insert 10k", measure until the worker reports back.
+            // db-write: click "Insert 10k", measure until the result is painted.
             (Scenario::DbWrite, 0) if settled => {
-                self.frames.start();
+                self.begin_window();
                 self.start_insert();
-                let run = self.run();
-                run.mark = Some(now);
-                run.goto(1);
+                self.run().goto(1);
             }
             (Scenario::DbWrite, 1) => {
-                if let Some(done) = &self.insert_done {
-                    let (at, inserted, insert_ms) = (done.at, done.inserted, done.insert_ms);
-                    let started = self.run().mark.unwrap_or(now);
+                if let (Some(requested), Some(done)) = (self.insert_requested, &self.insert_done)
+                    && let Some(visible) = done.visible
+                {
                     let mut extra = Map::new();
-                    extra.insert("inserted".into(), json!(inserted));
-                    extra.insert("insert_ms".into(), json!(round3(insert_ms)));
+                    extra.insert("rows_inserted".into(), json!(done.inserted));
                     extra.insert(
-                        "click_to_done_ms".into(),
-                        json!(ms(at.duration_since(started))),
+                        "write_done_ms".into(),
+                        json!(ms(done.at.saturating_duration_since(requested))),
                     );
+                    extra.insert(
+                        "rows_visible_ms".into(),
+                        json!(ms(visible.saturating_duration_since(requested))),
+                    );
+                    extra.insert("insert_ms".into(), json!(round2(done.insert_ms)));
                     extra.insert("table_rows".into(), json!(self.table_rows));
+                    self.run().notes.push(
+                        "rows_visible_ms is the frame that shows the result status; the write \
+                         does not change the list"
+                            .into(),
+                    );
                     self.finish(Some(ui), extra);
                 }
             }
 
             // http-load and http-slow: click "Fetch", measure until the rows are painted.
             (Scenario::HttpLoad | Scenario::HttpSlow, 0) if settled => {
-                self.frames.start();
+                self.begin_window();
                 let delay = (kind == Scenario::HttpSlow).then_some(SLOW_DELAY_MS);
                 self.start_http_items(delay);
                 self.run().goto(1);
@@ -451,33 +587,48 @@ impl Bench {
                     fail(&format!("http error: {error}"));
                 }
                 if let Some(track) = &self.http_track
-                    && let Some(visible) = track.visible
+                    && let (Some(visible), Some(done_at)) = (track.visible, track.done_at)
                 {
                     let mut extra = Map::new();
                     extra.insert("rows".into(), json!(track.rows));
-                    extra.insert("bytes".into(), json!(track.bytes));
-                    extra.insert("fetch_ms".into(), json!(round3(track.fetch_ms)));
-                    extra.insert("parse_ms".into(), json!(round3(track.parse_ms)));
                     extra.insert(
-                        "first_rows_visible_ms".into(),
-                        json!(ms(visible.duration_since(track.requested))),
+                        "fetch_done_ms".into(),
+                        json!(ms(done_at.saturating_duration_since(track.requested))),
                     );
-                    if kind == Scenario::HttpSlow {
+                    if kind == Scenario::HttpLoad {
+                        extra.insert(
+                            "rows_visible_ms".into(),
+                            json!(ms(visible.saturating_duration_since(track.requested))),
+                        );
+                    } else {
                         extra.insert("delay_ms".into(), json!(SLOW_DELAY_MS));
                     }
+                    extra.insert("client".into(), json!(HTTP_CLIENT));
+                    extra.insert("bytes".into(), json!(track.bytes));
+                    extra.insert("fetch_ms".into(), json!(round2(track.fetch_ms)));
+                    extra.insert("parse_ms".into(), json!(round2(track.parse_ms)));
+                    let note = if kind == Scenario::HttpSlow {
+                        "the window ends when the rows were presented, a few frames after \
+                         fetch_done_ms; fetch_done_ms includes the JSON parse"
+                    } else {
+                        "fetch_done_ms includes the JSON parse on the worker thread"
+                    };
+                    self.run().notes.push(note.into());
                     self.finish(Some(ui), extra);
                 }
             }
 
             // http-concurrent: click "Fetch 100", measure until all 100 answered.
             (Scenario::HttpConcurrent, 0) if settled => {
-                self.frames.start();
+                self.begin_window();
                 self.start_http_many();
                 self.run().goto(1);
             }
             (Scenario::HttpConcurrent, 1) => {
                 let progress = &self.progress;
-                if let (Some(started), Some(finished)) = (progress.started, progress.finished) {
+                if let (Some(started), Some(finished), Some(_)) =
+                    (progress.started, progress.finished, progress.visible)
+                {
                     if progress.failed > 0 {
                         fail(&format!(
                             "http error: {} requests failed ({:?})",
@@ -486,37 +637,53 @@ impl Bench {
                     }
                     let mut extra = Map::new();
                     extra.insert("requests".into(), json!(progress.total));
+                    extra.insert("concurrency".into(), json!(crate::http::POOL_SIZE));
+                    extra.insert(
+                        "all_done_ms".into(),
+                        json!(ms(finished.saturating_duration_since(started))),
+                    );
+                    extra.insert("client".into(), json!(HTTP_CLIENT));
                     extra.insert("ok".into(), json!(progress.done));
                     extra.insert("failed".into(), json!(progress.failed));
                     extra.insert("bytes".into(), json!(progress.bytes));
-                    extra.insert("pool_size".into(), json!(crate::http::POOL_SIZE));
-                    extra.insert(
-                        "total_ms".into(),
-                        json!(ms(finished.duration_since(started))),
-                    );
                     self.finish(Some(ui), extra);
                 }
             }
 
-            // update-check: click "Check for updates", measure until the result is in.
+            // update-check: click "Check for updates", measure until the result is painted.
             (Scenario::UpdateCheck, 0) if settled => {
-                self.frames.start();
+                self.begin_window();
                 self.start_update_check();
                 self.run().goto(1);
             }
             (Scenario::UpdateCheck, 1) => {
-                if let (Some(requested), Some((at, report))) =
-                    (self.update_requested, &self.update_report)
+                if let Some((_, report)) = &self.update_report
+                    && self.update_visible.is_some()
                 {
-                    let mut extra = Map::new();
-                    extra.insert("status".into(), json!(report.status.label()));
-                    extra.insert("manifest_ms".into(), json!(round3(report.manifest_ms)));
-                    extra.insert("verify_ms".into(), json!(report.verify_ms.map(round3)));
-                    extra.insert("total_ms".into(), json!(ms(at.duration_since(requested))));
-                    let failed = matches!(report.status, crate::update::Status::Failed(_));
-                    if failed {
-                        fail(&format!("update check failed: {}", report.status.label()));
+                    if let crate::update::Status::Failed(error) = &report.status {
+                        fail(&format!("update check failed: {error}"));
                     }
+                    let (result, signature_valid) = match &report.status {
+                        crate::update::Status::Available { verified, .. } => {
+                            ("update_available", Some(*verified))
+                        }
+                        _ => ("up_to_date", None),
+                    };
+                    let mut extra = Map::new();
+                    extra.insert("check_ms".into(), json!(round2(report.manifest_ms)));
+                    extra.insert("verify_ms".into(), json!(report.verify_ms.map(round2)));
+                    extra.insert("result".into(), json!(result));
+                    extra.insert("signature_valid".into(), json!(signature_valid));
+                    let note = if signature_valid.is_none() {
+                        "the manifest is not newer than this app, so nothing was downloaded or \
+                         verified (verify_ms and signature_valid are null); the updater's check \
+                         does not verify signatures, only the download does (KI-032)"
+                    } else {
+                        "check_ms is the manifest fetch and parse; verify_ms is the download of \
+                         the artifact plus the minisign check (the updater's check does not \
+                         verify, KI-032)"
+                    };
+                    self.run().notes.push(note.into());
                     self.finish(Some(ui), extra);
                 }
             }
@@ -529,57 +696,50 @@ impl Bench {
     }
 
     /// Timing of the latest query once its rows are applied and painted.
-    fn query_summary(&self) -> Option<Map<String, Value>> {
+    fn query_times(&self) -> Option<QueryTimes> {
         let track = self.track.as_ref()?;
-        let (done_at, total, query_ms) = track.done?;
-        let first = track.first_update?;
+        let (done_at, rows, query_ms) = track.done?;
         let visible = track.visible?;
+        let all_visible = track.done_visible?;
         if self.db_status.starts_with("database error") {
             fail(&self.db_status);
         }
-        let mut map = Map::new();
-        map.insert("rows".into(), json!(total));
-        map.insert("query_ms".into(), json!(round3(query_ms)));
-        map.insert(
-            "first_rows_ms".into(),
-            json!(ms(first.duration_since(track.requested))),
-        );
-        map.insert(
-            "first_rows_visible_ms".into(),
-            json!(ms(visible.duration_since(track.requested))),
-        );
-        map.insert(
-            "done_ms".into(),
-            json!(ms(done_at.duration_since(track.requested))),
-        );
-        Some(map)
+        let since = |at: Instant| ms(at.saturating_duration_since(track.requested));
+        Some(QueryTimes {
+            rows,
+            query_ms: round2(query_ms),
+            done_ms: since(done_at),
+            visible_ms: since(visible),
+            all_visible_ms: since(all_visible),
+        })
     }
 
     /// Prints the JSON line and asks the app to quit.
     fn finish(&mut self, ui: Option<&mut Ui<'_>>, extra: Map<String, Value>) {
+        self.end_window();
         let first_frame_ms = self.first_frame_ms;
-        let kind = match &mut self.scenario {
-            Some(run) => {
-                run.finished = true;
-                run.kind
-            }
-            None => return,
+        let rss_bytes = metrics::rss_bytes();
+        let Some(run) = self.scenario.as_mut() else {
+            return;
         };
-        let mut out = Map::new();
-        out.insert("framework".into(), json!("cpui"));
-        out.insert("scenario".into(), json!(kind.name()));
-        out.insert("first_frame_ms".into(), json!(first_frame_ms.map(round3)));
-        out.insert("start_basis".into(), json!(metrics::start_basis()));
-        out.extend(extra);
-        if self.frames.is_started() {
-            out.extend(self.frames.stats(self.refresh_ms));
-        }
-        out.insert("rss_bytes".into(), json!(metrics::rss_bytes()));
-        out.insert(
-            "cpu_seconds_total".into(),
-            json!(round3(metrics::cpu_seconds())),
+        run.finished = true;
+        let Some(ended) = run.window.as_mut().and_then(|w| w.ended.take()) else {
+            return;
+        };
+        let report = build_report(
+            Common {
+                scenario: run.kind.name(),
+                first_frame_ms,
+                start_basis: metrics::start_basis(),
+                rss_bytes,
+                window_ms: ended.window_ms,
+                cpu_percent: ended.cpu_percent,
+                frames: ended.frames,
+                notes: std::mem::take(&mut run.notes),
+            },
+            extra,
         );
-        println!("{}", Value::Object(out));
+        println!("{report}");
         crate::flush_stdout();
         self.want_quit = true;
         if let Some(ui) = ui {
@@ -588,19 +748,15 @@ impl Bench {
     }
 }
 
-fn round3(value: f64) -> f64 {
-    (value * 1000.0).round() / 1000.0
-}
-
-fn run_age(run: &Option<Run>) -> Duration {
-    run.as_ref().map_or(Duration::ZERO, |run| run.t0.elapsed())
+struct QueryTimes {
+    rows: usize,
+    query_ms: f64,
+    done_ms: f64,
+    visible_ms: f64,
+    all_visible_ms: f64,
 }
 
 fn run_stage_age(run: &Option<Run>) -> Duration {
     run.as_ref()
         .map_or(Duration::ZERO, |run| run.stage_at.elapsed())
-}
-
-fn settled_for(run: &Option<Run>, wait: Duration) -> bool {
-    run_stage_age(run) >= wait
 }
