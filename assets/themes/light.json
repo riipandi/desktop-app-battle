@@ -1,0 +1,41 @@
+{
+  "name": "light",
+  "colors": {
+    "background": "#FFFFFF",
+    "surface": "#F5F6FA",
+    "surface_alt": "#ECEEF4",
+    "border": "#D9DCE6",
+    "text": "#14161F",
+    "text_muted": "#5C6275",
+    "accent": "system",
+    "accent_fallback": "#3D6BFF",
+    "selection": "#3D6BFF33",
+    "danger": "#E5484D",
+    "success": "#1FB58A",
+    "warning": "#F5A524",
+    "shadow": "#0000001F"
+  },
+  "font_family_sans": "Allo",
+  "font_family_mono": "Obel Mono",
+  "font_size": {
+    "sm": 12,
+    "md": 14,
+    "lg": 18,
+    "xl": 24
+  },
+  "spacing": {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24
+  },
+  "radius": {
+    "sm": 4,
+    "md": 8,
+    "lg": 12,
+    "window": 12
+  },
+  "titlebar_height": 40,
+  "row_height": 28
+}
