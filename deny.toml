@@ -1,0 +1,69 @@
+# Shared cargo-deny policy for every apps/<key>-bench crate.
+# Used by scripts/bench-audit.sh: cargo deny --manifest-path ... check --config deny.toml
+# The same policy is applied to all three frameworks so the counts are comparable.
+# Docs: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# The primary test machine is macOS arm64; also check the other targets we claim.
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+]
+
+[advisories]
+# "all" reports unmaintained advisories for the whole tree, not only direct deps.
+unmaintained = "all"
+unsound = "all"
+yanked = "warn"
+# Do not silence anything: ignored advisories would hide differences between frameworks.
+ignore = []
+
+[licenses]
+# Permissive licenses plus OFL (fonts) and MPL-2.0 (weak copyleft, file-level),
+# all usable in a commercial closed-source app.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "Unlicense",
+  "CC0-1.0",
+  "BSL-1.0",
+  "NCSA",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "CDLA-Permissive-2.0",
+  "OFL-1.1",
+  "MPL-2.0",
+  "LicenseRef-UFL-1.0",
+]
+confidence-threshold = 0.8
+# Do not warn about allow-list entries that no crate in this tree uses.
+unused-allowed-license = "allow"
+# The bench apps are unpublished and have no license field.
+private = { ignore = true }
+
+[bans]
+# Duplicate versions are informational: they show up as warnings, not failures.
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+# Git sources are allowed for GitHub only; other hosts are denied. Dependencies
+# from GitHub organizations not listed below are reported as warnings so they
+# stay visible without failing the check.
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+unused-allowed-source = "allow"
+
+[sources.allow-org]
+github = ["zed-industries", "anomalyco", "DEEIX-AI"]
