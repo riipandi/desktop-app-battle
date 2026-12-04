@@ -282,6 +282,8 @@ pub struct MainView {
     /// Fraction done (0 to 1) when known; the bar slides otherwise.
     pub(crate) progress: Option<f32>,
     pub(crate) banner: Option<Banner>,
+    /// A verified update that "Install and Relaunch" in the status bar installs.
+    pub(crate) pending_update: Option<cargo_packager_updater::Update>,
     pub(crate) progress_task: Option<Task<()>>,
     pub(crate) cancel: CancelGuard,
     pub(crate) op_task: Option<Task<()>>,
@@ -396,6 +398,7 @@ impl MainView {
             busy: false,
             progress: None,
             banner: None,
+            pending_update: None,
             progress_task: None,
             cancel: CancelGuard::new(),
             op_task: None,
@@ -1557,7 +1560,12 @@ impl MainView {
             .into_any_element()
     }
 
-    pub(crate) fn render_status_bar(&self, theme: Theme, zoom: f32) -> AnyElement {
+    pub(crate) fn render_status_bar(
+        &self,
+        theme: Theme,
+        zoom: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .flex()
             .flex_none()
@@ -1570,6 +1578,20 @@ impl MainView {
             .text_size(px(theme.font_sm * zoom))
             .text_color(theme.text_muted)
             .child(div().flex_1().truncate().child(self.status.clone()))
+            .when(self.pending_update.is_some() && !self.busy, |bar| {
+                bar.child(
+                    div()
+                        .id("install-update")
+                        .tab_index(8)
+                        .cursor_pointer()
+                        .text_color(theme.accent)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("Install and Relaunch")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.start_install(window, cx)),
+                        ),
+                )
+            })
             .when(self.busy, |bar| {
                 bar.child(progress_bar(self.progress, theme))
             })
@@ -1598,7 +1620,7 @@ impl MainView {
             * zoom
             // The 2 px focus frame on each side of the list is not part of the viewport.
             - 4.0;
-        let status_bar = self.render_status_bar(theme, zoom);
+        let status_bar = self.render_status_bar(theme, zoom, cx);
         let empty_state =
             (row_count == 0 && !self.busy).then(|| self.render_empty_state(theme, query, cx));
         div()

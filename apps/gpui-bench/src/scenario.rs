@@ -71,6 +71,7 @@ pub enum Scenario {
     HttpConcurrent,
     HttpSlow,
     UpdateCheck,
+    UpdateInstall,
     TrayAnim,
     Routes,
     ThemeSwitch,
@@ -112,6 +113,7 @@ impl Scenario {
             "http-concurrent" => Self::HttpConcurrent,
             "http-slow" => Self::HttpSlow,
             "update-check" => Self::UpdateCheck,
+            "update-install" => Self::UpdateInstall,
             "tray-anim" => Self::TrayAnim,
             "routes" => Self::Routes,
             "theme-switch" => Self::ThemeSwitch,
@@ -154,6 +156,7 @@ impl Scenario {
             Self::HttpConcurrent => "http-concurrent",
             Self::HttpSlow => "http-slow",
             Self::UpdateCheck => "update-check",
+            Self::UpdateInstall => "update-install",
             Self::TrayAnim => "tray-anim",
             Self::Routes => "routes",
             Self::ThemeSwitch => "theme-switch",
@@ -1677,6 +1680,9 @@ pub async fn run(
                     .into(),
             );
             measured
+        }
+        Scenario::UpdateInstall => {
+            anyhow::bail!("update-install runs in main() before any window opens")
         }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;

@@ -161,6 +161,7 @@ impl MainView {
         self.busy = true;
         self.progress = None;
         self.banner = None;
+        self.pending_update = None;
         cx.notify();
         let Some(cell) = progress else {
             self.progress_task = None;
@@ -556,6 +557,9 @@ impl MainView {
                         (Some(_), _) => "The update signature is not valid.".to_string(),
                         (None, _) => "You\u{2019}re up to date.".to_string(),
                     };
+                    let pending = check.pending.clone();
+                    this.update(cx, |this, _| this.pending_update = pending)
+                        .ok();
                     let extra = json_map(json!({
                         "check_ms": r2(check.check_ms),
                         "verify_ms": check.verify.as_ref().map(|verify| r2(verify.ms)),
@@ -583,6 +587,56 @@ impl MainView {
                     extra: Map::new(),
                     error: Some(error),
                 },
+            };
+            finish(&this, cx, finished).await;
+        }));
+    }
+
+    /// "Install and Relaunch": downloads and verifies the update again, replaces this bundle,
+    /// starts the new one and quits.
+    pub fn start_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(update) = self.pending_update.take() else {
+            return;
+        };
+        let started = Instant::now();
+        self.cancel = CancelGuard::new();
+        self.begin_busy(
+            "Installing the update\u{2026}".to_string(),
+            None,
+            window,
+            cx,
+        );
+        // The path before the install: the bundle is replaced under this process.
+        let exe = std::env::current_exe();
+        let work = cx.background_spawn(async move { net::install_update(&update) });
+        self.op_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let failure = |status: &str, error: Option<String>| Finished {
+                kind: OpKind::UpdateCheck,
+                started,
+                first_visible: None,
+                rows: 0,
+                done_at: Instant::now(),
+                status: status.to_string(),
+                extra: Map::new(),
+                error,
+            };
+            let finished = match work.await {
+                Ok(install) if install.installed => {
+                    // Free the single-instance socket so the new instance becomes the first.
+                    std::fs::remove_file(crate::integration::socket_path()).ok();
+                    match exe.and_then(|exe| net::relaunch(&exe, &[], None)) {
+                        Ok(()) => {
+                            cx.update(|_, cx| cx.quit()).ok();
+                            return;
+                        }
+                        Err(error) => failure(
+                            "Installed. Open the app again to use the new version.",
+                            Some(error.to_string()),
+                        ),
+                    }
+                }
+                Ok(_) => failure("The update signature is not valid.", None),
+                Err(error) => failure("Could not install the update.", Some(error)),
             };
             finish(&this, cx, finished).await;
         }));

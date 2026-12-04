@@ -277,7 +277,7 @@ impl MainView {
             .flex_1()
             .min_w_0()
             .child(page)
-            .child(self.render_status_bar(theme, zoom))
+            .child(self.render_status_bar(theme, zoom, cx))
             .into_any_element()
     }
 

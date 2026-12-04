@@ -59,7 +59,7 @@ use crate::ui::{Endpoints, MainView, Shared, frame_presented, open_main_window};
 
 const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
-[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim|routes|panic-bg|images|sidebar-toggle|csv-load|csv-sort|md-load|md-scroll|file-watch|chart-stream|chart-interact|term-flood|term-echo|term-resize|webview>] \
+[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|update-install|tray-anim|routes|panic-bg|images|sidebar-toggle|csv-load|csv-sort|md-load|md-scroll|file-watch|chart-stream|chart-interact|term-flood|term-echo|term-resize|webview>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
 [--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--sidebar=collapsed|expanded] [--fixtures=<dir>] [--keymap=<file.json>] [--state=<editor|webview|terminal|charts|files-csv|files-md|layout|images|main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
 
@@ -191,6 +191,18 @@ fn main() {
     println!("PID={}", std::process::id());
     crash::install_hook();
 
+    if cli.scenario == Some(Scenario::UpdateInstall) {
+        // No window: the flow replaces this bundle and relaunches it (net::run_update_install).
+        let url = cli
+            .update_url
+            .clone()
+            .unwrap_or_else(|| format!("{}/update/latest.json", cli.http_base));
+        let pubkey = cli
+            .update_pubkey
+            .clone()
+            .unwrap_or_else(|| net::UPDATE_PUBKEY.trim().to_string());
+        std::process::exit(net::run_update_install(&url, &pubkey));
+    }
     let startup = match (cli.scenario, cli.exit_after_first_frame, cli.state.clone()) {
         (Some(scenario), _, _) => Startup::Scenario(
             scenario,

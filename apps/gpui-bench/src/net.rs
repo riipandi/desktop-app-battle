@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use cargo_packager_updater::{Config, UpdaterBuilder};
+use cargo_packager_updater::{Config, Update, UpdaterBuilder};
 use futures::io::AsyncReadExt;
 use gpui::http_client::{AsyncBody, HttpClient};
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::db::{QueryMessage, Row, format_row};
 
@@ -208,6 +209,8 @@ pub fn fetch_many(
 
 pub struct UpdateCheck {
     pub available: Option<String>,
+    /// The verified update, kept so "Install and Relaunch" can install it.
+    pub pending: Option<Update>,
     /// Fetch and parse the manifest (`Updater::check`, which verifies nothing).
     pub check_ms: f64,
     /// Download the artifact named by the manifest and verify its minisign signature
@@ -222,10 +225,18 @@ pub struct Verification {
     pub signature_valid: bool,
 }
 
-/// Fetches the update manifest and, when an update is offered, downloads and verifies it,
-/// all with `cargo-packager-updater`.
-pub fn check_update(url: &str, pubkey: &str) -> Result<UpdateCheck, String> {
-    let started = Instant::now();
+/// Bad key or signature: a result, not a failure of the update.
+fn is_signature_error(error: &cargo_packager_updater::Error) -> bool {
+    matches!(
+        error,
+        cargo_packager_updater::Error::Minisign(_)
+            | cargo_packager_updater::Error::Base64(_)
+            | cargo_packager_updater::Error::SignatureUtf8(_)
+    )
+}
+
+/// Reads the manifest at `url`; `Some` when it names a newer version than this binary.
+fn fetch_manifest(url: &str, pubkey: &str) -> Result<Option<Update>, String> {
     let current = env!("CARGO_PKG_VERSION")
         .parse()
         .map_err(|error: cargo_packager_updater::semver::Error| error.to_string())?;
@@ -237,22 +248,25 @@ pub fn check_update(url: &str, pubkey: &str) -> Result<UpdateCheck, String> {
         pubkey: pubkey.trim().to_string(),
         windows: None,
     };
-    let updater = UpdaterBuilder::new(current, config)
+    UpdaterBuilder::new(current, config)
         .build()
-        .map_err(|error| error.to_string())?;
-    let update = updater.check().map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())?
+        .check()
+        .map_err(|error| error.to_string())
+}
+
+/// Fetches the update manifest and, when an update is offered, downloads and verifies it,
+/// all with `cargo-packager-updater`.
+pub fn check_update(url: &str, pubkey: &str) -> Result<UpdateCheck, String> {
+    let started = Instant::now();
+    let update = fetch_manifest(url, pubkey)?;
     let checked = Instant::now();
     let verify = match &update {
         None => None,
         Some(update) => {
             let signature_valid = match update.download() {
                 Ok(_) => true,
-                // Bad key or signature: a result, not a failure of the check.
-                Err(
-                    cargo_packager_updater::Error::Minisign(_)
-                    | cargo_packager_updater::Error::Base64(_)
-                    | cargo_packager_updater::Error::SignatureUtf8(_),
-                ) => false,
+                Err(error) if is_signature_error(&error) => false,
                 Err(error) => return Err(format!("download failed: {error}")),
             };
             Some(Verification {
@@ -262,10 +276,156 @@ pub fn check_update(url: &str, pubkey: &str) -> Result<UpdateCheck, String> {
         }
     };
     let done_at = Instant::now();
+    let valid = verify.as_ref().is_some_and(|verify| verify.signature_valid);
     Ok(UpdateCheck {
-        available: update.map(|update| update.version),
+        available: update.as_ref().map(|update| update.version.clone()),
+        pending: update.filter(|_| valid),
         check_ms: checked.duration_since(started).as_secs_f64() * 1000.0,
         verify,
         done_at,
     })
+}
+
+/// What `install_update` did (`update-install` fields).
+#[derive(Default)]
+pub struct Install {
+    pub download_ms: Option<f64>,
+    pub install_ms: Option<f64>,
+    /// `None` when verification did not run.
+    pub signature_valid: Option<bool>,
+    pub installed: bool,
+}
+
+/// Downloads and verifies the update, then replaces the `.app` that contains the running
+/// executable (`Update::install`). A bad signature is an `Ok` result with `installed` false.
+pub fn install_update(update: &Update) -> Result<Install, String> {
+    let ms = |from: Instant| from.elapsed().as_secs_f64() * 1000.0;
+    let started = Instant::now();
+    let bytes = match update.download() {
+        Ok(bytes) => bytes,
+        Err(error) if is_signature_error(&error) => {
+            return Ok(Install {
+                download_ms: Some(ms(started)),
+                signature_valid: Some(false),
+                ..Default::default()
+            });
+        }
+        Err(error) => return Err(format!("download failed: {error}")),
+    };
+    let download_ms = ms(started);
+    let installing = Instant::now();
+    update
+        .install(bytes)
+        .map_err(|error| format!("install failed: {error}"))?;
+    Ok(Install {
+        download_ms: Some(download_ms),
+        install_ms: Some(ms(installing)),
+        signature_valid: Some(true),
+        installed: true,
+    })
+}
+
+/// Starts `exe` with `args` and does not wait for it. Its stdout is appended to `log` when
+/// given (the `update-install` contract), and discarded otherwise.
+pub fn relaunch(exe: &std::path::Path, args: &[&str], log: Option<&str>) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let stdout = match log {
+        Some(path) => Stdio::from(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)?,
+        ),
+        None => Stdio::null(),
+    };
+    Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+}
+
+/// `--scenario=update-install` (docs/scenario-schema.md "update-install contract"): check,
+/// download, verify, install over this bundle, print the JSON line, relaunch. Needs no
+/// window. Returns the exit status.
+pub fn run_update_install(url: &str, pubkey: &str) -> i32 {
+    // The path before the install: the bundle is replaced under the running process.
+    let exe = std::env::current_exe();
+    let outcome = fetch_manifest(url, pubkey).and_then(|update| match update {
+        Some(update) => install_update(&update),
+        None => Ok(Install::default()),
+    });
+    let (install, error) = match outcome {
+        Ok(install) => (install, None),
+        Err(error) => (Install::default(), Some(error)),
+    };
+    let mut notes = vec!["no window: the update flow needs no frames".to_string()];
+    if let Some(error) = &error {
+        notes.push(error.clone());
+    } else if install.signature_valid.is_none() {
+        notes.push("the manifest is not newer than this app".into());
+    } else if install.signature_valid == Some(false) {
+        notes.push("the signature did not verify, nothing installed".into());
+    }
+    let json = json!({
+        "key": "gpui",
+        "scenario": "update-install",
+        "schema": 1,
+        "first_frame_ms": null,
+        "rss_bytes": null,
+        "cpu_percent": null,
+        "window_ms": null,
+        "frames": null,
+        "frame_ms_p50": null,
+        "frame_ms_p95": null,
+        "frame_ms_p99": null,
+        "frame_ms_max": null,
+        "dropped_frames": null,
+        "refresh_hz": null,
+        "notes": notes.join("; "),
+        "download_ms": install.download_ms.map(crate::bench::r2),
+        "install_ms": install.install_ms.map(crate::bench::r2),
+        "signature_valid": install.signature_valid,
+        "installed": install.installed,
+    })
+    .to_string();
+    println!("{json}");
+    std::io::Write::flush(&mut std::io::stdout()).ok();
+    if install.installed {
+        let log = std::env::var("BATTLE_RELAUNCH_LOG").ok();
+        let launched =
+            exe.and_then(|exe| relaunch(&exe, &["--exit-after-first-frame"], log.as_deref()));
+        if let Err(error) = launched {
+            eprintln!("relaunch failed: {error}");
+        }
+    }
+    i32::from(error.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::relaunch;
+
+    #[test]
+    fn relaunch_appends_the_child_stdout_to_the_log() {
+        let log = std::env::temp_dir().join(format!("gpui-bench-relaunch-{}", std::process::id()));
+        std::fs::write(&log, "first\n").expect("seed log");
+        relaunch(
+            std::path::Path::new("/bin/echo"),
+            &["FIRST_FRAME_MS=1"],
+            log.to_str(),
+        )
+        .expect("spawn");
+        let text = (0..50)
+            .find_map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let text = std::fs::read_to_string(&log).ok()?;
+                text.contains("FIRST_FRAME_MS").then_some(text)
+            })
+            .expect("the child wrote to the log");
+        assert_eq!(text, "first\nFIRST_FRAME_MS=1\n");
+        std::fs::remove_file(&log).ok();
+    }
 }
