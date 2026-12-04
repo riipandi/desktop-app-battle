@@ -80,6 +80,16 @@ pub fn list_thumbs(dir: &std::path::Path) -> Vec<PathBuf> {
 }
 
 impl State {
+    /// The image cache (made on first use from the waker `setup` gave).
+    pub fn cache(&mut self) -> Option<&ImageCache> {
+        let waker = self.images.waker.clone()?;
+        Some(
+            self.images
+                .cache
+                .get_or_insert_with(|| ImageCache::new(waker)),
+        )
+    }
+
     /// Asks the cache for every thumbnail (they decode on the decoder threads) at the display
     /// scale `scale`. The first call only.
     pub fn start_images(&mut self, scale: f32) {

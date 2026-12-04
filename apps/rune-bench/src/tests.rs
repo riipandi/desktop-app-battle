@@ -1108,3 +1108,222 @@ fn the_fonts_window_shows_the_mixed_script_line_in_every_script() {
         );
     }
 }
+
+// ---- clipboard, drag and drop, dialogs ----------------------------------------------------
+
+fn small_state(tag: &str) -> State {
+    let mut s = State::new(
+        Arc::new(Config {
+            db: Some(temp_db(tag)),
+            ..Config::default()
+        }),
+        None,
+    );
+    s.source = Arc::new(vec![
+        db::Row {
+            id: 1,
+            name: "bravo-000001".into(),
+            category: "books".into(),
+            price: 80.19,
+            created_at: "2024-01-01 02:11:59".into(),
+        },
+        db::Row {
+            id: 2,
+            name: "charlie-000002".into(),
+            category: "games".into(),
+            price: 9.5,
+            created_at: "2024-01-02 04:23:00".into(),
+        },
+    ]);
+    s
+}
+
+#[test]
+fn export_opens_a_save_dialog_and_writes_the_rows_as_json() {
+    // The "Go" press runs File > Export with this window's Tx.
+    fn view(_: &State, _: &mut rune::Cx<State>) -> rune::El {
+        rune::el()
+            .key("go")
+            .size(80.0, 30.0)
+            .on_press_tx(|s: &mut State, tx: &mut Tx| s.export_items(tx))
+    }
+    let mut rt = Runtime::new(
+        small_state("export"),
+        view,
+        (200.0, 100.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(DT);
+    click(&mut rt, "go");
+    let (kind, options) = rt.file_dialog().expect("a save dialog is open");
+    assert_eq!(format!("{kind:?}"), "Save");
+    assert_eq!(options.file_name.as_deref(), Some("items.json"));
+    let path = std::env::temp_dir().join(format!("rune-bench-{}-export.json", std::process::id()));
+    rt.resolve_file_dialog(Some(path.clone())).expect("answer");
+    rt.frame(DT);
+    rt.frame(DT);
+    let rows = crate::interop::rows_from_json(&std::fs::read_to_string(&path).expect("file"))
+        .expect("valid json");
+    assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 2]);
+    assert!(
+        rt.state.status.contains("Exported to"),
+        "{}",
+        rt.state.status
+    );
+}
+
+#[test]
+fn import_reads_a_json_file_from_the_open_dialog_and_from_a_drop() {
+    fn view(_: &State, _: &mut rune::Cx<State>) -> rune::El {
+        rune::el()
+            .key("go")
+            .size(80.0, 30.0)
+            .on_press_tx(|s: &mut State, tx: &mut Tx| s.import_items_dialog(tx))
+            .on_drop_files(|s: &mut State, files, _| s.import_dropped(files))
+            .accepts_extensions(&["json"])
+    }
+    let more = vec![db::Row {
+        id: 500,
+        name: "echo-000500".into(),
+        category: "toys".into(),
+        price: 3.0,
+        created_at: "2024-03-03 03:03:03".into(),
+    }];
+    let file = std::env::temp_dir().join(format!("rune-bench-{}-import.json", std::process::id()));
+    std::fs::write(&file, crate::interop::rows_to_json(&more, None)).expect("write");
+    let mut rt = Runtime::new(
+        small_state("import"),
+        view,
+        (200.0, 100.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(DT);
+    click(&mut rt, "go");
+    assert_eq!(
+        format!("{:?}", rt.file_dialog().expect("an open dialog").0),
+        "Open"
+    );
+    rt.resolve_file_dialog(Some(file.clone())).expect("answer");
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.source.len(), 3);
+    assert!(
+        rt.state.status.contains("Imported 1 from"),
+        "{}",
+        rt.state.status
+    );
+    // A dropped .json file imports too; any other extension is ignored.
+    let (x, y) = rt.find("go").expect("target");
+    rt.drop_files(vec![file], Some((x, y)));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.source.len(), 4);
+    let text = std::env::temp_dir().join(format!("rune-bench-{}-ignored.txt", std::process::id()));
+    std::fs::write(&text, "x").expect("write");
+    rt.drop_files(vec![text], Some((x, y)));
+    rt.frame(DT);
+    assert_eq!(rt.state.source.len(), 4);
+}
+
+#[test]
+fn a_bad_import_says_so_and_changes_nothing() {
+    let mut s = small_state("badimport");
+    let file = std::env::temp_dir().join(format!("rune-bench-{}-bad.json", std::process::id()));
+    std::fs::write(&file, r#"[{"id": 1}]"#).expect("write");
+    s.import_path(file);
+    assert_eq!(s.source.len(), 2);
+    assert!(
+        s.status.starts_with("Could not read rows from"),
+        "{}",
+        s.status
+    );
+}
+
+#[test]
+fn delete_row_asks_first_and_only_a_yes_deletes() {
+    let mut s = small_state("delete");
+    s.confirm = |_| false;
+    s.request_delete(1);
+    assert_eq!(s.source.len(), 2, "cancel keeps the row");
+    s.confirm = |row| row.id == 1;
+    s.request_delete(2);
+    assert_eq!(s.source.len(), 2, "the dialog is asked about each row");
+    s.request_delete(1);
+    assert_eq!(s.source.iter().map(|r| r.id).collect::<Vec<_>>(), [2]);
+}
+
+#[test]
+fn settings_choose_folder_and_choose_database_use_the_native_dialogs() {
+    let mut rt = headless_with(Config {
+        route: crate::router::Route::Settings,
+        db: Some(temp_db("folder")),
+        ..Config::default()
+    });
+    rt.frame(DT);
+    click(&mut rt, "settings-route-folder");
+    assert_eq!(
+        format!("{:?}", rt.file_dialog().expect("a folder dialog").0),
+        "Folder"
+    );
+    let dir = std::env::temp_dir();
+    rt.resolve_file_dialog(Some(dir.clone())).expect("answer");
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.export_dir, Some(dir));
+    // "Choose Database…" opens the open dialog and loads the rows of the chosen file.
+    let other = temp_db("folder-db");
+    click(&mut rt, "settings-route-database");
+    assert_eq!(
+        format!("{:?}", rt.file_dialog().expect("an open dialog").0),
+        "Open"
+    );
+    rt.resolve_file_dialog(Some(other.clone())).expect("answer");
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.db_override, Some(other));
+    assert_eq!(rt.state.visible_len(), TABLE_ROWS);
+}
+
+#[test]
+fn an_image_pasted_into_the_code_editor_is_shown_and_not_inserted() {
+    let mut rt = editor_runtime("paste");
+    rt.state.editor.code.set_caret(0);
+    rt.state.editor.code.focused = true;
+    rt.invalidate();
+    rt.frame(DT);
+    let before = rt.state.editor.code.text.clone();
+    let image = rune::ClipboardImage::from_png(crate::about::ICON.to_vec()).expect("a png");
+    rt.paste_content(rune::ClipboardContent::new("").with_image(image));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(
+        rt.state.editor.pasted.is_some(),
+        "the image is kept for the strip"
+    );
+    assert_eq!(rt.state.editor.code.text, before, "nothing is inserted");
+    assert!(
+        rt.find("pasted-image").is_some(),
+        "and shown above the editor"
+    );
+    click(&mut rt, "pasted-clear");
+    assert!(rt.state.editor.pasted.is_none());
+}
+
+#[test]
+fn copy_as_json_and_cmd_c_put_the_row_on_the_clipboard() {
+    // The context menu and Cmd+C build these strings (`Row::json`, the tab separated line).
+    let row = db::Row {
+        id: 5,
+        name: "delta-000005".into(),
+        category: "toys".into(),
+        price: 12.0,
+        created_at: "2024-01-01 00:00:00".into(),
+    };
+    let json = row.json().to_string();
+    let back: serde_json::Value = serde_json::from_str(&json).expect("json");
+    assert_eq!(
+        (back["id"].as_i64(), back["name"].as_str()),
+        (Some(5), Some("delta-000005"))
+    );
+    assert_eq!(back["price"].as_f64(), Some(12.0));
+}

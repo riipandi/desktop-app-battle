@@ -181,6 +181,13 @@ pub struct State {
     pub layout_rtl: bool,
     pub layout_window: Option<WindowHandle>,
     pub images: crate::images::Images,
+    /// Where the Export and Import dialogs start (Settings > Choose Folder…).
+    pub export_dir: Option<PathBuf>,
+    /// The answer to the confirm dialog before Delete Row.
+    pub confirm: crate::interop::Confirm,
+    /// Post a system notification when Insert 10,000 Rows finishes (the real app only).
+    pub notify_enabled: bool,
+    pub notify_permission: crate::interop::Permission,
     /// `layout-stress`: the 5,000-element tree shown instead of the app.
     pub stress: Option<crate::layout::Stress>,
     /// The main window's size at its last view (points), for the resize scenarios.
@@ -196,6 +203,7 @@ impl State {
         match state.route() {
             Route::Item(id) => state.load_item(id),
             Route::Editor => state.ensure_editor(),
+            Route::Settings => state.read_notification_permission(),
             _ => {}
         }
         state
@@ -266,13 +274,17 @@ impl State {
             layout_rtl: false,
             layout_window: None,
             images: crate::images::Images::new(),
+            export_dir: None,
+            confirm: crate::interop::native_confirm,
+            notify_enabled: false,
+            notify_permission: crate::interop::Permission::Unknown,
             stress: None,
             win_size: Cell::new((0.0, 0.0)),
         }
     }
 
     /// The rows the grid shows before sorting: the search result, else everything loaded.
-    fn base(&self) -> &Arc<Vec<Row>> {
+    pub(crate) fn base(&self) -> &Arc<Vec<Row>> {
         self.filtered.as_ref().unwrap_or(&self.source)
     }
 
@@ -366,6 +378,7 @@ impl State {
             Route::Settings => {
                 self.settings_draft = self.zoom;
                 self.settings_builds += 1;
+                self.read_notification_permission();
             }
             Route::About => crate::about::load_icon(self),
             Route::Item(id) => self.load_item(id),
@@ -573,6 +586,7 @@ impl State {
                 match result {
                     Ok(done) => {
                         s.db_total = Some(done.total);
+                        s.notify_insert_done(done.rows, done.write_ms);
                         s.status = format!(
                             "{} rows · Inserted {} rows in {}",
                             fmt_count(s.source.len()),
@@ -1005,6 +1019,8 @@ impl State {
             "toggle_dark" => self.toggle_dark(tx),
             "show_fonts" => self.open_fonts(tx),
             "open_editor" => self.open_editor(tx),
+            "export" => self.export_items(tx),
+            "import" => self.import_items_dialog(tx),
             "show_layout" => self.open_layout(tx),
             "show_images" => self.open_images(tx),
             "hide_dock" => self.set_hide_dock(!self.hide_dock),
@@ -1035,6 +1051,7 @@ impl State {
             return;
         }
         self.settings_open = true;
+        self.read_notification_permission();
         let spec = SharedWindowSpec::new("settings", "Settings", (420.0, 260.0), settings_view)
             .min_size((300.0, 180.0))
             .chrome(rune::Chrome {
@@ -1078,7 +1095,7 @@ impl State {
             match picked {
                 Some("copy-name") => tx.copy(row.name.clone()),
                 Some("copy-json") => tx.copy(row.json().to_string()),
-                Some("delete") => s.delete_row(id),
+                Some("delete") => s.request_delete(id),
                 _ => {}
             }
         });
@@ -1103,7 +1120,7 @@ impl State {
         self.resort();
     }
 
-    fn row_by_id(&self, id: i64) -> Option<Row> {
+    pub(crate) fn row_by_id(&self, id: i64) -> Option<Row> {
         self.base().iter().find(|r| r.id == id).cloned()
     }
 
@@ -1242,6 +1259,8 @@ pub fn menu_items(
         app_menu(menu_action("Settings\u{2026}", "settings"), "File"),
         menu_action("New Window", "open_child").menu("File"),
         menu_action("Open Editor", "open_editor").menu("File"),
+        menu_action("Export\u{2026}", "export").menu("File"),
+        menu_action("Import\u{2026}", "import").menu("File"),
         menu_action("Load from DB", "load").menu("File"),
         menu_action("Fetch from HTTP", "fetch").menu("File"),
         MenuItem::with_action("Insert 10k", |s: &mut State, tx: &mut Tx| {

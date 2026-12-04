@@ -22,6 +22,8 @@ pub const LINE_PX: f32 = 20.0;
 pub const LANGUAGE: &str = "rust";
 /// Height of the tab row, and the room the window keeps around the editor.
 const HEADER_H: f32 = 44.0;
+/// Height of the pasted image preview.
+const PASTED_H: f32 = 72.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -49,6 +51,8 @@ pub struct Editor {
     pub done_ms: Option<f64>,
     /// The open Editor window, one at a time.
     pub window_open: bool,
+    /// An image pasted into the code editor, shown above it (not saved), with its size in pixels.
+    pub pasted: Option<(rune::Image, (u32, u32))>,
 }
 
 impl Editor {
@@ -62,6 +66,7 @@ impl Editor {
             load_started: None,
             done_ms: None,
             window_open: false,
+            pasted: None,
         }
     }
 
@@ -228,6 +233,31 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, height: f32) -> El 
         .child(tabs.key("editor-tabs"))
         .child(el().grow(1.0))
         .child(muted(t, z, status));
+    // A pasted image takes a strip above the editor.
+    let strip = s.editor.pasted.as_ref().map(|(image, (w, h))| {
+        let preview = el()
+            .key("pasted-image")
+            .role("image")
+            .label("Pasted image")
+            .size(PASTED_H * 1.5, PASTED_H)
+            .radius(t.radius_md)
+            .fill(t.surface_alt)
+            .pixels_fit(image.pixels(), rune::SurfaceFit::Fit);
+        row()
+            .key("pasted")
+            .w_full()
+            .h(PASTED_H + t.space_sm)
+            .items_center()
+            .gap(t.space_md)
+            .child(preview)
+            .child(muted(t, z, format!("Pasted image · {w} × {h} px")))
+            .child(el().grow(1.0))
+            .child(
+                crate::ui::button(t, accent, z, "pasted-clear", "Remove Image", true)
+                    .on_press(|s: &mut State| s.editor.pasted = None),
+            )
+    });
+    let height = height - strip.as_ref().map_or(0.0, |_| PASTED_H + t.space_sm);
     let body = match &s.editor.load {
         Load::Ready => editor_body(s, t, &kit, height),
         Load::Failed(e) => message(t, z, "Could not open the fixtures", e, true),
@@ -245,6 +275,7 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, height: f32) -> El 
         .min_w(0.0)
         .min_h(0.0)
         .child(header)
+        .child(el().px(t.space_lg).children(strip))
         .child(el().px(t.space_lg).child(body))
 }
 
@@ -288,6 +319,8 @@ fn editor_body(s: &State, t: &Tokens, kit: &rune_kit::Kit, height: f32) -> El {
                 .height(height)
                 .scroll_bar(true)
                 .on_edit(|s: &mut State| &mut s.editor.code)
+                // An image on the clipboard is shown above the editor instead of inserted.
+                .on_input_paste(|s: &mut State, content, _tx| s.paste_image(content))
                 .build(kit)
         }
     }

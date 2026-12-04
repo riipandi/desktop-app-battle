@@ -209,6 +209,8 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
         let id = s.row(i).id;
         // Double click opens the item page (Return still opens the child window).
         row.on_double_press_tx(move |s: &mut State, tx| s.navigate(Route::Item(id), tx))
+            // Dragging the row out of the window carries it as a `.json` file.
+            .drag_out(move |s: &State| s.row_drag_item(id))
             .on_secondary_press(move |s: &mut State, press, tx| {
                 if !s.table.is_selected(&id.to_string()) {
                     s.table.select(id.to_string());
@@ -222,6 +224,9 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     .style(style)
     .name("Items")
     .build(s, &kit)
+    // A `.json` file dropped on the grid is imported.
+    .on_drop_files(|s: &mut State, files, _| s.import_dropped(files))
+    .accepts_extensions(&["json"])
     .key("list")
     .grow(1.0)
     .min_h(0.0)
@@ -799,6 +804,59 @@ fn settings_page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
                     |s, tx| s.toggle_dark(tx),
                 )),
         )
+        .child(settings_system_rows(
+            s,
+            t,
+            accent,
+            z,
+            "settings-route-folder",
+            "settings-route-allow",
+        ))
+}
+
+/// Settings rows shared by the page and the window: the export folder and the notification
+/// permission, each with its button.
+fn settings_system_rows(
+    s: &State,
+    t: &Tokens,
+    accent: Color,
+    z: f32,
+    folder_key: &'static str,
+    allow_key: &'static str,
+) -> El {
+    let folder = s
+        .export_dir
+        .as_ref()
+        .map_or("None".into(), |p| p.display().to_string());
+    let mut notifications = row().gap(t.space_sm).items_center().child(label(
+        t,
+        z,
+        format!("Notifications: {}", s.notify_permission.text()),
+    ));
+    if s.notify_permission == crate::interop::Permission::NotAsked {
+        notifications = notifications.child(action(
+            t,
+            accent,
+            z,
+            allow_key,
+            "Allow Notifications",
+            true,
+            |s, _| s.ask_notification_permission(),
+        ));
+    }
+    col()
+        .gap(t.space_md)
+        .child(label(t, z, format!("Export folder: {folder}")))
+        .child(row().gap(t.space_sm).child(action(
+            t,
+            accent,
+            z,
+            folder_key,
+            "Choose Folder…",
+            true,
+            |s, tx| s.choose_export_folder(tx),
+        )))
+        .child(notifications)
 }
 
 /// `/item/<id>`: one row, with a Back button.
@@ -1037,6 +1095,14 @@ pub fn settings_view(s: &State, cx: &mut Cx<State>) -> El {
                     |s, tx| s.toggle_dark(tx),
                 )),
         )
+        .child(settings_system_rows(
+            s,
+            t,
+            accent,
+            z,
+            "settings-folder",
+            "settings-allow",
+        ))
 }
 
 /// Options of the "Choose Database…" dialog.

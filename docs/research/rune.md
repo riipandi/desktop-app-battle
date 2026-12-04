@@ -1131,6 +1131,69 @@ the tests.
 - Not verified (KI-093): composition with a real input source (Hiragana, Pinyin) and where the
   candidate window sits; caret movement inside the right-to-left run was not looked at.
 
+## Clipboard and drag and drop
+
+Verdict: **built in, all four parts; a real drag to or from Finder was not made (KI-097).** Text,
+images and files go through Rune's own clipboard and drop types; the app only decides what each
+does (`interop.rs`).
+
+- Copy a row: the context menu's "Copy Name" and "Copy as JSON" and Cmd+C call `Tx::copy` (plain
+  text); the JSON is `Row::json()` (a test parses it back).
+- Paste an image: the code editor's `CodeEditor::on_input_paste` hears every paste with the
+  `ClipboardContent`; an image (`content.image()`, PNG bytes) is decoded by `ImageCache::load` and
+  shown in a strip above the editor with its size and a "Remove Image" button. It is not saved and
+  not inserted into the text; the callback returns true so the editor inserts nothing. `TextArea`
+  has no such hook (it takes text only), so the plain tab does not take an image (KI-098). A
+  headless test pastes with `Runtime::paste_content` and checks the strip and the untouched text.
+- Drop a `.json` file on the list: `El::on_drop_files` with `accepts_extensions(&["json"])` on the
+  grid (the drop target highlights through `on_drop_hover`, not used here); the first `.json` file
+  is read on a task thread, parsed (`rows_from_json`, with an error naming the missing field) and
+  appended. Tested with `Runtime::drop_files`; other extensions are ignored.
+- Drag a row out as a file: `El::drag_out(|s| Some(DragItem::new().file(path)))` on each grid row;
+  the closure writes `<temp>/battle-rune/row-<id>.json` and carries it. macOS only in Rune (the
+  doc says other platforms behave as if there were no `drag_out`); the drag image is a snapshot of
+  the row. A test checks the file the item names; the OS drag session itself was not run.
+
+## Native dialogs
+
+Verdict: **built in; one dialog is modal.** `Tx::save_file`, `open_file` and `open_folder` are
+asynchronous (a sheet on macOS), take `FileDialogOptions` (title, directory, file name, filters)
+and answer through a callback; `MessageDialog` is a blocking `NSAlert`.
+
+- File > Export… (`items.json`, JSON filter) writes the rows in the grid's order on a task thread;
+  File > Import… reads a JSON file of rows; Settings > Choose Folder… sets where both start;
+  "Choose Database…" uses the same open dialog.
+- Delete Row asks first with `MessageDialog::warning` (Cancel and a destructive Delete button).
+  It runs the alert modally on the UI thread, so the window stops redrawing while it is up, unlike
+  the file dialogs (KI-098). Where no dialog can show (headless, Linux without zenity or kdialog)
+  the row is not deleted. The answer sits behind `State::confirm` so tests can answer it.
+- Testing is the good part: `Runtime::file_dialog()` reports the pending dialog (kind and options)
+  and `resolve_file_dialog(Some(path))` answers it, so the tests click the real button, check the
+  dialog, answer and check the result: Export (a Save dialog named `items.json`, the file read back
+  as rows), Import (an Open dialog), Settings > Choose Folder… (a Folder dialog) and Choose
+  Database… (the rows reload from the chosen file). That exercises the Choose Database… path that
+  KI-065 said had not been run. Not run: a real dialog on screen, and the native `NSAlert`.
+- Not done: the color and font pickers (Rune-kit has an in-window color picker; no native one).
+
+## Notifications
+
+Verdict: **built in as the framework's `rune-notify` crate, with an action button; needs an app
+bundle on macOS.** Same git rev as `rune` (a workspace crate, not re-exported by `rune`, so one
+extra dependency line).
+
+- When "Insert 10,000 Rows" finishes the app posts `Notification::new("insert-done", "Insert
+  finished")` with the row count and time and `.action("show", "Show")`; a click on the banner or
+  on Show runs `rune_notify::on_click`, which navigates to Home and brings the window back
+  (`show_window`, also from tray-only mode). Posting again replaces it. Only the real app notifies:
+  scenarios, `--state` runs and tests post nothing and ask nothing, so a permission prompt never
+  enters a benchmark.
+- Permission flow: `permission()` reads the state without asking (Settings shows Allowed, Off,
+  Not asked yet with an "Allow Notifications" button that calls `request_permission()`, or "Run
+  the bundled app to get notifications."). Unbundled runs report `Unavailable`; a screenshot
+  shows that text.
+- Not verified (KI-097): a real banner, the Show button and the permission prompt, which need the
+  bundled app (`make bundles`) and a person to answer the prompt.
+
 ## Themes
 
 Verdict: **partial.** Runtime-swappable tokens, View > Theme, a theme file with reload, the system
@@ -1384,6 +1447,19 @@ history; the other agents were compiling at the same time on this machine.
   - Only app change: tile labels in the Images window and the mixed-script line.
   - AI-assistant fit: 0 invented APIs; 1 test bug (`window_runtime` has no `poll`, so a decode
     test waited for ever until it called `images_poll` itself).
+- **Clipboard, dialogs and notifications (batch B, items 6 to 8).**
+  - Looking for the pieces (about 15 min): everything was in `rune` already except notifications,
+    which are the separate `rune-notify` crate (found by listing `crates/`; the main README does
+    not mention it). Adding it was one git dependency line at the same rev.
+  - Dialogs (about 30 min): `Runtime::file_dialog` and `resolve_file_dialog` make them testable
+    headless; that also closed the "dialog not exercised" note of KI-065. `MessageDialog` blocks
+    (KI-098), so the confirm sits behind a function pointer.
+  - Notifications unbundled: `available()` is false and `permission()` calls back at once with
+    `Unavailable`; the first screenshot said "Checking…" because the start route never ran the
+    permission read (fixed: `State::new` reads it for `--route=/settings`).
+  - AI-assistant fit: 0 invented APIs; 2 compile errors from private helpers I called across
+    modules (`base`, `row_by_id`) and a wrong enum variant name (`NotAsked` for `NotDetermined`),
+    each named by rustc.
 
 ## Next steps
 

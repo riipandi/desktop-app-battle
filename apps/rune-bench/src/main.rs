@@ -11,6 +11,7 @@ mod db;
 mod editor;
 mod http;
 mod images;
+mod interop;
 mod keymap;
 mod layout;
 mod platform;
@@ -294,11 +295,14 @@ fn main() -> ExitCode {
     let presented_handle = handle.clone();
     let ready_handle = handle.clone();
     let tray_only = config.tray_only;
+    // Only the real app notifies: scenarios and screenshot states post nothing and ask nothing.
+    let notify = scenario.is_none() && !exit_after && cli.state.is_none();
     let (startup_a, startup_b) = (startup.clone(), startup);
 
     application
         .init(move || {
             let mut state = State::new(init_cfg, Some(init_handle));
+            state.notify_enabled = notify;
             if let Some(tokens) = file_tokens.clone() {
                 state.scheme = if tokens.dark {
                     rune::ColorScheme::Dark
@@ -346,6 +350,17 @@ fn main() -> ExitCode {
                 }
             });
             register_global_hotkey(&handle);
+            if notify {
+                // A click on the notification or its Show button brings the list back.
+                let shown = handle.clone();
+                rune_notify::on_click(move |_| {
+                    let shown = shown.clone();
+                    shown.clone().update(move |s, tx| {
+                        s.navigate(router::Route::Home, tx);
+                        show_window(&shown);
+                    });
+                });
+            }
             if let Some(path) = &theme_file
                 && let Err(e) = theme_file::watch(path.clone(), handle.clone())
             {
