@@ -687,8 +687,17 @@ for apps without their own.
   downloads the tiny fixture payload and verifies it (`payload_verify_ms`, `payload_signature_ok`).
   The tampered manifest is rejected (`payload_signature_ok: false`).
 - "Install update" (shown once an update is found) runs download, verify, install and
-  `tx.relaunch()`. It is wired but was not run: `Update::install` swaps the running `.app`, which
-  needs a signed bundle (packaging stage).
+  `tx.relaunch()`. The button path was not clicked in a bundle. The same calls run in the
+  windowless `--scenario=update-install` (`update::install_scenario`): check, `Update::download`,
+  `Update::install`, one JSON line, then the process spawns its own executable with
+  `--exit-after-first-frame` (stdout to `BATTLE_RELAUNCH_LOG`) instead of `tx.relaunch()`, as the
+  contract in `docs/scenario-schema.md` asks. `scripts/update-e2e.sh rune` passes
+  (`results/tmp/update-e2e/rune.json`, not committed): `download_ms` 142.18, `install_ms` 256.21,
+  `relaunch_ok` true with `relaunch_first_frame_ms` 836.9, `bundle_version_after` 0.2.0,
+  `signature_valid` true, `codesign_valid` true, `tamper_rejected` true (the tampered manifest gave
+  `signature_valid` false, `installed` false, bundle still 0.1.0), `total_ms` 1830. A signature
+  failure is told from a network failure by the error variant (`Minisign`, `Base64`,
+  `SignatureUtf8`). The binary keeps `0.1.0` after the install; only `Info.plist` becomes `0.2.0`.
 - Cost: **+1,501,872 bytes** (32,935,392 with the updater, 31,433,520 without, both stripped) and
   **+82 crates** (397 vs 315 in `cargo tree --prefix none -e normal | sort -u | wc -l`). It is a
   Cargo feature (`updater`, default on); `--no-default-features` builds without it.
@@ -1534,14 +1543,41 @@ format.
   unbundled: with the app running, `rune-bench battle://row/12` exited 0 at once, only one process
   stayed, and the first window showed `/item/12`; a launch without a link also exited 0 and left one
   process (Rune's default `on_reopen` brings the window forward; the focus itself was not seen).
+
 - **Deep links.** `battle://row/<id>` opens the row's page and `battle://route/<path>` goes to a
   route (`battle://route/data`, `battle://route/item/7`); a bad link sets the notice "Could not open
   the link." and goes nowhere. `rune::url_schemes(["battle"])` says which launch arguments are
   links, so a flag is never taken for one; the CLI skips `battle://` arguments.
+
 - **What needs the bundle.** `App::on_open_url` gets links from the system only when the app is
-  bundled with `CFBundleURLTypes` in `Info.plist`; registering the scheme is the packaging stage
-  (`AppHandle::register_url_scheme` and `RegisterUrlScheme` exist; not called). So the unbundled
-  test above went through Rune's socket, not through Launch Services.
+  bundled with `CFBundleURLTypes` in `Info.plist`; `scripts/package-macos.sh` writes it, so the
+  app never calls `register_url_scheme`.
+
+- **From the installed bundle** (`scripts/package-macos.sh --out=results/tmp/phase3/rune`, always
+  `open -a <path>`; app stderr shows the route after each event; 2026-12-05):
+
+  | Case                                | Cold (app not running) | Warm (running)                  |
+  | ----------------------------------- | ---------------------- | ------------------------------- |
+  | `battle://row/12`                   | `/item/12`             | `/item/12`                      |
+  | `battle://route/files`              | `/files`               | `/files`                        |
+  | `data.csv` (`open -a <app> <file>`) | `/files`, loaded       | `/files`                        |
+  | `doc.md`                            | not run cold           | `/files`, rendered (screenshot) |
+  | second launch, `open -n -a <app>`   | n/a                    | exits at once, one process left |
+
+  Launch Services delivers links and files to `on_open_url` and `on_open_files`, including the
+  ones that launched the app. `on_open_files` was not wired before: the file types were declared
+  in the bundle but nothing handled the event, so a CSV opened the app and showed nothing. It now
+  opens CSV and Markdown on the Files page and imports `.json` (`deep_link::open_files`).
+
+- **Single instance on macOS.** `rune::single_instance` returns true for a bundled process and
+  leaves the rest to Launch Services (`open_url/instance.rs`, "macOS keeps one process per app
+  bundle itself"). `open -n` bypasses Launch Services, so the second process opened its own window
+  (two PIDs). The app adds `platform::activate_other_instance`: a bundled process looks for
+  another `NSRunningApplication` with `dev.battle.rune`, activates it and exits. The second launch
+  printed only `PID=` and exited; System Events reported the first process frontmost afterwards
+  (it was probably frontmost already, so the raise itself was not told apart). A link or file given
+  to the `-n` process is lost: it is not forwarded to the first one.
+
 - Tests: the link parser (every shape accepted and refused) and a headless test that a row link, a
   route link and a bad link move the router (`deep_link.rs`).
 
@@ -1931,6 +1967,15 @@ history; the other agents were compiling at the same time on this machine.
     and the module doc says what an unbundled process gets (the socket).
   - Build (about 30 min): the first end-to-end check passed. `parse_cli` rejects unknown arguments,
     so a `battle://` argument needed an explicit skip.
+  - AI-assistant fit: 0 invented APIs.
+  - Packaging stage (about 40 min): links and `.csv`/`.md` opens from the bundle needed
+    `App::on_open_files`, which was missing from the app, and the `open -n` case needed an
+    `NSRunningApplication` check with two extra `objc2-app-kit` features (`NSRunningApplication`,
+    `libc`: the first compile failed with "no method named `processIdentifier` found for reference
+    `&Retained<NSRunningApplication>`" because that method is behind `libc`) and a direct
+    `objc2-foundation` dependency. `update-install` took about 25 min: the scenario is windowless,
+    so it runs in `main` before the event loop. Scripts do not rebuild a stale binary by default:
+    `make update-e2e` ran the old release binary until `--build` was passed (cost one run).
   - AI-assistant fit: 0 invented APIs.
 - **Dock and autostart (item 10).**
   - Checking Rune first (about 10 min): `set_taskbar` (Dock badge), `set_jump_list` (Dock menu,
