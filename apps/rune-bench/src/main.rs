@@ -9,6 +9,7 @@ mod bench_editor;
 mod bench_files;
 mod bench_images;
 mod bench_layout;
+mod bench_term;
 mod charts;
 mod crash;
 mod db;
@@ -23,6 +24,9 @@ mod motion;
 mod platform;
 mod router;
 mod sidebar;
+mod term_input;
+mod terminal;
+mod terminal_ui;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -45,7 +49,7 @@ use bench::Scenario;
 
 /// Allo (sans) and Obel Mono (mono), embedded in the binary. Allo's static weights are CFF
 /// `.otf` files; Rune loads them (see docs/research/rune.md).
-static EMBEDDED_FONTS: &[&[u8]] = &[
+pub static EMBEDDED_FONTS: &[&[u8]] = &[
     include_bytes!("../../../assets/fonts/allo/Allo-Regular.otf"),
     include_bytes!("../../../assets/fonts/allo/Allo-Medium.otf"),
     include_bytes!("../../../assets/fonts/allo/Allo-Bold.otf"),
@@ -135,7 +139,7 @@ fn parse_cli() -> Result<Cli, String> {
                          db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
                          textarea-type, editor-open, editor-type, editor-scroll, input-latency, \
                          layout-stress, resize, images, panic-bg, sidebar-toggle, csv-load, csv-sort, \
-                         md-load, md-scroll, file-watch, chart-stream, chart-interact)"
+                         md-load, md-scroll, file-watch, chart-stream, chart-interact, term-flood, term-echo, term-resize)"
                     )
                 })?);
             }
@@ -338,6 +342,7 @@ fn main() -> ExitCode {
             state
         })
         .on_close(app::on_main_close)
+        .on_ime(terminal_ui::terminal_ime)
         .on_frame_encoded(bench::on_encoded)
         .on_frame_presented(move |p| {
             if bench::on_presented(p) {

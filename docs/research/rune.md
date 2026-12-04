@@ -1440,6 +1440,51 @@ framework; their cost for the same data was not measured.
   point under the pointer, hit testing, bars and Reduce Motion, sparkline bounds, missing tables)
   and 2 headless UI tests (scatter and tooltip, the grid's Trend column).
 
+## Embedded terminal
+
+The Terminal window (View > Terminal, Ctrl+Backquote; `terminal.rs`, `terminal_ui.rs`) runs the
+user's login shell through `rio-vt` 0.5.32 (default features: PTY, reader thread) with the shared
+key and mouse encoder (`term_input.rs`, copied unchanged, `make check-shared` passes). Obel Mono 13
+px on a 17 px line, 10,000 lines of scrollback.
+
+- **Rune ships the grid.** `rune::grid(cols, cell_w, cell_h, rows)` paints `Rc<GridRow>` rows: a
+  line of styled spans (`Span`: color, weight, italic, underline), wide cells pinned to their column
+  (`GridRow::cell`), background and selection runs (`GridRow::fill`) and a vector layer; a row is
+  shaped once and drawn again from what it drew while the app hands back the same `Rc`, and the
+  element is a `terminal` for accessibility (one text line per row, `grid_caret` for the cursor). So
+  dirty-row drawing is the framework's own: the app keeps a `Vec<Rc<GridRow>>`, rebuilds the rows
+  `Row::dirty` names (a test checks that an untouched row is the same `Rc` after typing) and nothing
+  else. The cursor is a one-cell fill (block only), the selection a fill over the cells.
+- **Wake-up.** The reader thread's listener sets an `AtomicBool` and calls the `Waker` that
+  `AppSpec::setup` hands over; `poll` (every frame) checks `damaged()`, refreshes (clearing
+  `damage_event_in_flight`) and rebuilds the dirty rows. Nothing waits on a timer.
+- **Cell size.** Rune has no text measuring call, so the cell width is the most common `hmtx`
+  advance of the embedded Obel Mono file read from its tables (`mono_advance`, about 25 lines, 7.8
+  px at 13 px); rows and columns follow `Cx::window_size`, and a change goes to `Term::resize`
+  (reflow) from `poll`.
+- **Input.** The focused `terminal` element's `on_key` maps Rune keys to the encoder (text, Ctrl and
+  Alt letters, arrows with application-cursor mode, Home, End, paging, function keys, Shift+PageUp
+  and PageDown scroll the scrollback); Cmd+C copies the selection (`Tx::copy`), Cmd+V arrives
+  through `El::on_paste` and is bracketed when the program asked. IME: the caret element has
+  `ime_cursor()`, `ime_option_as_alt(true)` (Option is Meta) and `ImePurpose::Terminal`, and
+  `on_ime` writes a commit to the PTY; the preedit text is not drawn. Mouse: `on_drag` selects
+  (double click selects a word) unless the program turned mouse reporting on, then the encoder's
+  press, drag and release go out; `on_wheel` scrolls the scrollback (the wheel is not reported to
+  the program).
+- **Scroll bar.** Rune-kit's `ScrollBar` wraps a scroll container, and the terminal scrolls inside
+  the engine (`display_offset`), so the bar is hand-drawn (thumb length from lines over history,
+  drag to scroll; no fade or hover widening). Recorded in KI-126.
+- **Scenarios** (single runs on the dev machine, 60 Hz, not benchmark results): `term-flood` (10 MB
+  `cat`) drain done 97 ms, first frame with the final screen 145 ms, 84% of a core, peak RSS 141 MB;
+  `term-echo` (100 keys through `Tx::send_key`) key to glyph p50 56.0 ms, p95 57.6 ms, p99 58.0 ms;
+  `term-resize` (10,000 scrollback lines, 102 to 61 columns) reflow 11.4 ms, call done 11.6 ms,
+  visible 43 ms, RSS 136 MB with the scrollback full. The echo and resize visible times carry Rune's
+  usual 2 to 3 frames of presentation latency (KI-004).
+- Tests: 6 engine tests in `terminal.rs` (attributes and wide characters, dirty rows, echo,
+  selection and scrollback, reflow, exit, the login shell), 5 in `terminal_ui.rs` and `tests.rs`
+  (the grid element on screen, typing and paste with unchanged rows reused, resize reflow, key
+  bytes, the accelerator, the font advance).
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1707,6 +1752,21 @@ history; the other agents were compiling at the same time on this machine.
   - Mistake of mine: the Trend column pushed the grid past 823 px, so the grid started to scroll
     sideways at 1024 px and two existing tests failed; the minimum widths were adjusted.
   - AI-assistant fit: 2 invented methods (`El::p`, `El::relative`; fixed from the compiler errors).
+- **Terminal window (item 19).**
+  - Checking Rune first (about 10 min): `rune::grid` and `GridRow` are a terminal screen with
+    dirty-row reuse, wide cells and accessibility built in, found only by grepping `GridRow` (not in
+    the docs I read first); `El::ime_cursor`, `ime_option_as_alt` and `ImePurpose::Terminal` exist
+    for exactly this. That removed the biggest piece of work.
+  - Build (about 2.5 h): the first run panicked with `capacity overflow`, no backtrace (a stripped
+    release binary): the cell width came out as 0 (the `.notdef` glyph and combining marks have a
+    zero advance, so my "most common advance" was 0), the column count became `usize::MAX`, and
+    `CrosswordsSize::new` tried to allocate it. A unit test on the advance found it in one run.
+  - An event-driven scenario drew nothing on its own, so the engine never started: the view measures
+    the window, and a view only runs when state changes (`Run::set_dirty` fixes it).
+  - Found by reading source: `rune::Waker` is a plain `Arc<dyn Fn()>` (call it, `.wake()` is not a
+    method); `Tx::send_key` reaches the focused element's `on_key`, so the echo scenario uses the
+    keyboard's own path.
+  - AI-assistant fit: 1 wrong method (`Waker::wake`), 1 wrong guess about a font table.
 
 ## Next steps
 

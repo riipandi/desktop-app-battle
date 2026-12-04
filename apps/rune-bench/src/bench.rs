@@ -34,6 +34,7 @@ use crate::bench_editor::{self, EditorRun};
 use crate::bench_files::{self, FilesRun};
 use crate::bench_images::{self, ImagesRun};
 use crate::bench_layout::{self, LayoutRun};
+use crate::bench_term::{self, TermRun};
 use crate::crash;
 use crate::router::Route;
 use crate::theme::Tokens;
@@ -76,10 +77,13 @@ pub enum Scenario {
     FileWatch,
     ChartStream,
     ChartInteract,
+    TermFlood,
+    TermEcho,
+    TermResize,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 32] = [
+    pub const ALL: [Scenario; 35] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -112,6 +116,9 @@ impl Scenario {
         Scenario::FileWatch,
         Scenario::ChartStream,
         Scenario::ChartInteract,
+        Scenario::TermFlood,
+        Scenario::TermEcho,
+        Scenario::TermResize,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -152,6 +159,9 @@ impl Scenario {
             Scenario::FileWatch => "file-watch",
             Scenario::ChartStream => "chart-stream",
             Scenario::ChartInteract => "chart-interact",
+            Scenario::TermFlood => "term-flood",
+            Scenario::TermEcho => "term-echo",
+            Scenario::TermResize => "term-resize",
         }
     }
 
@@ -174,6 +184,8 @@ impl Scenario {
                 | Scenario::FileWatch
                 | Scenario::MdScroll
                 | Scenario::ChartInteract
+                | Scenario::TermEcho
+                | Scenario::TermResize
         )
     }
 
@@ -367,6 +379,28 @@ impl Scenario {
                  presented frame with the tooltip; the plot is drawn as 100,000 Shape rects \
                  rebuilt for the visible range on every change; pan is 6 px per frame for 1 s \
                  at 4x, then zoom steps of 3% in and out about the centre for 1 s"
+            }
+            Scenario::TermFlood => {
+                "per-frame heartbeat; the terminal fills the main window and runs `cat` on the \
+                 10 MB fixture through rio-vt 0.5.32 (reader thread, 10,000 lines of scrollback); \
+                 the trigger is the spawn, drain_done_ms ends at the child-exited event (every \
+                 byte parsed), drain_visible_ms at the first presented frame drawn after the \
+                 refresh that follows it; the frames in between redraw only the rows the engine \
+                 reports dirty"
+            }
+            Scenario::TermEcho => {
+                "event driven, so frame_ms_* are null: `cat` on a PTY, 100 keys of x 100 ms apart \
+                 through Tx::send_key into the focused terminal (its on_key handler and the shared \
+                 encoder, the keyboard's path); each is timed from the send to the first presented \
+                 frame whose grid shows that many x characters (the PTY's echo)"
+            }
+            Scenario::TermResize => {
+                "event driven, so frame_ms_* are null: awk prints 6,000 lines of 190 characters \
+                 (two rows each at about 100 columns) until the scrollback holds 10,000 lines; \
+                 after 1 s the terminal goes to 60 percent of its columns with the view's own \
+                 resize path (reflow, a full snapshot, every row built again); resize_done_ms is \
+                 the call's duration, resize_reflow_ms the engine's reflow alone, \
+                 resize_visible_ms ends at the first presented frame at the new size"
             }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
@@ -763,6 +797,7 @@ pub struct Run {
     img: ImagesRun,
     files: FilesRun,
     charts: ChartsRun,
+    term: TermRun,
     // panic-bg
     panic_at: Option<Instant>,
     error_ms: Option<f64>,
@@ -822,6 +857,9 @@ impl Run {
     pub fn charts_mut(&mut self) -> &mut ChartsRun {
         &mut self.charts
     }
+    pub fn term_mut(&mut self) -> &mut TermRun {
+        &mut self.term
+    }
     /// Starts the scenario's clock again (the trigger moved after a settle).
     pub fn restart_clock(&mut self) {
         self.started = Instant::now();
@@ -878,6 +916,7 @@ impl Run {
             img: ImagesRun::new(),
             files: FilesRun::new(),
             charts: ChartsRun::new(),
+            term: TermRun::new(),
             panic_at: None,
             error_ms: None,
             alive_from: 0,
@@ -964,6 +1003,9 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         | Scenario::MdScroll
         | Scenario::FileWatch => bench_files::start(s, tx, run),
         Scenario::ChartStream | Scenario::ChartInteract => bench_charts::start(s, tx, run),
+        Scenario::TermFlood | Scenario::TermEcho | Scenario::TermResize => {
+            bench_term::start(s, tx, run)
+        }
         Scenario::PanicBg => {
             rec_start(false);
             reset_mark();
@@ -1120,6 +1162,9 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         | Scenario::MdScroll
         | Scenario::FileWatch => bench_files::step(s, tx, run),
         Scenario::ChartStream | Scenario::ChartInteract => bench_charts::step(s, tx, run),
+        Scenario::TermFlood | Scenario::TermEcho | Scenario::TermResize => {
+            bench_term::step(s, tx, run)
+        }
         Scenario::PanicBg => panic_step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
@@ -1829,6 +1874,7 @@ pub const STATES: &[&str] = &[
     "files-csv",
     "files-md",
     "charts",
+    "terminal",
 ];
 
 pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
@@ -1850,6 +1896,18 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
         }
         "images" => s.open_images(tx),
         "charts" => s.open_charts(tx),
+        "terminal" => {
+            s.open_terminal(tx);
+            // `ls -la` with colors, then a prompt, so the screenshot does not depend on the shell
+            // setup of whoever runs it.
+            s.terminal.pending = Some(crate::terminal_ui::Command::Program(
+                "/bin/sh".into(),
+                vec![
+                    "-c".into(),
+                    "CLICOLOR_FORCE=1 ls -laG /; printf '\\n$ '; exec cat".into(),
+                ],
+            ));
+        }
         "files-csv" | "files-md" => {
             let csv = name == "files-csv";
             let file = if csv { "data.csv" } else { "doc.md" };
@@ -1883,7 +1941,8 @@ pub fn state_step(s: &mut State, tx: &mut Tx) -> bool {
         || s.editor.load == crate::editor::Load::Loading
         || s.images.load == crate::images::Load::Decoding
         || s.files.load == crate::files::Load::Loading
-        || s.charts.load == crate::charts::Load::Loading;
+        || s.charts.load == crate::charts::Load::Loading
+        || s.terminal.pending.is_some();
     let Some(run) = s.state_run.as_mut() else {
         return false;
     };

@@ -59,7 +59,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 15b | Collapsible sidebar                   | partial KI-120 | partial KI-086 | partial KI-092 |
 | 17  | Themes                                | partial KI-073 | partial KI-059 | partial KI-060 |
 | 18  | Charts window                         | partial KI-121 | partial KI-102 | partial KI-105 |
-| 19  | Terminal window                       | todo           | partial KI-106 | partial KI-108 |
+| 19  | Terminal window                       | partial KI-126 | partial KI-106 | partial KI-108 |
 
 ### Packaging, screenshots, and measurement
 

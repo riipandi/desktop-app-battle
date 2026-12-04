@@ -1631,3 +1631,116 @@ fn the_grid_has_a_trend_column_of_sparklines() {
     assert!(rt.state.charts.metrics.is_some());
     assert!(rt.find("list").is_some());
 }
+
+// ---- Terminal -----------------------------------------------------------------------------
+
+fn terminal_runtime(script: &str) -> Runtime<State> {
+    let mut rt = headless(Some(temp_db("terminal")));
+    rt.state.terminal.scene = true;
+    rt.state.terminal.pending = Some(crate::terminal_ui::Command::Program(
+        "/bin/sh".into(),
+        vec!["-c".into(), script.into()],
+    ));
+    // The first frame measures the window, the next poll starts the shell.
+    wait_for(&mut rt, "the shell to start", |s| {
+        s.terminal.engine.is_some()
+    });
+    rt
+}
+
+fn screen_text(rt: &Runtime<State>) -> String {
+    let e = rt.state.terminal.engine.as_ref().expect("engine");
+    (0..e.lines)
+        .map(|y| e.row_text(y))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn the_terminal_runs_a_program_and_draws_its_output_in_a_grid_element() {
+    let mut rt = terminal_runtime("printf 'hello \\033[1;31mred\\033[0m\\n'; exec cat");
+    wait_for(&mut rt, "the output", |s| {
+        s.terminal
+            .engine
+            .as_ref()
+            .is_some_and(|e| e.row_text(0).starts_with("hello red"))
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("terminal-grid").is_some(),
+        "Rune's grid element is on screen"
+    );
+    assert!(rt.find("terminal").is_some());
+}
+
+#[test]
+fn typed_keys_and_pasted_text_reach_the_program_and_only_changed_rows_are_rebuilt() {
+    let mut rt = terminal_runtime("exec cat");
+    wait_for(&mut rt, "the first rows", |s| !s.terminal.rows.is_empty());
+    settle(&mut rt);
+    let before = rt.state.terminal.rows.clone();
+    let key = |text: &str| KeyEvent {
+        key: Key::Text(text.into()),
+        mods: Mods::default(),
+    };
+    assert!(rt.state.terminal_key(&key("a"), &mut Tx::default()));
+    rt.state.terminal_paste("bc");
+    wait_for(&mut rt, "the echo", |s| {
+        s.terminal
+            .engine
+            .as_ref()
+            .is_some_and(|e| e.row_text(0).starts_with("abc"))
+    });
+    settle(&mut rt);
+    let after = &rt.state.terminal.rows;
+    assert!(
+        !std::rc::Rc::ptr_eq(&before[0], &after[0]),
+        "the typed row is new"
+    );
+    assert!(
+        std::rc::Rc::ptr_eq(&before[10], &after[10]),
+        "a row nobody touched keeps its shaped layout"
+    );
+    assert!(screen_text(&rt).starts_with("abc"));
+}
+
+#[test]
+fn a_resize_reflows_the_grid_and_the_scrollback() {
+    let mut rt = terminal_runtime(
+        "awk 'BEGIN{for(i=1;i<=300;i++) printf \"%03d %s\\n\", i, \"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz\"}'; exec cat",
+    );
+    wait_for(&mut rt, "the output", |s| {
+        s.terminal.engine.as_ref().is_some_and(|e| e.history > 200)
+    });
+    rt.state.terminal.fixed = true;
+    let before = rt
+        .state
+        .terminal
+        .engine
+        .as_ref()
+        .map(|e| e.history)
+        .unwrap_or(0);
+    assert!(rt.state.terminal_resize(30, 12).is_some());
+    let e = rt.state.terminal.engine.as_ref().expect("engine");
+    assert_eq!((e.cols, e.lines), (30, 12));
+    assert!(e.history > before, "narrower lines wrap into more rows");
+    assert_eq!(rt.state.terminal.rows.len(), 12);
+}
+
+#[test]
+fn ctrl_keys_and_arrows_become_the_bytes_a_terminal_expects() {
+    use crate::term_input::{Key as K, Mods as M, encode_key};
+    assert_eq!(
+        encode_key(
+            K::Char('c'),
+            M {
+                ctrl: true,
+                ..M::NONE
+            },
+            false
+        ),
+        [0x03]
+    );
+    assert_eq!(encode_key(K::Up, M::NONE, false), b"\x1b[A");
+    assert_eq!(encode_key(K::Up, M::NONE, true), b"\x1bOA");
+}
