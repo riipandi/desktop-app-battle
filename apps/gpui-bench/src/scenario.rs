@@ -67,6 +67,7 @@ pub enum Scenario {
     InputLatency,
     LayoutStress,
     Resize,
+    PanicBg,
 }
 
 impl Scenario {
@@ -94,6 +95,7 @@ impl Scenario {
             "input-latency" => Self::InputLatency,
             "layout-stress" => Self::LayoutStress,
             "resize" => Self::Resize,
+            "panic-bg" => Self::PanicBg,
             _ => return None,
         })
     }
@@ -122,6 +124,7 @@ impl Scenario {
             Self::InputLatency => "input-latency",
             Self::LayoutStress => "layout-stress",
             Self::Resize => "resize",
+            Self::PanicBg => "panic-bg",
         }
     }
 
@@ -977,6 +980,38 @@ pub async fn run(
                  request and the layout computation), read from a wrapper element; GPUI rebuilds and \
                  relayouts the whole tree on every frame, so a changed leaf costs what the first layout \
                  costs"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::PanicBg => {
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let (signal, reported) = async_channel::bounded(1);
+            this.update(cx, |view, _| view.crash_signal = Some(signal))?;
+            let start = Instant::now();
+            crate::crash::panic_in_background("the background task panicked on purpose");
+            recv_within(cx, &reported, 5.0, "the panic was not reported").await?;
+            let presented =
+                this.update_in(cx, |_, window, _| crate::ui::frame_presented(window))?;
+            let error_visible_ms = elapsed_ms(start, presented.recv().await.context("no frame")?);
+            // The UI must keep presenting frames after the panic.
+            let mut alive = true;
+            for _ in 0..10 {
+                let presented =
+                    this.update_in(cx, |_, window, _| crate::ui::frame_presented(window))?;
+                alive &= recv_within(cx, &presented, 2.0, "no frame after the panic")
+                    .await
+                    .is_ok();
+            }
+            let shown = this.update(cx, |view, _| view.crash.is_some())?;
+            extra.insert("panicked".into(), json!(true));
+            extra.insert("ui_alive".into(), json!(alive));
+            extra.insert("error_shown".into(), json!(shown));
+            extra.insert("error_visible_ms".into(), json!(r2(error_visible_ms)));
+            notes.push(
+                "a worker thread panics; a panic hook reports it to the UI, which shows an error \
+                 banner; error_visible_ms runs from the spawn of the thread to the presented frame \
+                 with the banner (two next-frame callbacks, so up to one refresh interval late)"
                     .into(),
             );
             probe.end(&this, cx)?

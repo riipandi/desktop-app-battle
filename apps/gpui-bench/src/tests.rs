@@ -820,3 +820,27 @@ fn ui_layout_demo_action_opens_one_window(cx: &mut TestAppContext) {
     }
     assert_eq!(visual.windows().len(), 2, "one layout window, not three");
 }
+
+#[gpui::test]
+fn ui_background_panic_shows_an_error_and_the_window_keeps_working(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    main.update(visual, |view, _, cx| {
+        view.show_crash(
+            crate::crash::PanicReport {
+                thread: "battle-worker".into(),
+                message: "boom".into(),
+            },
+            cx,
+        )
+    })
+    .expect("report");
+    visual.run_until_parked();
+    assert!(
+        main.read_with(visual, |view, _| view.crash.is_some())
+            .expect("read")
+    );
+    // The window still handles input: a click on "Open Window" opens a child.
+    visual.simulate_click(layout::open_child(), Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(visual.windows().len(), 2);
+}

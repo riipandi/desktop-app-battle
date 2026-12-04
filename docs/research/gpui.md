@@ -1082,6 +1082,35 @@ screenshotted.
   dropped (single run). Blank or stretched frames were not counted (`artifacts` is `null`); that
   needs a screen recording.
 
+## Crash handling
+
+Verdict: **works with a panic hook; GPUI 0.2.2 has no crash handling of its own**. Verified by a
+unit test (the hook reports a worker thread's panic), a headless UI test (the banner shows and the
+window still handles a click) and the `panic-bg` scenario.
+
+- `crash.rs` installs a `std::panic::set_hook` that still runs the previous hook (the message on
+  stderr) and sends a report to the UI over an `async_channel` when the panicking thread is not
+  `main`. A foreground task in `launch` receives it and `MainView::show_crash` shows the banner
+  `A background task (<thread>) failed: <message>` with a Dismiss button. A panic on a worker
+  thread never unwinds into the UI thread, so no `catch_unwind` is needed there.
+- `panic-bg`: a thread named `battle-worker` panics; the UI presented 10 more frames afterwards
+  (`ui_alive`), and the banner was on screen 25.6 ms after the thread was spawned (single run, two
+  next-frame callbacks, so up to one refresh interval late).
+- Limits: a panic inside a GPUI callback on the main thread still ends the app (the default hook;
+  `panic = "abort"` is not set, but nothing catches it either). GPUI's background executor
+  (`cx.background_spawn`) catches nothing: a panic there is reported by the same hook, and the
+  task's result never arrives. No crash report file or minidump was written.
+
+## Next steps (batch B, not done)
+
+Items 5 (images window and the `images` scenario), 6 (accessibility, IME gaps beyond the editor
+test, the Fonts window mixed-script line), 7 (clipboard, drag and drop, dialogs, notifications) and
+the `images` fixture work are still `todo` in the ledger for gpui. The editor already has the IME
+handler and a composition test (item 5), and the row copy and paste exist from phase 1 (item 6).
+Resume with `scripts/image-fixtures.sh` (`results/tmp/images/thumb_*.png`, 1,000 files) for the
+images window: decode on `cx.background_spawn`, show with `gpui::img` in a `uniform_list` of grid
+rows, then the scenario `images` (fields are in `docs/scenario-schema.md`).
+
 ## Hot reload
 
 Verdict: no working hot reload (see the result at the end of this section). GPUI 0.2.2 has no hot

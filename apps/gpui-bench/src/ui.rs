@@ -285,6 +285,10 @@ pub struct MainView {
     pub(crate) item_task: Option<Task<()>>,
     /// The 5,000-node tree shown instead of the page (`layout-stress`).
     pub(crate) stress: Option<crate::layout_demo::Stress>,
+    /// A panic on a background thread: shown as a banner (`crash.rs`).
+    pub(crate) crash: Option<crate::crash::PanicReport>,
+    /// Told when a crash report reached the view (`panic-bg` waits for it).
+    pub(crate) crash_signal: Option<async_channel::Sender<()>>,
     pub(crate) editor_panel: Option<Entity<crate::editor::EditorPanel>>,
     /// Tab the Editor route opens with.
     pub(crate) editor_tab: crate::editor::Kind,
@@ -364,6 +368,8 @@ impl MainView {
             item: None,
             item_task: None,
             stress: None,
+            crash: None,
+            crash_signal: None,
             editor_panel: None,
             editor_tab: crate::editor::Kind::Plain,
             selected: None,
@@ -385,6 +391,15 @@ impl MainView {
 
     /// Opens a child window (up to `MAX_CHILDREN`). The receiver resolves when the child's
     /// first frame has been presented.
+    /// Shows a background panic as an error banner; the app keeps running.
+    pub fn show_crash(&mut self, report: crate::crash::PanicReport, cx: &mut Context<Self>) {
+        self.crash = Some(report);
+        if let Some(signal) = self.crash_signal.take() {
+            signal.try_send(()).ok();
+        }
+        cx.notify();
+    }
+
     pub fn open_child(
         &mut self,
         cx: &mut Context<Self>,
@@ -1119,6 +1134,38 @@ impl MainView {
 
     /// Error banner under the toolbar, with the action that fixes it.
     fn render_banner(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(report) = &self.crash {
+            return Some(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(theme.spacing_md))
+                    .h(px(40.0))
+                    .px(px(layout::PAD))
+                    .bg(theme.surface)
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .text_color(theme.danger)
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(format!(
+                                "A background task ({}) failed: {}",
+                                report.thread, report.message
+                            )),
+                    )
+                    .child(button("crash-dismiss", "Dismiss", 88.0, 7, theme).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.crash = None;
+                            cx.notify();
+                        }),
+                    ))
+                    .into_any_element(),
+            );
+        }
         let banner = self.banner?;
         let (message, label, width) = match banner {
             Banner::Network => ("Could not reach the server.", "Try Again", 100.0),
