@@ -13,7 +13,8 @@
       "Bash(git diff:*)",
       "Bash(git log:*)",
       "Bash(gh repo view:*)",
-      "Bash(gh release list:*)"
+      "Bash(gh release list:*)",
+      "mcp__screendrop"
     ],
     "deny": [
       "Read(./.env)",
