@@ -684,7 +684,7 @@ Windows and Linux rows come from reading source only.
 - **Runtime rebinding**: `--keymap=<file.json>` holds `{"action": "shortcut"}` or an array; the
   app rewrites it into cpui's `name = key, key` text and calls `with_overrides`. Problems print on
   stderr. Unit test covers it; the file is read once at startup.
-- **Global hotkey**: external `global-hotkey` 0.11.0, Ctrl+Opt+Space, toggles the main window by
+- **Global hotkey**: external `global-hotkey` 0.11.0, Ctrl+Opt+Cmd+B, toggles the main window by
   closing and reopening it. Registration succeeded; a real key press was not tried.
 - **Layout independence**: shortcut keys are characters (`KeyCode::Char`, `input.rs:595-605`),
   so bindings follow the typed character. Behaviour on AZERTY or Dvorak is unverified.
