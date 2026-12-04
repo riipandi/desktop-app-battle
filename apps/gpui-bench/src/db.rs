@@ -2,7 +2,7 @@
 //! never touches UI types except `SharedString` (a plain `Arc<str>`).
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::SharedString;
@@ -119,7 +119,8 @@ pub struct InsertReport {
 }
 
 /// Inserts `INSERT_ROWS` rows in a single transaction, then counts the table.
-pub fn insert_items(path: &Path) -> Result<InsertReport, String> {
+/// `progress` receives the percentage done (for the tray title).
+pub fn insert_items(path: &Path, progress: &AtomicU8) -> Result<InsertReport, String> {
     let run = || -> rusqlite::Result<InsertReport> {
         let mut connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(5))?;
@@ -130,6 +131,9 @@ pub fn insert_items(path: &Path) -> Result<InsertReport, String> {
                 "INSERT INTO items (name, category, price, created_at) VALUES (?1, ?2, ?3, ?4)",
             )?;
             for index in 0..INSERT_ROWS {
+                if index % 100 == 0 {
+                    progress.store((index * 100 / INSERT_ROWS) as u8, Ordering::Relaxed);
+                }
                 statement.execute(params![
                     format!("inserted-{index:06}"),
                     "tools",
@@ -139,6 +143,7 @@ pub fn insert_items(path: &Path) -> Result<InsertReport, String> {
             }
         }
         transaction.commit()?;
+        progress.store(100, Ordering::Relaxed);
         let done_at = Instant::now();
         let insert_ms = ms(done_at.duration_since(started));
         let total_rows =

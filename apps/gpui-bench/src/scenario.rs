@@ -11,6 +11,7 @@ use crate::bench::{FrameStats, cpu_seconds, percentile, r2, rss_bytes};
 use crate::net;
 use crate::ops::{OpReport, elapsed_ms};
 use crate::platform;
+use crate::tray;
 use crate::ui::{MAX_CHILDREN, MainView, RecordMode, SCROLL_ROWS_PER_SECOND, measure_refresh};
 
 /// Seconds `idle` waits after the first frame before its window starts.
@@ -32,6 +33,7 @@ pub enum Scenario {
     HttpConcurrent,
     HttpSlow,
     UpdateCheck,
+    TrayAnim,
 }
 
 impl Scenario {
@@ -47,6 +49,7 @@ impl Scenario {
             "http-concurrent" => Self::HttpConcurrent,
             "http-slow" => Self::HttpSlow,
             "update-check" => Self::UpdateCheck,
+            "tray-anim" => Self::TrayAnim,
             _ => return None,
         })
     }
@@ -63,6 +66,15 @@ impl Scenario {
             Self::HttpConcurrent => "http-concurrent",
             Self::HttpSlow => "http-slow",
             Self::UpdateCheck => "update-check",
+            Self::TrayAnim => "tray-anim",
+        }
+    }
+
+    /// Seconds a timed scenario runs without `--duration`.
+    pub fn default_duration(self) -> f64 {
+        match self {
+            Self::TrayAnim => 60.0,
+            _ => 10.0,
         }
     }
 
@@ -412,6 +424,51 @@ pub async fn run(
                     .into(),
             );
             probe.end(&this, cx)?
+        }
+        Scenario::TrayAnim => {
+            if !cx.update(|_, cx| cx.has_global::<tray::Tray>())? {
+                return Err(anyhow!("the tray icon is not available"));
+            }
+            let rss_start = rss_bytes();
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Passive)?;
+            let progress = cx.update(|_, cx| tray::begin_work(cx))?;
+            // A synthetic long task: its progress grows linearly, so the title counts 0 to 100.
+            let started = Instant::now();
+            loop {
+                let elapsed = started.elapsed().as_secs_f64();
+                if elapsed >= duration_seconds {
+                    break;
+                }
+                progress.store(
+                    (elapsed / duration_seconds * 100.0) as u8,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                sleep(cx, (duration_seconds - elapsed).min(0.25)).await;
+            }
+            let updates = cx.update(|_, cx| tray::Tray::animation_updates(cx))?;
+            cx.update(|_, cx| tray::end_work(cx))?;
+            let measured = probe.end(&this, cx)?;
+            extra.insert("duration_s".into(), json!(duration_seconds));
+            extra.insert("animation_fps_target".into(), json!(10));
+            extra.insert("tray_updates".into(), json!(updates));
+            extra.insert(
+                "animation_fps".into(),
+                json!(r2(updates as f64 / duration_seconds)),
+            );
+            extra.insert("rss_start_bytes".into(), json!(rss_start));
+            extra.insert(
+                "rss_growth_bytes".into(),
+                json!(match (rss_start, measured.rss) {
+                    (Some(start), Some(end)) => Some(end as i64 - start as i64),
+                    _ => None,
+                }),
+            );
+            notes.push(
+                "the animation runs from a synthetic task with linear progress; the scenario does not \
+                 redraw the main window, so frames are the draws the app made on its own"
+                    .into(),
+            );
+            measured
         }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;

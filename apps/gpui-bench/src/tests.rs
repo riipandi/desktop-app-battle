@@ -75,7 +75,7 @@ fn state_filter_returns_only_matching_rows() {
 #[test]
 fn state_insert_updates_the_count() {
     let path = make_db("insert", 1000);
-    let report = db::insert_items(&path).expect("insert");
+    let report = db::insert_items(&path, &std::sync::atomic::AtomicU8::new(0)).expect("insert");
     assert_eq!(report.inserted, db::INSERT_ROWS);
     assert_eq!(report.total_rows, 1000 + db::INSERT_ROWS as i64);
     assert_eq!(collect(&path, None).1, 1000 + db::INSERT_ROWS);

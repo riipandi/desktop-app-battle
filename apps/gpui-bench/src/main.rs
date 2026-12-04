@@ -31,7 +31,7 @@ use crate::ui::{Endpoints, MainView, Shared, frame_presented, open_main_window};
 
 const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
-[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|http-load|http-concurrent|http-slow|update-check>] \
+[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|http-load|http-concurrent|http-slow|update-check|tray-anim>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
 [--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=light|dark]";
 
@@ -44,7 +44,7 @@ enum ClientKind {
 struct Cli {
     exit_after_first_frame: bool,
     scenario: Option<Scenario>,
-    duration_seconds: f64,
+    duration_seconds: Option<f64>,
     db: Option<PathBuf>,
     http_base: String,
     client: ClientKind,
@@ -62,7 +62,7 @@ fn parse_cli() -> Result<Cli, String> {
     let mut cli = Cli {
         exit_after_first_frame: false,
         scenario: None,
-        duration_seconds: 10.0,
+        duration_seconds: None,
         db: None,
         http_base: DEFAULT_HTTP_BASE.to_string(),
         client: ClientKind::Ureq,
@@ -87,11 +87,13 @@ fn parse_cli() -> Result<Cli, String> {
                 )
             }
             Some(("--duration", value)) => {
-                cli.duration_seconds = value
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|seconds| *seconds > 0.0)
-                    .ok_or_else(|| format!("invalid --duration '{value}'"))?
+                cli.duration_seconds = Some(
+                    value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|seconds| *seconds > 0.0)
+                        .ok_or_else(|| format!("invalid --duration '{value}'"))?,
+                )
             }
             Some(("--db", path)) => cli.db = Some(PathBuf::from(path)),
             Some(("--http-base", base)) => cli.http_base = base.trim_end_matches('/').to_string(),
@@ -139,7 +141,11 @@ fn main() {
     println!("PID={}", std::process::id());
 
     let startup = match (cli.scenario, cli.exit_after_first_frame, cli.state.clone()) {
-        (Some(scenario), _, _) => Startup::Scenario(scenario, cli.duration_seconds),
+        (Some(scenario), _, _) => Startup::Scenario(
+            scenario,
+            cli.duration_seconds
+                .unwrap_or_else(|| scenario.default_duration()),
+        ),
         (None, true, _) => Startup::ExitAfterFirstFrame,
         (None, false, Some(state)) => Startup::State(state),
         (None, false, None) => Startup::Interactive,

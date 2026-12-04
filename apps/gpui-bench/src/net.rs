@@ -1,7 +1,7 @@
 //! Blocking HTTP and update-check work. Runs on background threads (`ureq` is synchronous).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use cargo_packager_updater::{Config, UpdaterBuilder};
@@ -67,15 +67,36 @@ impl Fetcher {
         }
     }
 
-    /// Blocking GET, called on a background thread.
-    fn get_text(&self, url: &str) -> Result<String, String> {
+    /// Blocking GET, called on a background thread. With `progress`, the `ureq` path reports
+    /// the percentage of the body read when the server sends a length (the native client
+    /// reads the whole body at once).
+    fn get_text(&self, url: &str, progress: Option<&AtomicU8>) -> Result<String, String> {
         match self {
             Fetcher::Ureq(agent) => {
                 let mut response = agent.get(url).call().map_err(|error| error.to_string())?;
-                response
-                    .body_mut()
-                    .read_to_string()
-                    .map_err(|error| error.to_string())
+                let Some(progress) = progress else {
+                    return response
+                        .body_mut()
+                        .read_to_string()
+                        .map_err(|error| error.to_string());
+                };
+                let total = response.body().content_length();
+                let mut reader = response.body_mut().as_reader();
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 64 * 1024];
+                loop {
+                    let read = std::io::Read::read(&mut reader, &mut chunk)
+                        .map_err(|error| error.to_string())?;
+                    if read == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&chunk[..read]);
+                    if let Some(total) = total.filter(|total| *total > 0) {
+                        let percent = (bytes.len() as u64 * 100 / total).min(100);
+                        progress.store(percent as u8, Ordering::Relaxed);
+                    }
+                }
+                String::from_utf8(bytes).map_err(|error| error.to_string())
             }
             Fetcher::Native(client) => futures::executor::block_on(async {
                 let mut response = client
@@ -101,6 +122,7 @@ pub fn fetch_items(
     delay_ms: Option<u32>,
     cancel: &AtomicBool,
     sender: &async_channel::Sender<QueryMessage>,
+    progress: &AtomicU8,
 ) {
     let started = Instant::now();
     let url = match delay_ms {
@@ -108,7 +130,7 @@ pub fn fetch_items(
         None => format!("{base}/items.json"),
     };
     let result = (|| -> Result<usize, String> {
-        let body = fetcher.get_text(&url)?;
+        let body = fetcher.get_text(&url, Some(progress))?;
         if cancel.load(Ordering::Relaxed) {
             return Ok(0);
         }
@@ -142,6 +164,7 @@ pub fn fetch_many(
     base: &str,
     cancel: &AtomicBool,
     sender: &async_channel::Sender<QueryMessage>,
+    progress: &AtomicU8,
 ) {
     let started = Instant::now();
     let next = AtomicUsize::new(1);
@@ -156,7 +179,7 @@ pub fn fetch_many(
                         break;
                     }
                     let outcome = fetcher
-                        .get_text(&format!("{base}/items/{number}.json"))
+                        .get_text(&format!("{base}/items/{number}.json"), None)
                         .and_then(|body| {
                             serde_json::from_str::<Item>(&body).map_err(|error| error.to_string())
                         });
@@ -164,6 +187,7 @@ pub fn fetch_many(
                         failed.fetch_add(1, Ordering::Relaxed);
                     }
                     let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                    progress.store((done * 100 / CONCURRENT_REQUESTS) as u8, Ordering::Relaxed);
                     sender.send_blocking(QueryMessage::Progress(done)).ok();
                 }
             });

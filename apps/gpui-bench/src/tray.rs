@@ -2,7 +2,11 @@
 //! Must be created on the main thread after the platform event loop started, which is
 //! the case inside the `Application::run` closure.
 
-use gpui::Global;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{App, Global};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -25,6 +29,8 @@ pub struct Tray {
     hide_item: CheckMenuItem,
     normal: Icon,
     busy: Icon,
+    /// The "working" animation, played in order.
+    frames: Vec<Icon>,
 }
 
 impl Global for Tray {}
@@ -40,7 +46,15 @@ impl Tray {
 
     /// Swaps between the normal and the busy image (a DB write or HTTP fetch is running).
     pub fn set_busy(&self, busy: bool) {
-        let icon = if busy { &self.busy } else { &self.normal };
+        self.show(if busy { &self.busy } else { &self.normal });
+    }
+
+    fn set_frame(&self, index: usize) {
+        self.show(&self.frames[index % self.frames.len()]);
+    }
+
+    /// Sets an image and keeps the macOS template flag (set again by every call).
+    fn show(&self, icon: &Icon) {
         #[cfg(target_os = "macos")]
         let result = self.icon.set_icon_templated(Some(icon.clone()));
         #[cfg(not(target_os = "macos"))]
@@ -48,6 +62,22 @@ impl Tray {
         if let Err(error) = result {
             eprintln!("tray icon update failed: {error}");
         }
+    }
+
+    /// Text next to the icon (macOS only) and the tooltip.
+    fn set_text(&self, title: Option<&str>, tooltip: &str) {
+        #[cfg(target_os = "macos")]
+        self.icon.set_title(title);
+        #[cfg(not(target_os = "macos"))]
+        let _ = title;
+        if let Err(error) = self.icon.set_tooltip(Some(tooltip)) {
+            eprintln!("tray tooltip update failed: {error}");
+        }
+    }
+
+    /// Number of image updates the animation has made (for the `tray-anim` scenario).
+    pub fn animation_updates(cx: &App) -> usize {
+        cx.try_global::<Animation>().map_or(0, |a| a.updates)
     }
 }
 
@@ -57,6 +87,28 @@ impl Tray {
 const NORMAL_PNG: &[u8] = include_bytes!("../../../assets/tray/macos/trayTemplate@2x.png");
 #[cfg(target_os = "macos")]
 const BUSY_PNG: &[u8] = include_bytes!("../../../assets/tray/macos/trayBusyTemplate@2x.png");
+#[cfg(target_os = "macos")]
+const ANIM_PNG: [&[u8]; 8] = [
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim0Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim1Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim2Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim3Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim4Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim5Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim6Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim7Template@2x.png"),
+];
+#[cfg(not(target_os = "macos"))]
+const ANIM_PNG: [&[u8]; 8] = [
+    include_bytes!("../../../assets/tray/color/anim/tray-anim0-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim1-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim2-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim3-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim4-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim5-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim6-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim7-32.png"),
+];
 #[cfg(not(target_os = "macos"))]
 const NORMAL_PNG: &[u8] = include_bytes!("../../../assets/tray/color/tray-32.png");
 #[cfg(not(target_os = "macos"))]
@@ -138,6 +190,10 @@ pub fn create(
 
     let normal = icon_from_png(NORMAL_PNG)?;
     let busy = icon_from_png(BUSY_PNG)?;
+    let frames = ANIM_PNG
+        .iter()
+        .map(|bytes| icon_from_png(bytes))
+        .collect::<Result<Vec<_>, _>>()?;
     let builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("GPUI Bench");
@@ -152,5 +208,114 @@ pub fn create(
         hide_item,
         normal,
         busy,
+        frames,
     })
+}
+
+/// Progress value meaning "not known" (the title shows an ellipsis).
+pub const UNKNOWN: u8 = 255;
+const FRAME_INTERVAL: Duration = Duration::from_millis(100);
+const BADGE_HOLD: Duration = Duration::from_secs(2);
+const TOOLTIP: &str = "GPUI Bench";
+
+/// Tray feedback for long work (DB write, HTTP fetch, file load). While work runs the icon plays
+/// the animation at 10 fps and shows the progress as title text and in the tooltip. When the
+/// work ends the busy badge stays for 2 s, then the idle icon returns.
+#[derive(Default)]
+pub struct Animation {
+    running: usize,
+    /// Written by the work threads (0 to 100, or `UNKNOWN`); read at every tick.
+    progress: Arc<AtomicU8>,
+    frame: usize,
+    updates: usize,
+    badge_until: Option<Instant>,
+    ticker_running: bool,
+}
+
+impl Global for Animation {}
+
+fn animation(cx: &mut App) -> Option<&mut Animation> {
+    cx.has_global::<Animation>()
+        .then(|| cx.global_mut::<Animation>())
+}
+
+/// Starts the animation and returns the cell the work reports its progress in (percent).
+pub fn begin_work(cx: &mut App) -> Arc<AtomicU8> {
+    if cx.try_global::<Tray>().is_none() {
+        return Arc::new(AtomicU8::new(UNKNOWN));
+    }
+    let state = cx.default_global::<Animation>();
+    if state.running == 0 {
+        state.progress.store(UNKNOWN, Ordering::Relaxed);
+    }
+    state.running += 1;
+    state.badge_until = None;
+    let progress = state.progress.clone();
+    if !state.ticker_running {
+        state.ticker_running = true;
+        cx.spawn(async move |cx| {
+            let mut next = Instant::now() + FRAME_INTERVAL;
+            loop {
+                cx.background_executor()
+                    .timer(next.saturating_duration_since(Instant::now()))
+                    .await;
+                next += FRAME_INTERVAL;
+                if !cx.update(tick).unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    progress
+}
+
+/// Marks one piece of work as finished; the badge and then the idle icon follow.
+pub fn end_work(cx: &mut App) {
+    let Some(state) = animation(cx) else {
+        return;
+    };
+    state.running = state.running.saturating_sub(1);
+    if state.running > 0 {
+        return;
+    }
+    state.badge_until = Some(Instant::now() + BADGE_HOLD);
+    if let Some(tray) = cx.try_global::<Tray>() {
+        tray.set_busy(true);
+        tray.set_text(None, "GPUI Bench: done");
+    }
+}
+
+/// One animation step; false stops the ticker (idle again).
+fn tick(cx: &mut App) -> bool {
+    let Some(state) = animation(cx) else {
+        return false;
+    };
+    if state.running > 0 {
+        state.frame = (state.frame + 1) % ANIM_PNG.len();
+        state.updates += 1;
+        let (frame, progress) = (state.frame, state.progress.load(Ordering::Relaxed));
+        if let Some(tray) = cx.try_global::<Tray>() {
+            let title = match progress {
+                UNKNOWN => "\u{2026}".to_string(),
+                percent => format!("{percent}%"),
+            };
+            tray.set_frame(frame);
+            tray.set_text(Some(&title), &format!("{TOOLTIP}: working {title}"));
+        }
+        return true;
+    }
+    if state
+        .badge_until
+        .is_some_and(|until| Instant::now() < until)
+    {
+        return true;
+    }
+    state.badge_until = None;
+    state.ticker_running = false;
+    if let Some(tray) = cx.try_global::<Tray>() {
+        tray.set_busy(false);
+        tray.set_text(None, TOOLTIP);
+    }
+    false
 }

@@ -4,7 +4,7 @@
 //! task (`cx.spawn_in`) drains and applies with `WeakEntity::update_in`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Instant;
 
 use serde_json::{Map, Value, json};
@@ -17,6 +17,7 @@ use crate::actions::UiState;
 use crate::bench::{ms, r2};
 use crate::db::{self, QueryMessage};
 use crate::net;
+use crate::tray;
 use crate::ui::{MainView, frame_presented};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -136,7 +137,7 @@ impl MainView {
             OpKind::DbLoad,
             Instant::now(),
             true,
-            move |cancel, sender| db::stream_items(&path, None, cancel, sender),
+            move |cancel, sender, _| db::stream_items(&path, None, cancel, sender),
             window,
             cx,
         );
@@ -156,7 +157,7 @@ impl MainView {
             OpKind::DbSearch,
             origin,
             true,
-            move |cancel, sender| db::stream_items(&path, like.as_deref(), cancel, sender),
+            move |cancel, sender, _| db::stream_items(&path, like.as_deref(), cancel, sender),
             window,
             cx,
         );
@@ -174,7 +175,9 @@ impl MainView {
             OpKind::HttpLoad,
             Instant::now(),
             true,
-            move |cancel, sender| net::fetch_items(&fetcher, &base, delay_ms, cancel, sender),
+            move |cancel, sender, progress| {
+                net::fetch_items(&fetcher, &base, delay_ms, cancel, sender, progress)
+            },
             window,
             cx,
         );
@@ -187,7 +190,9 @@ impl MainView {
             OpKind::HttpMany,
             Instant::now(),
             false,
-            move |cancel, sender| net::fetch_many(&fetcher, &base, cancel, sender),
+            move |cancel, sender, progress| {
+                net::fetch_many(&fetcher, &base, cancel, sender, progress)
+            },
             window,
             cx,
         );
@@ -200,17 +205,25 @@ impl MainView {
         kind: OpKind,
         origin: Instant,
         replace_rows: bool,
-        producer: impl FnOnce(&AtomicBool, &async_channel::Sender<QueryMessage>) + Send + 'static,
+        producer: impl FnOnce(&AtomicBool, &async_channel::Sender<QueryMessage>, &AtomicU8)
+        + Send
+        + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.cancel = CancelGuard::new();
         let cancel = self.cancel.flag();
         let (sender, receiver) = async_channel::unbounded();
-        cx.background_spawn(async move { producer(&cancel, &sender) })
+        // HTTP fetches animate the tray; the cell carries their progress to the tray title.
+        let tray_work = matches!(kind, OpKind::HttpLoad | OpKind::HttpMany);
+        let progress = if tray_work {
+            tray::begin_work(cx)
+        } else {
+            Arc::new(AtomicU8::new(tray::UNKNOWN))
+        };
+        cx.background_spawn(async move { producer(&cancel, &sender, &progress) })
             .detach();
         self.status = format!("{}: running", kind.label()).into();
-        set_tray_busy(cx, matches!(kind, OpKind::HttpLoad | OpKind::HttpMany));
         cx.notify();
 
         self.op_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -260,7 +273,9 @@ impl MainView {
                 }
             };
 
-            this.update(cx, |_, cx| set_tray_busy(cx, false)).ok();
+            if tray_work {
+                this.update(cx, |_, cx| tray::end_work(cx)).ok();
+            }
             if let (Ok((0, ..)), true) = (&outcome, replace_rows)
                 && this.update(cx, |this, _| this.rows.clear()).is_err()
             {
@@ -303,11 +318,16 @@ impl MainView {
         self.cancel = CancelGuard::new();
         self.status = "Insert 10k: running".into();
         set_writing(cx, true);
+        let progress = tray::begin_work(cx);
         cx.notify();
-        let work = cx.background_spawn(async move { db::insert_items(&path) });
+        let work = cx.background_spawn(async move { db::insert_items(&path, &progress) });
         self.op_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
-            this.update(cx, |_, cx| set_writing(cx, false)).ok();
+            this.update(cx, |_, cx| {
+                set_writing(cx, false);
+                tray::end_work(cx);
+            })
+            .ok();
             let finished = match result {
                 Ok(report) => Finished {
                     kind: OpKind::DbWrite,
@@ -399,15 +419,7 @@ impl MainView {
 /// and the button are disabled while it runs).
 fn set_writing(cx: &mut gpui::App, writing: bool) {
     cx.update_global::<UiState, _>(|state, _| state.writing = writing);
-    set_tray_busy(cx, writing);
     cx.refresh_windows();
-}
-
-/// Shows the busy tray image while a DB write or HTTP fetch runs.
-fn set_tray_busy(cx: &mut gpui::App, busy: bool) {
-    if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
-        tray.set_busy(busy);
-    }
 }
 
 pub fn elapsed_ms(from: Instant, to: Instant) -> f64 {
