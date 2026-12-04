@@ -8,13 +8,15 @@
 #   assets/icon/AppIcon.icns    (all sizes 16–1024, from the light master)
 #   assets/icon/icon-{16,32,64,128,256,512}.png  (for Windows .ico / Linux icon themes)
 #   assets/dmg/background.png, background@2x.png, LICENSE.txt (kept as is)
+#   assets/tray/macos/tray{,Busy}Template{,@2x}.png   (macOS menu bar template images)
+#   assets/tray/color/tray{,-busy}-{16,20,24,32,48}.png and assets/tray/tray{,-busy}.ico
 set -euo pipefail
 
 # shellcheck source=scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 
@@ -42,4 +44,4 @@ for size in 16 32 64 128 256 512; do
   sips -z "$size" "$size" "$MASTER" --out "$ASSETS/icon/icon-$size.png" >/dev/null
 done
 
-info "wrote $(cd "$ASSETS" && ls icon/* dmg/* | tr '\n' ' ')"
+info "wrote assets/icon, assets/dmg, assets/tray"

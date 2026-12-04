@@ -95,7 +95,7 @@ serve: ## Serve HTTP fixtures on 127.0.0.1 (PORT=8787)
 	@[ -f "$(HTTP_DIR)/items.json" ] || scripts/http-fixtures.sh $(HTTP_DIR)
 	@python3 -I scripts/http-server.py $(HTTP_DIR) --port $(PORT)
 
-icon: ## Rebuild app icon (.icns, PNG sizes) and DMG backgrounds in assets/
+icon: ## Rebuild app icon, tray icons, and DMG backgrounds in assets/
 	@scripts/make-icon.sh
 
 # ─── Benchmarks ─────────────────────────────────────────────────────────────

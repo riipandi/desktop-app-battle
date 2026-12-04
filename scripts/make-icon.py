@@ -73,6 +73,22 @@ class Canvas:
                 px[i + 3] = a + px[i + 3] * k
 
 
+def _erase(self, bbox, coverage):
+    """Make pixels transparent in proportion to coverage(x, y)."""
+    x0, y0 = max(0, int(bbox[0])), max(0, int(bbox[1]))
+    x1, y1 = min(self.w, int(math.ceil(bbox[2]))), min(self.h, int(math.ceil(bbox[3])))
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            k = 1 - coverage(x + 0.5, y + 0.5)
+            if k < 1:
+                i = (y * self.w + x) * 4
+                for j in range(4):
+                    self.px[i + j] *= k
+
+
+Canvas.erase = _erase
+
+
 # ─── Shapes ──────────────────────────────────────────────────────────────────
 
 
@@ -240,7 +256,103 @@ def main():
     for scale, name in ((1, "background.png"), (2, "background@2x.png")):
         bg = render_dmg(scale)
         write_png(f"{root}/dmg/{name}", bg.w, bg.h, bg.px)
+    render_tray_set(f"{root}/tray")
     return 0
+
+
+# ─── Tray icons ──────────────────────────────────────────────────────────────
+#
+# Drawn per target size (not downscaled from the app icon) so edges land on pixel
+# boundaries. Geometry is defined on an 18-unit grid (macOS menu bar: 18 pt).
+#
+#   macOS:   black glyph + alpha, used as a template image (the system tints it for light,
+#            dark, highlighted, and inactive menu bars). 18 px @1x, 36 px @2x.
+#   Windows/Linux: full-color glyph on transparent background at 16, 20, 24, 32, 48 px,
+#            plus .ico files that embed the PNGs.
+#
+# Variants: "idle" (three bars) and "busy" (third bar shorter, plus a status dot), used for
+# the dynamic tray icon update while a DB write or fetch runs.
+
+TRAY_HEIGHTS = (8.5, 13.0, 10.5)  # bar heights in units (18-unit grid)
+TRAY_COLORS = ["#FF7A45", "#22C08F", "#4C7DFF"]
+TRAY_DOT_COLOR = "#FF3B30"
+
+
+def px(v):
+    """Round half up (Python's round() is banker's rounding)."""
+    return math.floor(v + 0.5)
+
+
+def render_tray(size, variant, template):
+    u = size / 18.0  # pixels per unit
+    c = Canvas(size, size)
+    # Integer pixel layout so all three bars get the same width at every size.
+    bar_w = max(2, px(3.0 * u))
+    gap = max(1, px(2.0 * u))
+    total = 3 * bar_w + 2 * gap
+    left = (size - total) // 2
+    base = px(15.5 * u)
+    heights = list(TRAY_HEIGHTS)
+    radius = max(0.6, 0.9 * u)
+    for i, (h, color) in enumerate(zip(heights, TRAY_COLORS)):
+        x0 = left + i * (bar_w + gap)
+        x1 = x0 + bar_w
+        y0 = base - max(2, px(h * u))
+        cx, cy, hw, hh = (x0 + x1) / 2, (y0 + base) / 2, bar_w / 2, (base - y0) / 2
+        r = min(radius, hw)
+        fill = (0.0, 0.0, 0.0, 1.0) if template else (*hexc(color), 1.0)
+        c.paint((x0 - 1, y0 - 1, x1 + 1, base + 1),
+                lambda x, y, cx=cx, cy=cy, hw=hw, hh=hh, r=r:
+                aa(sd_round_rect(x, y, cx, cy, hw, hh, r)),
+                lambda x, y, fill=fill: fill)
+    if variant == "busy":
+        # Status badge in the top-right corner, with a transparent ring cut out of the bars
+        # underneath so it stays legible at 16 px and in template rendering.
+        dr = max(1.6, 2.6 * u)
+        ring = max(1.2, 1.6 * u)
+        dcx, dcy = size - dr - 0.2 * u, dr + 0.2 * u
+        bbox = (dcx - dr - ring - 1, dcy - dr - ring - 1, dcx + dr + ring + 1, dcy + dr + ring + 1)
+        c.erase(bbox, lambda x, y: aa(math.hypot(x - dcx, y - dcy) - dr - ring))
+        fill = (0.0, 0.0, 0.0, 1.0) if template else (*hexc(TRAY_DOT_COLOR), 1.0)
+        c.paint(bbox, lambda x, y: aa(math.hypot(x - dcx, y - dcy) - dr),
+                lambda x, y, fill=fill: fill)
+    return c
+
+
+def png_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def write_ico(path, png_paths):
+    """ICO container with embedded PNG images (supported since Windows Vista)."""
+    images = [png_bytes(p) for p in png_paths]
+    header = struct.pack("<HHH", 0, 1, len(images))
+    offset = 6 + 16 * len(images)
+    entries, data = b"", b""
+    for blob in images:
+        w, h = struct.unpack(">II", blob[16:24])
+        entries += struct.pack("<BBBBHHII", w % 256, h % 256, 0, 0, 1, 32, len(blob), offset)
+        offset += len(blob)
+        data += blob
+    with open(path, "wb") as f:
+        f.write(header + entries + data)
+
+
+def render_tray_set(out):
+    for variant, mac_name in (("idle", "trayTemplate"), ("busy", "trayBusyTemplate")):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            img = render_tray(18 * scale, variant, template=True)
+            write_png(f"{out}/macos/{mac_name}{suffix}.png", img.w, img.h, img.px)
+        paths = []
+        for size in (16, 20, 24, 32, 48):
+            img = render_tray(size, variant, template=False)
+            name = "tray" if variant == "idle" else "tray-busy"
+            p = f"{out}/color/{name}-{size}.png"
+            write_png(p, size, size, img.px)
+            paths.append(p)
+        write_ico(f"{out}/{'tray' if variant == 'idle' else 'tray-busy'}.ico",
+                  [p for p in paths if not p.endswith("-20.png")])
 
 
 if __name__ == "__main__":
