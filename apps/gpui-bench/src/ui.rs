@@ -289,6 +289,9 @@ pub struct MainView {
     pub(crate) settings_page: Option<Entity<crate::routes::SettingsView>>,
     pub(crate) item: Option<ItemPage>,
     pub(crate) item_task: Option<Task<()>>,
+    pub(crate) import_task: Option<Task<()>>,
+    /// Row and position of the last left press on a grid row (a drag out starts from it).
+    pub(crate) drag_from: Option<(usize, Point<Pixels>)>,
     /// The 5,000-node tree shown instead of the page (`layout-stress`).
     pub(crate) stress: Option<crate::layout_demo::Stress>,
     /// A panic on a background thread: shown as a banner (`crash.rs`).
@@ -375,6 +378,8 @@ impl MainView {
             settings_page: None,
             item: None,
             item_task: None,
+            import_task: None,
+            drag_from: None,
             stress: None,
             crash: None,
             crash_signal: None,
@@ -825,7 +830,7 @@ impl MainView {
         self.selected.and_then(|ix| self.row_at(ix))
     }
 
-    fn copy_row(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn copy_row(&mut self, cx: &mut Context<Self>) {
         if let Some(row) = self.selected_row() {
             cx.write_to_clipboard(ClipboardItem::new_string(row.tab_separated()));
             self.status = "Copied row".into();
@@ -833,7 +838,7 @@ impl MainView {
         }
     }
 
-    fn copy_name(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn copy_name(&mut self, cx: &mut Context<Self>) {
         if let Some(name) = self.selected_row().map(|row| row.name.to_string()) {
             cx.write_to_clipboard(ClipboardItem::new_string(name));
             self.status = "Copied name".into();
@@ -841,7 +846,7 @@ impl MainView {
         }
     }
 
-    fn copy_json(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn copy_json(&mut self, cx: &mut Context<Self>) {
         if let Some(json) = self.selected_row().map(Row::json) {
             cx.write_to_clipboard(ClipboardItem::new_string(json));
             self.status = "Copied row as JSON".into();
@@ -850,7 +855,7 @@ impl MainView {
     }
 
     /// Removes the row from the grid in memory only; the database is not touched.
-    fn delete_row(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn delete_row(&mut self, cx: &mut Context<Self>) {
         if let Some(ix) = self.selected.filter(|ix| *ix < self.row_count()) {
             self.remove_row(ix);
             self.selected = (self.row_count() > 0).then(|| ix.min(self.row_count() - 1));
@@ -1385,6 +1390,17 @@ impl MainView {
                     .border_2()
                     .border_color(theme.background)
                     .focus(move |style| style.border_color(theme.accent))
+                    // A JSON file dragged over the list shows the same frame; dropping imports it.
+                    .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| {
+                        style.border_color(theme.accent)
+                    })
+                    .on_drop(
+                        cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                            if let Some(path) = paths.paths().first() {
+                                this.import_file(path.clone(), window, cx);
+                            }
+                        }),
+                    )
                     .on_action(cx.listener(|this, _: &actions::SelectNext, _, cx| {
                         this.move_selection(1, cx)
                     }))
@@ -1470,15 +1486,19 @@ impl MainView {
                 }),
             )
             .on_mouse_move(
-                cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
                     if this.drag_resize(event, zoom) {
                         cx.notify();
                     }
+                    this.maybe_drag_row(event, window, cx);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.resizing = None),
+                cx.listener(|this, _, _, _| {
+                    this.resizing = None;
+                    this.drag_from = None;
+                }),
             )
             .flex()
             .flex_col()

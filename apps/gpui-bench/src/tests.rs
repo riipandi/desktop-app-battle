@@ -934,3 +934,141 @@ fn ui_tab_visits_every_control_once_and_shift_tab_goes_back(cx: &mut TestAppCont
     backward.reverse();
     assert_eq!(backward[..], forward[1..], "Shift+Tab retraces the order");
 }
+
+fn clipboard_text(visual: &mut VisualTestContext) -> Option<String> {
+    visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+}
+
+/// Copy a row as text (Cmd+C on the list) and as JSON (the context menu's action).
+#[gpui::test]
+fn ui_copy_puts_the_row_on_the_clipboard_as_text_and_as_json(cx: &mut TestAppContext) {
+    let (main, visual) = open_main_with_rows(cx, "clipboard", 20);
+    visual.simulate_click(layout::grid_row(2), Modifiers::none());
+    visual.simulate_keystrokes("cmd-c");
+    let (tabbed, json) = main
+        .read_with(visual, |view, _| {
+            let row = view.row_at(2).expect("row");
+            (row.tab_separated(), row.json())
+        })
+        .expect("read");
+    assert_eq!(clipboard_text(visual), Some(tabbed.clone()));
+    assert_eq!(tabbed.split('\t').count(), 5);
+    main.update(visual, |view, _, cx| view.copy_json(cx))
+        .expect("copy json");
+    let copied = clipboard_text(visual).expect("json on the clipboard");
+    assert_eq!(copied, json);
+    let value: serde_json::Value = serde_json::from_str(&copied).expect("valid JSON");
+    assert_eq!(value["id"], 3);
+}
+
+#[test]
+fn rows_round_trip_through_json_and_bad_input_is_explained() {
+    let rows = db::rows_from_json(
+        "\u{feff}[{\"id\":7,\"name\":\"a-7\",\"category\":\"books\",\"price\":1.5,\"created_at\":\"2024-01-02 03:04:05\"}]",
+    )
+    .expect("rows");
+    assert_eq!((rows[0].id, rows[0].price), (7, 1.5));
+    let text = db::rows_to_json(rows.iter());
+    let again = db::rows_from_json(&text).expect("round trip");
+    assert_eq!(again[0].json(), rows[0].json());
+    // One object is accepted like a list of one.
+    assert_eq!(
+        db::rows_from_json("{\"id\":1,\"name\":\"n\",\"category\":\"c\",\"price\":2}")
+            .expect("object")
+            .len(),
+        1
+    );
+    assert!(db::rows_from_json("{\"id\":1").unwrap_err().contains("EOF"));
+    assert_eq!(
+        db::rows_from_json("[{\"id\":1,\"name\":\"n\",\"price\":2}]").unwrap_err(),
+        "item 1 has no valid \"category\""
+    );
+    assert!(db::rows_from_json("42").is_err());
+}
+
+/// Importing a JSON file (what dropping it on the list and File > Import run) appends its rows
+/// off the UI thread; another file type is refused with a message.
+#[gpui::test]
+fn ui_importing_a_json_file_appends_its_rows(cx: &mut TestAppContext) {
+    let (main, visual) = open_main_with_rows(cx, "import", 10);
+    let dir = std::env::temp_dir().join(format!("gpui-bench-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let file = dir.join("rows.json");
+    std::fs::write(
+        &file,
+        "[{\"id\":901,\"name\":\"imported-1\",\"category\":\"c\",\"price\":1},\
+          {\"id\":902,\"name\":\"imported-2\",\"category\":\"c\",\"price\":2}]",
+    )
+    .expect("write");
+    main.update(visual, |view, window, cx| {
+        view.import_file(file.clone(), window, cx)
+    })
+    .expect("import");
+    visual.run_until_parked();
+    let (count, status) = main
+        .read_with(visual, |view, _| {
+            (view.row_count(), view.status.to_string())
+        })
+        .expect("read");
+    assert_eq!(count, 12);
+    assert!(status.starts_with("2 rows imported from"), "{status}");
+    let text = dir.join("notes.txt");
+    std::fs::write(&text, "x").expect("write");
+    main.update(visual, |view, window, cx| {
+        view.import_file(text.clone(), window, cx)
+    })
+    .expect("import");
+    visual.run_until_parked();
+    let (count, status) = main
+        .read_with(visual, |view, _| {
+            (view.row_count(), view.status.to_string())
+        })
+        .expect("read");
+    assert_eq!(count, 12);
+    assert!(status.contains("not a JSON file"), "{status}");
+}
+
+#[test]
+fn a_dragged_row_becomes_a_json_file_with_a_safe_name() {
+    let row = db::format_row(5, "bravo/../x 5", "books", 3.25, "2024-01-01 00:00:00");
+    let path = crate::transfer::write_drag_file(&row).expect("file");
+    assert_eq!(path.file_name().unwrap(), "bravo____x_5.json");
+    let back = db::rows_from_json(&std::fs::read_to_string(&path).expect("read")).expect("rows");
+    assert_eq!(back[0].json(), row.json());
+}
+
+/// Cmd+V in the editor: text is inserted, an image is shown above the editor (not saved).
+#[gpui::test]
+fn ui_editor_shows_a_pasted_image_and_still_pastes_text(cx: &mut TestAppContext) {
+    use crate::editor::Kind;
+    let (window, visual) = open_editor_view(cx, Kind::Plain, "");
+    visual.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("hello".into())));
+    visual.simulate_keystrokes("cmd-v");
+    assert_eq!(editor_text(window, visual), "hello");
+    assert!(
+        window
+            .read_with(visual, |view, _| view.pasted_image().is_none())
+            .expect("read")
+    );
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![0x89, b'P', b'N', b'G']);
+    visual.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image)));
+    visual.simulate_keystrokes("cmd-v");
+    assert_eq!(
+        editor_text(window, visual),
+        "hello",
+        "an image adds no text"
+    );
+    let pasted = window
+        .read_with(visual, |view, _| view.pasted_image())
+        .expect("read")
+        .expect("the image is kept");
+    assert_eq!(pasted.bytes(), image.bytes());
+    window
+        .update(visual, |view, _, cx| view.clear_pasted_image(cx))
+        .expect("clear");
+    assert!(
+        window
+            .read_with(visual, |view, _| view.pasted_image().is_none())
+            .expect("read")
+    );
+}

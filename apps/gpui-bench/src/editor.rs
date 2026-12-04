@@ -11,15 +11,15 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity,
+    AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, Focusable, FontWeight, HighlightStyle, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollStrategy, SharedString, StyledText,
-    TextRun, UTF16Selection, UnderlineStyle, UniformListScrollHandle, Window, actions, canvas, div,
-    font, point, prelude::*, px, uniform_list,
+    MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString,
+    StyledText, TextRun, UTF16Selection, UnderlineStyle, UniformListScrollHandle, Window, actions,
+    canvas, div, font, img, point, prelude::*, px, uniform_list,
 };
 
 use crate::actions::{Redo, Undo};
@@ -172,11 +172,22 @@ pub struct EditorView {
     selecting: bool,
     mono: SharedString,
     error: Option<String>,
+    /// An image pasted from the clipboard: shown above the editor, never written anywhere.
+    pasted: Option<Arc<gpui::Image>>,
     /// When the buffer (and for code the first screen of colors) was ready.
     pub opened_at: Instant,
 }
 
 impl EditorView {
+    pub fn pasted_image(&self) -> Option<Arc<gpui::Image>> {
+        self.pasted.clone()
+    }
+
+    pub fn clear_pasted_image(&mut self, cx: &mut Context<Self>) {
+        self.pasted = None;
+        cx.notify();
+    }
+
     /// Reads the fixture of `kind` and builds the buffer. A file that cannot be read gives an
     /// empty buffer and an error the view shows.
     pub fn open(kind: Kind, cx: &mut Context<Self>) -> Self {
@@ -219,6 +230,7 @@ impl EditorView {
             selecting: false,
             mono: cx.global::<Fonts>().mono.clone(),
             error,
+            pasted: None,
             opened_at: Instant::now(),
         }
     }
@@ -888,8 +900,17 @@ impl Render for EditorView {
                 }
             }))
             .on_action(cx.listener(|this, _: &Paste, _, cx| {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let Some(item) = cx.read_from_clipboard() else {
+                    return;
+                };
+                if let Some(text) = item.text() {
                     this.insert(&text.replace("\r\n", "\n"), cx);
+                } else if let Some(image) = item.entries().iter().find_map(|entry| match entry {
+                    ClipboardEntry::Image(image) => Some(image.clone()),
+                    _ => None,
+                }) {
+                    this.pasted = Some(Arc::new(image));
+                    cx.notify();
                 }
             }))
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo_edit(cx)))
@@ -979,6 +1000,9 @@ impl Render for EditorPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let current = self.current();
+        let pasted = current
+            .as_ref()
+            .and_then(|editor| Some((editor.read(cx).pasted_image()?, editor.clone())));
         let status = current.as_ref().map(|editor| {
             let editor = editor.read(cx);
             let cursor = editor.cursor();
@@ -1024,6 +1048,51 @@ impl Render for EditorPanel {
                         },
                     )),
             )
+            .children(pasted.map(|(image, editor)| {
+                let label = format!(
+                    "{:?} \u{b7} {} KB \u{b7} Shown here, not saved",
+                    image.format(),
+                    image.bytes().len().div_ceil(1024)
+                )
+                .to_uppercase();
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(theme.spacing_md))
+                    .p(px(theme.spacing_sm))
+                    .rounded(px(theme.radius_md))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .child(
+                        img(image)
+                            .w(px(96.0))
+                            .h(px(72.0))
+                            .rounded(px(theme.radius_md))
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .child(div().font_weight(FontWeight::MEDIUM).child("Pasted image"))
+                            .child(
+                                div()
+                                    .text_size(px(theme.font_sm))
+                                    .text_color(theme.text_muted)
+                                    .child(label),
+                            ),
+                    )
+                    .child(
+                        button("pasted-clear", "Clear", 80.0, 3, theme).on_click(cx.listener(
+                            move |_, _, _, cx| {
+                                editor.update(cx, |editor, cx| editor.clear_pasted_image(cx))
+                            },
+                        )),
+                    )
+            }))
             .child(
                 div()
                     .flex_1()

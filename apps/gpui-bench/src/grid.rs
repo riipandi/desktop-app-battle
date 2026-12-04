@@ -330,6 +330,12 @@ impl MainView {
                 }),
             )
             .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                    this.press_row(ix, event.position)
+                }),
+            )
+            .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     this.selected = Some(ix);

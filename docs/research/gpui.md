@@ -1192,6 +1192,38 @@ Verified by two headless tests (`ui_search_box_accepts_composition_arabic_and_em
   and candidate window position (`bounds_for_range`) were not looked at. Caret movement is logical,
   not visual, inside the right-to-left run. Shaping time was not measured.
 
+## Clipboard and drag and drop
+
+Verdict: **text, images and file drops are built in; dragging a file out needs platform code
+(KI-077)**. Verified by 5 headless tests and by a real drag on the running app.
+
+- Copy a row: Cmd+C on the list writes the tab-separated row; the context menu's `Copy as JSON`
+  writes `Row::json`. Both use `cx.write_to_clipboard(ClipboardItem::new_string(..))`. Test
+  `ui_copy_puts_the_row_on_the_clipboard_as_text_and_as_json` reads them back.
+- Paste an image: in the editor, Cmd+V inserts text when the clipboard has a string and otherwise
+  looks for a `ClipboardEntry::Image`. The image is kept in the editor view and shown above the
+  text in a strip (`Pasted image`, format and size, `Shown here, not saved`, a `Clear` button) with
+  `img(Arc<Image>)`; nothing is written to disk. Test:
+  `ui_editor_shows_a_pasted_image_and_still_pastes_text`. A real image from the system clipboard
+  was not pasted by hand.
+- Drop a `.json` file on the list: `on_drop::<ExternalPaths>` on the list, with `drag_over` for the
+  accent frame while a file hovers. `MainView::import_file` reads and parses on the background
+  executor (`db::rows_from_json`, which takes a JSON array of the objects Export writes, or one
+  object) and appends the rows; the status bar says `2 rows imported from “rows.json” · The list
+  now has 100,002 rows`, or `Could not import “x.txt”: it is not a JSON file.` File > Import uses
+  the same function (see Dialogs). Tests call `import_file`, because `ExternalPaths` has a private
+  constructor and a drop event cannot be built outside GPUI.
+- Drag a row out as a file: GPUI 0.2.2 has `on_drag` for in-app drags only. The app presses on a
+  row, and after 6 px of movement with the left button down it writes `<name>.json` to a temp
+  folder and calls `beginDraggingSessionWithItems:event:source:` on the content view through
+  `objc2` (`platform::drag_file`: an `NSURL` pasteboard writer, the Finder icon as the drag image,
+  and a small `NSObject` subclass registered at run time as `NSDraggingSource`). Git `main` has
+  `start_external_drag` for this.
+- Checked on the running app with synthetic mouse events (a small Swift tool posting `CGEvent`
+  press, drag and release): the file icon followed the pointer, and releasing over the list
+  imported the dragged row's file (`1 rows imported from “charlie-000002.json”`), so both
+  directions work end to end. Dropping on Finder or the Desktop was not tried.
+
 ## Next steps (batch B, not done)
 
 Items 5 (images window and the `images` scenario), 6 (accessibility, IME gaps beyond the editor
@@ -1251,6 +1283,7 @@ stopwatch was used.
 | Layout demo, stress tree, resize                                       | No way to time layout from the app: frame times hide it at 60 Hz. A wrapper `Element` between `request_layout` and `prepaint` works because layout is computed in between. `grid_cols` takes a count only.                                                                                                                               | About 1 hour including the scenarios.                                                                                                                                                                                |
 | Images window and `images` scenario                                    | `Image::to_image_data` needs an `SvgRenderer`, a type 0.2.2 does not export, so a helper with that parameter does not compile; `on_next_frame` callbacks never run in the test platform, so a test that waited for a presented frame hung at `Decoding`.                                                                                 | A closure captures the renderer; the done state no longer waits for a frame. About 1.5 hours including the screenshots.                                                                                              |
 | Accessibility, IME, Fonts mixed-script line                            | The AX tree was empty to every query (only the traffic lights and an empty group), so there was nothing to label; `simulate_keystrokes("tab")` did nothing in a test because `cx.active_window()` is `None` in the headless app, so the global Tab handler never ran.                                                                    | Recorded the gap; the test calls `focus_next` directly. About 1 hour.                                                                                                                                                |
+| Clipboard, drag and drop                                               | Wrote `add_method` with a typed `fn` pointer for the drag source: `implementation of `MethodImplementation` is not general enough`; `fn(_, _, _, _) -> _` casts fixed it. `ExternalPaths` cannot be constructed, so no test can drop a file.                                                                                             | Real drag with a Swift `CGEvent` tool instead. About 2 hours.                                                                                                                                                        |
 
 Scores and proxies (to be finalized with the other apps):
 

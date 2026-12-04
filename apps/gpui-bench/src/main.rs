@@ -23,6 +23,7 @@ mod scenario;
 mod text_input;
 mod theme;
 mod theme_file;
+mod transfer;
 mod tray;
 mod ui;
 

@@ -11,13 +11,18 @@ mod mac {
     use objc2::runtime::{AnyClass, AnyObject};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    /// The `NSWindow` behind a GPUI window, via the raw AppKit view handle.
-    fn ns_window(window: &Window) -> Option<*mut AnyObject> {
+    /// The content `NSView` of a GPUI window, from the raw AppKit handle.
+    fn ns_view(window: &Window) -> Option<*mut AnyObject> {
         let handle = HasWindowHandle::window_handle(window).ok()?;
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
             return None;
         };
-        let view = handle.ns_view.as_ptr().cast::<AnyObject>();
+        Some(handle.ns_view.as_ptr().cast::<AnyObject>())
+    }
+
+    /// The `NSWindow` behind a GPUI window, via the raw AppKit view handle.
+    fn ns_window(window: &Window) -> Option<*mut AnyObject> {
+        let view = ns_view(window)?;
         // SAFETY: `view` is the live NSView of this window; `-window` returns its NSWindow.
         let ns_window: *mut AnyObject = unsafe { msg_send![view, window] };
         (!ns_window.is_null()).then_some(ns_window)
@@ -114,6 +119,135 @@ mod mac {
     unsafe impl objc2::Encode for NsPoint {
         const ENCODING: objc2::Encoding =
             objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+    }
+
+    /// A size and a rectangle as AppKit passes them (`NSSize`, `NSRect`).
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NsSize {
+        width: f64,
+        height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NsRect {
+        origin: NsPoint,
+        size: NsSize,
+    }
+
+    // SAFETY: layouts and encodings match `CGSize` and `CGRect`.
+    unsafe impl objc2::Encode for NsSize {
+        const ENCODING: objc2::Encoding =
+            objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+    }
+
+    unsafe impl objc2::Encode for NsRect {
+        const ENCODING: objc2::Encoding =
+            objc2::Encoding::Struct("CGRect", &[NsPoint::ENCODING, NsSize::ENCODING]);
+    }
+
+    /// `NSDragOperationCopy`: the only operation a dragged file offers.
+    extern "C-unwind" fn drag_operation_mask(
+        _this: &AnyObject,
+        _cmd: objc2::runtime::Sel,
+        _session: *mut AnyObject,
+        _context: isize,
+    ) -> usize {
+        1
+    }
+
+    /// The object that stands in as `NSDraggingSource` for every drag (one instance, never freed).
+    fn drag_source() -> Option<*mut AnyObject> {
+        use objc2::rc::Retained;
+        use objc2::runtime::ClassBuilder;
+        use std::sync::OnceLock;
+        static SOURCE: OnceLock<usize> = OnceLock::new();
+        let address = SOURCE.get_or_init(|| {
+            let Some(mut builder) = AnyClass::get(c"NSObject")
+                .and_then(|root| ClassBuilder::new(c"BattleDragSource", root))
+            else {
+                return 0;
+            };
+            // SAFETY: the signature matches `draggingSession:sourceOperationMaskForDraggingContext:`
+            // (an object, an integer, returning an unsigned integer).
+            unsafe {
+                builder.add_method(
+                    objc2::sel!(draggingSession:sourceOperationMaskForDraggingContext:),
+                    drag_operation_mask as extern "C-unwind" fn(_, _, _, _) -> _,
+                );
+            }
+            let class = builder.register();
+            // SAFETY: `new` on a registered NSObject subclass.
+            let source: Retained<AnyObject> = unsafe { msg_send![class, new] };
+            Retained::into_raw(source) as usize
+        });
+        (*address != 0).then_some(*address as *mut AnyObject)
+    }
+
+    /// Starts dragging the file at `path` out of the window (`beginDraggingSessionWithItems:`),
+    /// with its Finder icon under the pointer at `(x, y_from_top)`. Call from a mouse event
+    /// handler: AppKit needs the current mouse event to start the session.
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn drag_file(window: &Window, path: &str, x: f64, y_from_top: f64) -> bool {
+        use objc2::rc::Retained;
+        use std::ffi::CString;
+        let Some(view) = ns_view(window) else {
+            return false;
+        };
+        let (Some(application), Some(string), Some(url), Some(item), Some(workspace), Some(array)) = (
+            AnyClass::get(c"NSApplication"),
+            AnyClass::get(c"NSString"),
+            AnyClass::get(c"NSURL"),
+            AnyClass::get(c"NSDraggingItem"),
+            AnyClass::get(c"NSWorkspace"),
+            AnyClass::get(c"NSArray"),
+        ) else {
+            return false;
+        };
+        let (Ok(path), Some(source)) = (CString::new(path), drag_source()) else {
+            return false;
+        };
+        // SAFETY: AppKit calls on the main thread from a mouse handler with valid receivers;
+        // every returned object is checked for null before it is used.
+        unsafe {
+            let shared: *mut AnyObject = msg_send![application, sharedApplication];
+            let event: *mut AnyObject = msg_send![shared, currentEvent];
+            if event.is_null() {
+                return false;
+            }
+            let path: *mut AnyObject = msg_send![string, stringWithUTF8String: path.as_ptr()];
+            let url: *mut AnyObject = msg_send![url, fileURLWithPath: path];
+            if path.is_null() || url.is_null() {
+                return false;
+            }
+            let item: Retained<AnyObject> =
+                msg_send![msg_send![item, alloc], initWithPasteboardWriter: url];
+            let workspace: *mut AnyObject = msg_send![workspace, sharedWorkspace];
+            let icon: *mut AnyObject = msg_send![workspace, iconForFile: path];
+            let flipped: bool = msg_send![view, isFlipped];
+            let bounds: NsRect = msg_send![view, bounds];
+            let y = if flipped {
+                y_from_top
+            } else {
+                bounds.size.height - y_from_top
+            };
+            let frame = NsRect {
+                origin: NsPoint {
+                    x: x - 16.0,
+                    y: y - 16.0,
+                },
+                size: NsSize {
+                    width: 32.0,
+                    height: 32.0,
+                },
+            };
+            let _: () = msg_send![&*item, setDraggingFrame: frame, contents: icon];
+            let items: *mut AnyObject = msg_send![array, arrayWithObject: &*item];
+            let session: *mut AnyObject =
+                msg_send![view, beginDraggingSessionWithItems: items, event: event, source: source];
+            !session.is_null()
+        }
     }
 
     /// Posts a left mouse down and up to the application's event queue, at `(x, y)` in window
@@ -429,6 +563,29 @@ pub fn increase_contrast() -> bool {
     }
     #[cfg(any(not(target_os = "macos"), test))]
     {
+        false
+    }
+}
+
+/// Drags the file at `path` out of the window (macOS only; false elsewhere or when AppKit
+/// refused). `position` is the pointer in window coordinates.
+pub fn drag_file(
+    window: &Window,
+    path: &std::path::Path,
+    position: gpui::Point<gpui::Pixels>,
+) -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac::drag_file(
+            window,
+            &path.to_string_lossy(),
+            f64::from(f32::from(position.x)),
+            f64::from(f32::from(position.y)),
+        )
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        let _ = (window, path, position);
         false
     }
 }

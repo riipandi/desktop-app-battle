@@ -19,7 +19,7 @@ pub const INSERT_ROWS: usize = 10_000;
 
 /// One grid row. Typed values, so the grid can sort on them; the cells are formatted when a row
 /// is drawn.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Row {
     pub id: i64,
     pub name: SharedString,
@@ -55,6 +55,46 @@ impl Row {
         })
         .to_string()
     }
+}
+
+/// Rows as a JSON array of the objects `Row::json` writes (the Export format). A single object
+/// is accepted too. Fields: `id` (integer), `name`, `category`, `price` (number), and
+/// `created_at` (text, may be missing).
+pub fn rows_from_json(text: &str) -> Result<Vec<Row>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    let items = match value {
+        serde_json::Value::Array(items) => items,
+        object @ serde_json::Value::Object(_) => vec![object],
+        _ => return Err("expected a list of items".into()),
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let missing = |field: &str| format!("item {} has no valid \"{field}\"", index + 1);
+            let text = |field: &str| item.get(field).and_then(|v| v.as_str());
+            Ok(format_row(
+                item.get("id")
+                    .and_then(|v| v.as_i64())
+                    .ok_or_else(|| missing("id"))?,
+                text("name").ok_or_else(|| missing("name"))?,
+                text("category").ok_or_else(|| missing("category"))?,
+                item.get("price")
+                    .and_then(|v| v.as_f64())
+                    .ok_or_else(|| missing("price"))?,
+                text("created_at").unwrap_or(""),
+            ))
+        })
+        .collect()
+}
+
+/// The Export format: a pretty-printed JSON array of `Row::json` objects.
+pub fn rows_to_json<'a>(rows: impl Iterator<Item = &'a Row>) -> String {
+    let items: Vec<serde_json::Value> = rows
+        .map(|row| serde_json::from_str(&row.json()).unwrap_or_default())
+        .collect();
+    serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".into())
 }
 
 pub enum QueryMessage {
