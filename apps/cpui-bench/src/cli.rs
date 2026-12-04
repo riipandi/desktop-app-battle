@@ -29,6 +29,7 @@ pub enum Scenario {
     InputLatency,
     LayoutStress,
     Resize,
+    Images,
 }
 
 impl Scenario {
@@ -56,6 +57,7 @@ impl Scenario {
             "input-latency" => Scenario::InputLatency,
             "layout-stress" => Scenario::LayoutStress,
             "resize" => Scenario::Resize,
+            "images" => Scenario::Images,
             _ => return None,
         })
     }
@@ -84,6 +86,7 @@ impl Scenario {
             Scenario::InputLatency => "input-latency",
             Scenario::LayoutStress => "layout-stress",
             Scenario::Resize => "resize",
+            Scenario::Images => "images",
         }
     }
 }
@@ -104,6 +107,7 @@ pub enum State {
     Editor,
     Layout,
     LayoutRtl,
+    Images,
 }
 
 impl State {
@@ -122,6 +126,7 @@ impl State {
             "editor" => State::Editor,
             "layout" => State::Layout,
             "layout-rtl" => State::LayoutRtl,
+            "images" => State::Images,
             _ => return None,
         })
     }
@@ -146,6 +151,8 @@ pub struct Config {
     pub theme_file: Option<PathBuf>,
     /// Directory with `plain.txt` and `sample.rs` (default: `results/tmp/editor`).
     pub editor_dir: Option<PathBuf>,
+    /// Directory with the `thumb_*.png` files (default: `results/tmp/images`).
+    pub images_dir: Option<PathBuf>,
     pub http_base: String,
     pub update_url: Option<String>,
     /// Base64 minisign public key (the content of the `.pub` file, base64 encoded), as
@@ -178,6 +185,7 @@ impl Default for Config {
             route: None,
             theme_file: None,
             editor_dir: None,
+            images_dir: None,
             http_base: DEFAULT_HTTP_BASE.to_string(),
             update_url: None,
             update_pubkey: None,
@@ -205,6 +213,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--tray-only" => config.tray_only = true,
             "--keymap" => config.keymap = Some(PathBuf::from(need(value)?)),
             "--editor-dir" => config.editor_dir = Some(PathBuf::from(need(value)?)),
+            "--images-dir" => config.images_dir = Some(PathBuf::from(need(value)?)),
             "--theme-file" => config.theme_file = Some(PathBuf::from(need(value)?)),
             "--route" => {
                 let path = need(value)?;
@@ -317,6 +326,7 @@ mod tests {
             "input-latency",
             "layout-stress",
             "resize",
+            "images",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

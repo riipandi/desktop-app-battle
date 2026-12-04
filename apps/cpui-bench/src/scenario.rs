@@ -18,6 +18,7 @@ use crate::cli::{Scenario, State};
 use crate::cmd::Cmd;
 use crate::editor_ui::{self, Probe, Tab};
 use crate::grid;
+use crate::images;
 use crate::metrics::{self, ms};
 use crate::router::Route;
 use crate::theme::{self, ThemeChoice};
@@ -264,6 +265,17 @@ impl Bench {
                             self.apply_cmd(Cmd::ShowLayout, ui);
                         }
                     } else {
+                        goto(self, 3);
+                    }
+                }
+                Some(State::Images) => {
+                    if !self.images_seen {
+                        if age >= Duration::from_millis(50) {
+                            self.apply_cmd(Cmd::ShowImages, ui);
+                        }
+                    } else if self.images.state == images::State::Done
+                        && self.images.first_visible.is_some()
+                    {
                         goto(self, 3);
                     }
                 }
@@ -1263,6 +1275,51 @@ impl Bench {
                 }
             }
 
+            // images: decode the 1,000 thumbnails in the main window, then scroll the grid.
+            (Scenario::Images, 0) if settled => {
+                let rss = metrics::rss_bytes();
+                self.run().rss_before = rss;
+                self.images.in_main = true;
+                self.images.start(ui.waker());
+                self.run().goto(1);
+            }
+            (Scenario::Images, 1) => {
+                if self.images.state == images::State::Empty {
+                    fail("no thumbnails: run scripts/image-fixtures.sh");
+                }
+                if self.images.state == images::State::Done
+                    && self.images.first_visible.is_some()
+                    && run_stage_age(&self.scenario) >= SETTLE
+                {
+                    // Read before the scroll, a second after the last decode.
+                    let rss_after = metrics::rss_bytes();
+                    let fields = self.images_fields(rss_after);
+                    self.run().extra_pending = Some(fields);
+                    self.begin_window();
+                    self.run().mark = Some(now);
+                    self.run().goto(2);
+                }
+            }
+            (Scenario::Images, 2) => {
+                let started = self.run().mark.unwrap_or(now);
+                let elapsed = now.duration_since(started).as_secs_f64();
+                let rows = self.images.row_count().max(1);
+                self.images.scroll_to = Some((elapsed * images::ROWS_PER_SECOND) as usize % rows);
+                if elapsed >= self.cfg.duration {
+                    let mut extra = self.run().extra_pending.take().unwrap_or_default();
+                    extra.insert("rows_per_s".into(), json!(images::ROWS_PER_SECOND));
+                    extra.insert("duration_s".into(), json!(self.cfg.duration));
+                    self.run().notes.push(
+                        "256x256 PNGs decoded with cpui's Bitmap::from_png on cores-minus-one \
+                         threads and kept as RGBA bitmaps; the grid is a virtual list of grid \
+                         rows scrolled by scroll_to_row at rows_per_s; rss_after_bytes is read \
+                         1 s after the last decode, before the scroll"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
             // input-latency: 100 clicks on grid rows, then 100 keystrokes in the search box.
             (Scenario::InputLatency, 0) if settled => {
                 self.start_query(None);
@@ -1727,6 +1784,34 @@ struct QueryTimes {
     done_ms: f64,
     visible_ms: f64,
     all_visible_ms: f64,
+}
+
+impl Bench {
+    /// The fields of `images` known when the scroll starts.
+    fn images_fields(&self, rss_after: Option<u64>) -> Map<String, Value> {
+        let images = &self.images;
+        let since = |at: Option<Instant>| {
+            images
+                .started
+                .zip(at)
+                .map(|(start, at)| ms(at.saturating_duration_since(start)))
+        };
+        let mut extra = Map::new();
+        extra.insert("images".into(), json!(images.loaded));
+        extra.insert("failed".into(), json!(images.failed));
+        extra.insert("decode_done_ms".into(), json!(since(images.decoded_at)));
+        extra.insert(
+            "first_visible_ms".into(),
+            json!(since(images.first_visible)),
+        );
+        extra.insert("rss_before_bytes".into(), json!(self.run_ref_rss_before()));
+        extra.insert("rss_after_bytes".into(), json!(rss_after));
+        extra
+    }
+
+    fn run_ref_rss_before(&self) -> Option<u64> {
+        self.scenario.as_ref().and_then(|run| run.rss_before)
+    }
 }
 
 fn run_stage_age(run: &Option<Run>) -> Duration {

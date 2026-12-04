@@ -138,6 +138,7 @@ mod mac {
                 CheckMenuItem::with_id(MenuId::new("dark"), "Toggle Dark Mode", true, false, None);
             let fonts = item("fonts", "Show Fonts Window", keymap, None);
             let layout = item("layout", "Layout Demo", keymap, None);
+            let images = item("images", "Images", keymap, None);
             let hide_dock = CheckMenuItem::with_id(
                 MenuId::new("hide_dock"),
                 "Hide from Dock",
@@ -174,6 +175,7 @@ mod mac {
                     &dark,
                     &fonts,
                     &layout,
+                    &images,
                     &hide_dock,
                     &separator(),
                     &zoom_in,

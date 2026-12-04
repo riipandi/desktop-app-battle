@@ -653,6 +653,12 @@ fn line_spans(
 /// `results/tmp/editor`): `--editor-dir`, or the first `results/tmp/editor` found walking up
 /// from the working directory and from the executable.
 pub fn fixture_dir(given: Option<&Path>) -> Option<PathBuf> {
+    find_fixture(given, "editor", "sample.rs")
+}
+
+/// `results/tmp/<name>` (the folder a fixture script writes): `given`, or the first one that holds
+/// `marker`, walking up from the working directory and from the executable.
+pub fn find_fixture(given: Option<&Path>, name: &str, marker: &str) -> Option<PathBuf> {
     if let Some(dir) = given {
         return Some(dir.to_path_buf());
     }
@@ -665,8 +671,8 @@ pub fn fixture_dir(given: Option<&Path>) -> Option<PathBuf> {
     starts.into_iter().flatten().find_map(|start| {
         start
             .ancestors()
-            .map(|dir| dir.join("results/tmp/editor"))
-            .find(|dir| dir.join("sample.rs").is_file())
+            .map(|dir| dir.join("results/tmp").join(name))
+            .find(|dir| dir.join(marker).is_file())
     })
 }
 

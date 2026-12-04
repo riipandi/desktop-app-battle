@@ -778,6 +778,7 @@ dependencies = [
  "js-sys",
  "libc",
  "objc2 0.6.5",
+ "png",
  "sys-locale",
  "unicode-bidi",
  "unicode-segmentation",

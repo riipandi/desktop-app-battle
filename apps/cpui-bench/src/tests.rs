@@ -1164,3 +1164,96 @@ fn the_fonts_window_has_the_mixed_script_line() {
         );
     }
 }
+
+// ---- images --------------------------------------------------------------------------------
+
+/// `count` tiny PNGs named like the fixtures (`thumb_0000.png`, ...) in a fresh temporary folder.
+fn thumbnail_dir(name: &str, count: usize) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("cpui-bench-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for index in 0..count {
+        let file = std::fs::File::create(dir.join(format!("thumb_{index:04}.png"))).unwrap();
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 8, 8);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let pixels = [(index % 251) as u8, (index / 4 % 251) as u8, 90].repeat(64);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+    }
+    dir
+}
+
+#[test]
+fn thumbnails_are_listed_in_order_and_decoded_by_cpui() {
+    use crate::images::{decode_file, list_thumbnails};
+    let dir = thumbnail_dir("list", 12);
+    std::fs::write(dir.join("notes.txt"), "not an image").unwrap();
+    let files = list_thumbnails(&dir);
+    assert_eq!(files.len(), 12);
+    assert!(files[0].ends_with("thumb_0000.png") && files[11].ends_with("thumb_0011.png"));
+    assert_eq!(decode_file(&files[3]).unwrap().size(), (8, 8));
+    std::fs::write(dir.join("thumb_9999.png"), "broken").unwrap();
+    assert!(decode_file(&dir.join("thumb_9999.png")).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_images_window_decodes_in_the_background_and_scrolls_to_a_row() {
+    use crate::app::images_window;
+    use crate::images::State;
+    let dir = thumbnail_dir("window", 400);
+    let mut app = bench(None);
+    app.images = crate::images::ImagesState::new(Some(dir.clone()));
+    let mut harness = Harness::new(app);
+    harness
+        .ctx
+        .set_windows(images_window(), &[Window::MAIN, images_window()]);
+    harness.frame();
+    harness.wait_for("the thumbnails", |app| app.images.state == State::Done);
+    assert_eq!(harness.app.images.loaded, 400);
+    assert!(harness.app.images.decode_ms().is_some());
+    let status = harness
+        .ctx
+        .accessibility()
+        .nodes
+        .into_iter()
+        .map(|(_, node)| text_of(&node))
+        .find(|text| text.starts_with("400 thumbnails \u{b7} Decoded in "));
+    assert!(status.is_some(), "the status line reports the decode time");
+    // The first row is built; the last thumbnail is not, until the grid scrolls to its row.
+    let named = |harness: &Harness, name: &str| {
+        harness
+            .ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.role() == Role::Image && node.label() == Some(name))
+    };
+    assert!(named(&harness, "Thumbnail 1"));
+    assert!(!named(&harness, "Thumbnail 400"));
+    harness.app.images.scroll_to = Some(harness.app.images.row_count() - 1);
+    harness.frame();
+    harness.frame();
+    assert!(named(&harness, "Thumbnail 400"));
+    assert!(!named(&harness, "Thumbnail 1"), "the grid is virtual");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_images_window_explains_a_missing_folder() {
+    use crate::app::images_window;
+    use crate::images::State;
+    let mut app = bench(None);
+    app.images = crate::images::ImagesState::new(Some(std::env::temp_dir().join("cpui-no-thumbs")));
+    let mut harness = Harness::new(app);
+    harness
+        .ctx
+        .set_windows(images_window(), &[Window::MAIN, images_window()]);
+    harness.frame();
+    harness.wait_for("the empty state", |app| app.images.state == State::Empty);
+    assert!(harness.has_label("No thumbnails"));
+}

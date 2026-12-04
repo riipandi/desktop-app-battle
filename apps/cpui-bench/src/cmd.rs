@@ -46,6 +46,8 @@ pub enum Cmd {
     OpenEditor,
     /// View > Layout Demo.
     ShowLayout,
+    /// View > Images.
+    ShowImages,
 }
 
 impl Cmd {
@@ -73,6 +75,7 @@ impl Cmd {
             "about" => Cmd::About,
             "editor" => Cmd::OpenEditor,
             "layout" => Cmd::ShowLayout,
+            "images" => Cmd::ShowImages,
             other if ThemeChoice::from_id(other).is_some() => {
                 Cmd::Theme(ThemeChoice::from_id(other)?)
             }

@@ -1229,6 +1229,36 @@ check is open.**
 - **Locale text**: `Locale::ja()` etc. exist for framework strings; the app does not switch
   locales.
 
+## Images
+
+Verdict: **built in: `Bitmap::from_png`, `ui.image`, and a virtual list; no lazy or sized
+decode.** Window: View > Images (`images.rs`); the `images` scenario shows the same grid in the
+main window next to the sidebar.
+
+- **Decoding**: `Bitmap::from_png` (cpui's `png` cargo feature, turned on in `Cargo.toml`; it pulls
+  in no new crate, `png` was already in the tree for the tray icon). Output is always RGBA8, so a
+  256x256 thumbnail costs 256 KiB whatever the file holds. There is no decode-to-size and no
+  cache: 1,000 thumbnails are 250 MB of RGBA in memory and are uploaded and scaled to 96 px by the
+  CPU rasteriser on each draw.
+- **Background pattern**: `std::thread` plus `mpsc` plus `Waker::wake()`: one thread lists the
+  folder, then cores-minus-one workers pull the next index from an atomic counter and send each
+  decoded `Bitmap` (an `Arc` inside, so cheap to move). The UI thread stores them in `drain` and
+  the grid draws a gray square for a slot that is not decoded yet. Wake-ups come every 8
+  thumbnails to keep the redraws down.
+- **Grid**: `ui.list(rows).row_height(104)` with one row per line of thumbnails; the column count
+  comes from the window width. The list builds only the visible rows (checked headless: with 400
+  thumbnails "Thumbnail 400" is not in the accessibility tree until the grid scrolls to its row,
+  and "Thumbnail 1" leaves it again). Each image carries its alt text as accessible name.
+- **Scenario**: trigger is the first action after the 1 s settle; `decode_done_ms` is from the
+  start to the last worker result, `first_visible_ms` to the first presented frame that drew a
+  thumbnail; `rss_after_bytes` is read 1 s after the last decode. Smoke run on a loaded machine
+  (one run, `--duration=5`): 1,000 images in 67 ms (30 to 35 ms in the screenshot runs), first
+  frame with thumbnails 9.7 ms, RSS 135 MB before and 425 MB after, scroll at 20 grid rows/s with
+  p50 16.67 ms, p99 18.8 ms, no dropped frames, 35 % of a core. Not results; the tester
+  re-measures.
+- **Gaps**: none against the spec. Memory is the cost of keeping full-size RGBA (no resize on
+  decode); scrolling re-scales 256 px images on the CPU every frame.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1354,6 +1384,10 @@ Friction log, in the order it happened. Times are rough.
     check, without result (focus never reached the search box in that run); dropped.
 30. **AI-assistant fit, accessibility**: no wrong API guesses; `aria_label` and `TreeUpdate::focus`
     were found by reading `widget.rs` and `access.rs` before writing.
+31. **Images** (1.5 h). `Bitmap::from_png`, `ui.image` and `ui.list` were the whole API, and the
+    docs' doctests showed each. One compile error each for `IconName::Images` (it is `Image`) and
+    `theme.radius_md` (it is `radius`). Clippy asked for an iterator instead of an index loop.
+    The `png` feature on the cpui dependency is not on by default, which the crate docs do say.
 
 ## Next steps
 

@@ -19,6 +19,7 @@ use crate::fonts::{self, HELVETICA_NEUE, MENLO};
 use crate::grid;
 use crate::hotkey::Hotkey;
 use crate::http::{self, HttpHandle};
+use crate::images::{self, ImagesState};
 use crate::layout_ui;
 use crate::menu::{AppMenu, MenuState};
 use crate::metrics::{self, FrameRecorder};
@@ -91,6 +92,14 @@ pub fn layout_options() -> Options {
     Options::new("Layout Demo")
         .size(900, 680)
         .min_size(480, 360)
+}
+
+pub fn images_window() -> Window {
+    Window::named("images")
+}
+
+pub fn images_options() -> Options {
+    Options::new("Images").size(900, 640).min_size(480, 360)
 }
 
 /// What the latest presented frame of the main window was built from: when its first pass began,
@@ -362,6 +371,8 @@ pub struct Bench {
     cmd_rx: Receiver<Cmd>,
     pub router: Router,
     pub ed: EditorState,
+    pub images: ImagesState,
+    pub images_seen: bool,
     pub layout_rtl: bool,
     pub layout_seen: bool,
     /// The 5,000-node tree of `layout-stress` while it is shown, with its first leaf's number.
@@ -457,6 +468,7 @@ impl Bench {
         let (sort_tx, sort_rx) = channel();
         let start_route = cfg.route.unwrap_or(Route::Home);
         let editor_dir = cfg.editor_dir.clone();
+        let images_dir = cfg.images_dir.clone();
         Bench {
             cfg,
             started: false,
@@ -498,6 +510,8 @@ impl Bench {
             cmd_rx,
             router: Router::new(start_route),
             ed: EditorState::new(editor_dir),
+            images: ImagesState::new(images_dir),
+            images_seen: false,
             layout_rtl: false,
             layout_seen: false,
             stress: None,
@@ -1053,6 +1067,7 @@ impl Bench {
             }
             Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
             Cmd::ShowLayout => host.open(layout_window(), layout_options()),
+            Cmd::ShowImages => host.open(images_window(), images_options()),
             Cmd::OpenEditor => {
                 host.open(editor_window(), editor_options());
                 self.note_recent("Open Editor", command);
@@ -1127,6 +1142,7 @@ impl Bench {
         let now = Instant::now();
         self.drain_theme_file();
         self.ed.drain();
+        self.images.drain();
         if let Some(rx) = &self.db_rx {
             let messages: Vec<db::Msg> = rx.try_iter().collect();
             for message in messages {
@@ -1716,194 +1732,205 @@ impl Bench {
                     go_to = Some(shown);
                 }
                 ui.column().w(1).h_fill().bg(theme.border).children(|_| {});
-                ui.column().w_fill().h_fill().children(|ui| match current {
-                    Route::Home => {
-                        // Toolbar (44 px): database, network and windows, 8 px inside a group, 16 between.
-                        ui.row()
-                            .w_fill()
-                            .h(44)
-                            .px(16)
-                            .gap(16)
-                            .items_center()
-                            .children(|ui| {
-                                ui.row().gap(8).items_center().children(|ui| {
-                                    if ui.button("Load from Database").clicked() {
-                                        commands.push(Cmd::LoadDb);
-                                    }
-                                    if ui
-                                        .button("Insert 10,000 Rows")
-                                        .disabled(insert_busy)
-                                        .clicked()
-                                    {
-                                        commands.push(Cmd::InsertRows);
-                                    }
-                                });
-                                ui.row().gap(8).items_center().children(|ui| {
-                                    if ui.button("Fetch from Server").clicked() {
-                                        commands.push(Cmd::FetchHttp);
-                                    }
-                                    if ui.button("Fetch 100 Requests").clicked() {
-                                        commands.push(Cmd::FetchMany);
-                                    }
-                                });
-                                ui.row().gap(8).items_center().children(|ui| {
-                                    if ui
-                                        .button("Open Window")
-                                        .disabled(free_child.is_none())
-                                        .clicked()
-                                    {
-                                        commands.push(Cmd::OpenChild);
-                                    }
-                                    if ui.button("Check for Updates…").clicked() {
-                                        commands.push(Cmd::CheckUpdate);
-                                    }
-                                });
-                            });
-                        if let Some((message, action)) = banner {
-                            ui.row().w_fill().px(16).pb(8).children(|ui| {
-                                ui.row().w_fill().gap(12).items_center().children(|ui| {
-                                    ui.alert(message.as_str()).danger();
-                                    if ui.button(action).clicked() {
-                                        if message.contains("database") {
-                                            choose_database = true;
-                                        } else {
-                                            retry = true;
-                                        }
-                                    }
-                                });
-                            });
-                        }
-                        ui.separator();
-                        // Data grid, or the empty state that replaces it.
-                        if let Some((title, description, buttons)) = empty {
-                            let empty_ui = ui.empty(title.as_str()).icon(IconName::Search);
-                            let empty_ui = match &description {
-                                Some(text) => empty_ui.description(text.as_str()),
-                                None => empty_ui,
-                            };
-                            empty_ui.children(|ui| {
-                                if buttons {
-                                    ui.row().gap(8).children(|ui| {
+                ui.column().w_fill().h_fill().children(|ui| {
+                    if self.images.in_main {
+                        images::show(ui, &mut self.images);
+                        return;
+                    }
+                    match current {
+                        Route::Home => {
+                            // Toolbar (44 px): database, network and windows, 8 px inside a group, 16 between.
+                            ui.row()
+                                .w_fill()
+                                .h(44)
+                                .px(16)
+                                .gap(16)
+                                .items_center()
+                                .children(|ui| {
+                                    ui.row().gap(8).items_center().children(|ui| {
                                         if ui.button("Load from Database").clicked() {
                                             commands.push(Cmd::LoadDb);
                                         }
+                                        if ui
+                                            .button("Insert 10,000 Rows")
+                                            .disabled(insert_busy)
+                                            .clicked()
+                                        {
+                                            commands.push(Cmd::InsertRows);
+                                        }
+                                    });
+                                    ui.row().gap(8).items_center().children(|ui| {
                                         if ui.button("Fetch from Server").clicked() {
                                             commands.push(Cmd::FetchHttp);
                                         }
+                                        if ui.button("Fetch 100 Requests").clicked() {
+                                            commands.push(Cmd::FetchMany);
+                                        }
                                     });
-                                }
-                            });
-                        } else {
-                            let columns: Vec<TableColumn> = (0..grid::TITLES.len())
-                                .map(|column| {
-                                    let base = TableColumn::new(grid::TITLES[column])
-                                        .sortable()
-                                        .resizable();
-                                    let base = match grid::WIDTHS.get(column) {
-                                        Some(width) => base.w(*width),
-                                        None => base.w_fill(),
-                                    };
-                                    // ID and Price are numbers: right-aligned.
-                                    if column == 0 || column == grid::PRICE_COLUMN {
-                                        base.align(Align::End)
-                                    } else {
-                                        base
-                                    }
-                                })
-                                .collect();
-                            // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
-                            // showed puts that row at the bottom edge, which restores the scroll position;
-                            // then the real selection returns (it is inside that view, so nothing moves).
-                            if let Some((frames, real)) = self.home_restore {
-                                match (frames, self.home_saved) {
-                                    (0, _) | (_, None) => {
-                                        self.selected = real;
-                                        self.home_restore = None;
-                                    }
-                                    (frames, Some(saved)) => {
-                                        let last = self.source.len().saturating_sub(1);
-                                        self.selected = Some(saved.min(last));
-                                        self.home_restore = Some((frames - 1, real));
-                                        ui.request_repaint();
-                                    }
-                                }
-                            }
-                            let (source, order) = (&self.source, self.order.as_deref());
-                            let len = source.len();
-                            let mut built = (usize::MAX, 0usize);
-                            let table = ui
-                                .table(&columns, len)
-                                .row_height(ROW_HEIGHT)
-                                .h_fill()
-                                .selected(&mut self.selected)
-                                .sort(&mut self.sort)
-                                .column_widths(&mut self.col_widths)
-                                .show(|cells, view| {
-                                    let data = match order {
-                                        Some(order) if order.len() == len => order[view] as usize,
-                                        _ => view,
-                                    };
-                                    built = (built.0.min(view), built.1.max(view));
-                                    let Some(row) = source.row(data) else { return };
-                                    cells.text(row.id).mono();
-                                    cells.text(row.name());
-                                    cells.text(row.category());
-                                    cells.text(format_args!("{:.2}", row.price));
-                                    cells.text(grid::format_created(row.created_at()));
+                                    ui.row().gap(8).items_center().children(|ui| {
+                                        if ui
+                                            .button("Open Window")
+                                            .disabled(free_child.is_none())
+                                            .clicked()
+                                        {
+                                            commands.push(Cmd::OpenChild);
+                                        }
+                                        if ui.button("Check for Updates…").clicked() {
+                                            commands.push(Cmd::CheckUpdate);
+                                        }
+                                    });
                                 });
-                            self.table_rect = Some(table.response().rect());
-                            self.selected_seen = self.selected;
-                            if built.0 != usize::MAX && self.home_restore.is_none() {
-                                self.home_rows = Some(built.1);
+                            if let Some((message, action)) = banner {
+                                ui.row().w_fill().px(16).pb(8).children(|ui| {
+                                    ui.row().w_fill().gap(12).items_center().children(|ui| {
+                                        ui.alert(message.as_str()).danger();
+                                        if ui.button(action).clicked() {
+                                            if message.contains("database") {
+                                                choose_database = true;
+                                            } else {
+                                                retry = true;
+                                            }
+                                        }
+                                    });
+                                });
                             }
-                            if table.sort_changed() {
-                                sort_clicked = true;
+                            ui.separator();
+                            // Data grid, or the empty state that replaces it.
+                            if let Some((title, description, buttons)) = empty {
+                                let empty_ui = ui.empty(title.as_str()).icon(IconName::Search);
+                                let empty_ui = match &description {
+                                    Some(text) => empty_ui.description(text.as_str()),
+                                    None => empty_ui,
+                                };
+                                empty_ui.children(|ui| {
+                                    if buttons {
+                                        ui.row().gap(8).children(|ui| {
+                                            if ui.button("Load from Database").clicked() {
+                                                commands.push(Cmd::LoadDb);
+                                            }
+                                            if ui.button("Fetch from Server").clicked() {
+                                                commands.push(Cmd::FetchHttp);
+                                            }
+                                        });
+                                    }
+                                });
+                            } else {
+                                let columns: Vec<TableColumn> = (0..grid::TITLES.len())
+                                    .map(|column| {
+                                        let base = TableColumn::new(grid::TITLES[column])
+                                            .sortable()
+                                            .resizable();
+                                        let base = match grid::WIDTHS.get(column) {
+                                            Some(width) => base.w(*width),
+                                            None => base.w_fill(),
+                                        };
+                                        // ID and Price are numbers: right-aligned.
+                                        if column == 0 || column == grid::PRICE_COLUMN {
+                                            base.align(Align::End)
+                                        } else {
+                                            base
+                                        }
+                                    })
+                                    .collect();
+                                // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
+                                // showed puts that row at the bottom edge, which restores the scroll position;
+                                // then the real selection returns (it is inside that view, so nothing moves).
+                                if let Some((frames, real)) = self.home_restore {
+                                    match (frames, self.home_saved) {
+                                        (0, _) | (_, None) => {
+                                            self.selected = real;
+                                            self.home_restore = None;
+                                        }
+                                        (frames, Some(saved)) => {
+                                            let last = self.source.len().saturating_sub(1);
+                                            self.selected = Some(saved.min(last));
+                                            self.home_restore = Some((frames - 1, real));
+                                            ui.request_repaint();
+                                        }
+                                    }
+                                }
+                                let (source, order) = (&self.source, self.order.as_deref());
+                                let len = source.len();
+                                let mut built = (usize::MAX, 0usize);
+                                let table = ui
+                                    .table(&columns, len)
+                                    .row_height(ROW_HEIGHT)
+                                    .h_fill()
+                                    .selected(&mut self.selected)
+                                    .sort(&mut self.sort)
+                                    .column_widths(&mut self.col_widths)
+                                    .show(|cells, view| {
+                                        let data = match order {
+                                            Some(order) if order.len() == len => {
+                                                order[view] as usize
+                                            }
+                                            _ => view,
+                                        };
+                                        built = (built.0.min(view), built.1.max(view));
+                                        let Some(row) = source.row(data) else { return };
+                                        cells.text(row.id).mono();
+                                        cells.text(row.name());
+                                        cells.text(row.category());
+                                        cells.text(format_args!("{:.2}", row.price));
+                                        cells.text(grid::format_created(row.created_at()));
+                                    });
+                                self.table_rect = Some(table.response().rect());
+                                self.selected_seen = self.selected;
+                                if built.0 != usize::MAX && self.home_restore.is_none() {
+                                    self.home_rows = Some(built.1);
+                                }
+                                if table.sort_changed() {
+                                    sort_clicked = true;
+                                }
+                                if let Some(view) = table.activated() {
+                                    // A double click opens the detail route; Enter opens a child window.
+                                    if ui.input().keys.contains(&cpui::Key::Enter) {
+                                        activated_row = Some(view);
+                                    } else {
+                                        detail_row = Some(view);
+                                    }
+                                }
+                                let selection = self.selected;
+                                ui.context_menu(&table.response()).children(|ui| {
+                                    if ui.menu_item("Copy Name").clicked() {
+                                        row_action =
+                                            selection.map(|view| (view, RowAction::CopyName));
+                                    }
+                                    if ui.menu_item("Copy as JSON").clicked() {
+                                        row_action =
+                                            selection.map(|view| (view, RowAction::CopyJson));
+                                    }
+                                    if ui.menu_item("Delete Row").clicked() {
+                                        row_action =
+                                            selection.map(|view| (view, RowAction::Delete));
+                                    }
+                                });
                             }
-                            if let Some(view) = table.activated() {
-                                // A double click opens the detail route; Enter opens a child window.
-                                if ui.input().keys.contains(&cpui::Key::Enter) {
-                                    activated_row = Some(view);
-                                } else {
-                                    detail_row = Some(view);
-                                }
-                            }
-                            let selection = self.selected;
-                            ui.context_menu(&table.response()).children(|ui| {
-                                if ui.menu_item("Copy Name").clicked() {
-                                    row_action = selection.map(|view| (view, RowAction::CopyName));
-                                }
-                                if ui.menu_item("Copy as JSON").clicked() {
-                                    row_action = selection.map(|view| (view, RowAction::CopyJson));
-                                }
-                                if ui.menu_item("Delete Row").clicked() {
-                                    row_action = selection.map(|view| (view, RowAction::Delete));
-                                }
-                            });
+                            // Status bar (28 px): counts, source and last operation on the left; a progress bar
+                            // on the right only while work runs.
+                            ui.separator();
+                            ui.row()
+                                .w_fill()
+                                .h(STATUS_HEIGHT)
+                                .px(16)
+                                .gap(12)
+                                .items_center()
+                                .bg(theme.surface)
+                                .children(|ui| {
+                                    ui.text(status.as_str()).muted().text_sm();
+                                    ui.spacer();
+                                    if let Some(fraction) = fraction {
+                                        ui.progress(fraction).w(120);
+                                    }
+                                });
                         }
-                        // Status bar (28 px): counts, source and last operation on the left; a progress bar
-                        // on the right only while work runs.
-                        ui.separator();
-                        ui.row()
-                            .w_fill()
-                            .h(STATUS_HEIGHT)
-                            .px(16)
-                            .gap(12)
-                            .items_center()
-                            .bg(theme.surface)
-                            .children(|ui| {
-                                ui.text(status.as_str()).muted().text_sm();
-                                ui.spacer();
-                                if let Some(fraction) = fraction {
-                                    ui.progress(fraction).w(120);
-                                }
-                            });
+                        Route::Data => self.data_ui(ui, &mut commands),
+                        Route::Files => self.files_ui(ui),
+                        Route::Editor => self.editor_ui(ui),
+                        Route::Settings => self.settings_ui(ui),
+                        Route::About => self.about_ui(ui, false),
+                        Route::Item(id) => self.item_ui(ui, id, &mut commands),
                     }
-                    Route::Data => self.data_ui(ui, &mut commands),
-                    Route::Files => self.files_ui(ui),
-                    Route::Editor => self.editor_ui(ui),
-                    Route::Settings => self.settings_ui(ui),
-                    Route::About => self.about_ui(ui, false),
-                    Route::Item(id) => self.item_ui(ui, id, &mut commands),
                 });
             });
         });
@@ -2411,6 +2438,9 @@ impl Bench {
         } else if window == layout_window() {
             self.layout_seen = true;
             layout_ui::demo(ui, &mut self.layout_rtl);
+        } else if window == images_window() {
+            self.images_seen = true;
+            images::show(ui, &mut self.images);
         } else if window == editor_window() {
             self.editor_seen = true;
             self.editor_window_ui(ui);
@@ -2441,6 +2471,8 @@ impl Bench {
             ("Editor".to_string(), "editor".to_string())
         } else if window == layout_window() {
             ("Layout Demo".to_string(), "layout".to_string())
+        } else if window == images_window() {
+            ("Images".to_string(), "images".to_string())
         } else if let Some(n) = child_number(window) {
             (child_title(n), format!("child-{n}"))
         } else {
@@ -2481,6 +2513,7 @@ impl Bench {
             self.frame_count += 1;
         }
         self.ed.mark_visible(now);
+        self.images.mark_visible(now);
         let (selected, search) = (self.selected_seen, self.search_seen);
         for probe in self.input_probes.iter_mut().filter(|p| p.visible.is_none()) {
             let shown = match probe.effect {
