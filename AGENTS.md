@@ -29,6 +29,8 @@ Use the `Key` column everywhere: folder names, file names, CSV columns.
 | Graphics memory       | `footprint -p <pid>` categories IOAccelerator / IOSurface / graphics, idle and with 5 child windows                                                                                                                           |
 | Energy                | Combined CPU+GPU power (mW) from `powermetrics` over the same scenario. CPU-rendered and GPU-rendered frameworks are compared on total cost, not GPU alone                                                                    |
 | Render stress         | Scroll a 10,000-row list; frame time p50/p95/p99, dropped frames                                                                                                                                                              |
+| Table sort            | Click a column header with 100,000 rows loaded: sort done and sorted rows visible (`--scenario=table-sort`)                                                                                                                   |
+| Table column resize   | Frame time p50/p95/p99 while one column is resized programmatically over 1 s (`--scenario=table-resize`)                                                                                                                      |
 | Multi-window overhead | RSS and open time for 1 main + 5 child windows                                                                                                                                                                                |
 | Build time            | Clean release build and incremental build after a 1-line change                                                                                                                                                               |
 | Test time             | `cargo test --release`: test build time and run time (median of 5); passed/failed/ignored (`scripts/bench-test.sh`)                                                                                                           |
@@ -82,6 +84,11 @@ SQLite rules: every app uses the same crate and version (`rusqlite` with the
 database work is identical; what differs is how each framework runs background
 work and pushes results back to the UI. Record that pattern (thread + channel,
 framework executor, async runtime) in `docs/research/<key>.md`.
+
+Simulated data: every data set an app shows comes from a table in the seed database, never from an
+in-app generator: `items` for the data grid and category counts, `metrics` (4 series × 20,000
+points) for line charts and sparklines, and `points` (100,000 rows) for the scatter plot. "Live"
+data is simulated by reading the next rows of `metrics` at a fixed rate.
 
 ### B. Size (measured, bytes)
 
@@ -164,6 +171,9 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
   snapshot/visual tests, and accessibility tree access for end-to-end tools.
   Each app must have tests (see "Test app" item 9), and we record how much code
   they needed, which ones were impossible, and `cargo test --release` run time.
+- **Table / data grid**: built-in table or data-grid widget, or one built from the list and layout
+  primitives; sticky header, sort indicators, column resize and reorder, cell alignment, virtualized
+  rows and columns, keyboard navigation, selection, and how much code the grid needed.
 - **Text input and editing**: built-in single-line and multi-line text widgets, selection,
   undo/redo, IME composition, caret movement by word/line, large-document performance, and
   whether a code-editor component exists (line numbers, syntax highlighting, multiple cursors).
@@ -313,11 +323,19 @@ mix their builds and distort build-time and dependency numbers.
 
 Every `apps/<key>-bench` implements the same behavior:
 
-1. Main window 1024×768 with a title, a button, and a 10,000-row virtual list. The main window
+1. Main window 1024×768 with a title, a button, and a virtual table (the data grid below). The main
+   window
    uses a custom titlebar: native titlebar hidden, content drawn into the titlebar area (app
    title plus the search box), native macOS traffic lights kept and repositioned to fit a 40 px
    bar, the bar drags the window, and double-click zooms (follows the system setting).
    `--native-titlebar` switches back to the standard titlebar (for comparison).
+
+   The data grid shows rows from SQLite or HTTP as a table, not a single-column list: columns
+   `id` (Obel Mono, right-aligned), `name`, `category`, `price` (right-aligned, two decimals), and
+   `created_at`; a sticky header; click a header to sort ascending, again for descending (sorting
+   100,000 loaded rows runs off the UI thread); drag a column border to resize it; virtualized
+   rows with alternating background; single-row selection. It starts with the first 10,000 rows
+   and holds up to 100,000 after "Load".
 
 2. "Open child" button opens a 400×300 child window. Repeatable up to 5 times. Children use a
    frameless window with fully custom close/minimize buttons, rounded corners, and a
@@ -389,7 +407,8 @@ Every `apps/<key>-bench` implements the same behavior:
    - `--exit-after-first-frame`: print `FIRST_FRAME_MS=<n>` to stdout, then exit.
    - `--scenario=<name>`: run the scenario, print metrics as one JSON line to stdout, then exit.
      Field names and definitions are fixed in `docs/scenario-schema.md`.
-     Names: `idle`, `scroll`, `multiwindow`, `db-load`, `db-search`, `db-write`, `http-load`,
+     Names: `idle`, `scroll`, `multiwindow`, `db-load`, `db-search`, `db-write`, `table-sort`,
+     `table-resize`, `http-load`,
      `http-concurrent`, `http-slow`, `update-check`.
    - `--duration=<seconds>`: how long `idle` and `scroll` run (default 10), so external samplers
      (`powermetrics`, `footprint`) get stable readings.
@@ -470,11 +489,12 @@ app, gaps recorded instead of faked.
     accent color follows the macOS accent setting; `--theme-file=<file.json>` loads design tokens
     (colors, font sizes, spacing, radius) from `assets/themes/*.json` and reloads them when the
     file changes; all open windows switch together.
-18. **Charts window** (View → Charts): a live line chart (4 series, 10,000 points each, streaming
-    from a deterministic in-app generator), a bar chart of item counts per category from SQLite
-    that animates when the data reloads, a 100,000-point scatter plot with hover tooltip and
-    pan/zoom, and a sparkline column in the main list. All drawn with the framework's drawing API,
-    using the theme's colors.
+18. **Charts window** (View → Charts): a live line chart (4 series from `metrics`: the first 10,000
+    points per series as history, then the following rows read at 60 points/s), a bar chart of item
+    counts per category from `items` that animates when the data reloads, a 100,000-point scatter
+    plot from `points` with hover tooltip and pan/zoom, and a sparkline column in the data grid (32
+    points of series `id % 4` from `metrics`, starting at `t = id % 19968`). All drawn with the
+    framework's drawing API, using the theme's colors.
 19. **Terminal window** (View → Terminal, Ctrl+Backquote): an embedded terminal running the user's
     login shell through the engine above, Obel Mono at 13 px, 10,000 lines of scrollback, selection
     with copy, and resize reflow. The `term-*` scenarios run fixed commands (`cat` of

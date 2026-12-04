@@ -15,23 +15,24 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 
 ### Phase 1
 
-| #   | Item (AGENTS.md "Test app")                         | rune           | cpui                  | gpui                 |
-| --- | --------------------------------------------------- | -------------- | --------------------- | -------------------- |
-| 1   | Main window, custom titlebar, 10,000-row list       | done           | done                  | done                 |
-| 2   | Child windows (frameless, vibrancy), live theme     | partial KI-020 | done                  | done                 |
-| 3a  | Tray with template icons                            | done           | done                  | done                 |
-| 3b  | Dynamic tray icon (animation, title, tooltip)       | todo           | todo                  | done                 |
-| 3c  | Tray-only mode (hidden from Dock and Cmd+Tab)       | partial KI-045 | done                  | partial KI-044       |
-| 3d  | Application menu and context menu                   | partial KI-019 | partial KI-011 KI-012 | partial KI-013       |
-| 3e  | Keyboard shortcuts and global hotkey                | done           | done                  | done                 |
-| 3f  | About window (custom and standard)                  | todo           | done                  | done                 |
-| 4   | SQLite panel                                        | done           | done                  | done                 |
-| 5   | Fonts (embedded and system)                         | done           | partial KI-010        | done                 |
-| 6   | HTTP panel                                          | done           | done                  | partial KI-015       |
-| 7   | Update check                                        | done           | done                  | done                 |
-| 8   | CLI flags and scenarios on the shared schema        | done KI-002    | done KI-002           | done                 |
-| 9   | Tests                                               | partial KI-021 | done                  | done                 |
-| —   | Hot reload                                          | gap KI-017     | done                  | gap KI-016           |
+| #   | Item (AGENTS.md "Test app")                     | rune           | cpui                  | gpui           |
+| --- | ----------------------------------------------- | -------------- | --------------------- | -------------- |
+| 1   | Main window, custom titlebar, 10,000-row list   | done           | done                  | done           |
+| 1b  | Data grid (sortable, resizable columns)         | todo           | todo                  | todo           |
+| 2   | Child windows (frameless, vibrancy), live theme | partial KI-020 | done                  | done           |
+| 3a  | Tray with template icons                        | done           | done                  | done           |
+| 3b  | Dynamic tray icon (animation, title, tooltip)   | todo           | todo                  | done           |
+| 3c  | Tray-only mode (hidden from Dock and Cmd+Tab)   | partial KI-045 | done                  | partial KI-044 |
+| 3d  | Application menu and context menu               | partial KI-019 | partial KI-011 KI-012 | partial KI-013 |
+| 3e  | Keyboard shortcuts and global hotkey            | done           | done                  | done           |
+| 3f  | About window (custom and standard)              | todo           | done                  | done           |
+| 4   | SQLite panel                                    | done           | done                  | done           |
+| 5   | Fonts (embedded and system)                     | done           | partial KI-010        | done           |
+| 6   | HTTP panel                                      | done           | done                  | partial KI-015 |
+| 7   | Update check                                    | done           | done                  | done           |
+| 8   | CLI flags and scenarios on the shared schema    | done KI-002    | done KI-002           | done           |
+| 9   | Tests                                           | partial KI-021 | done                  | done           |
+| —   | Hot reload                                      | gap KI-017     | done                  | gap KI-016     |
 
 ### Phase 2
 
@@ -86,6 +87,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 2026-12-04 | Terminal engine: `rio-vt` 0.5.32 from crates.io, not git HEAD                                                                                              | Released version with the APIs needed; HEAD's split reader/writer is tracked as KI-027       |
 | 2026-12-04 | One key and mouse encoder file, copied unchanged into each app                                                                                             | `rio-vt` 0.5.32 has no input encoders (KI-026); identical code keeps the comparison fair     |
 | 2026-12-04 | Exact pins only for the frameworks (`gpui =0.2.2`, `rune` and `cpui` by git rev); supporting crates use normal requirements and the committed `Cargo.lock` | Requested by the user; same shared-crate versions across apps are kept through the lockfiles |
+| 2026-12-04 | Data shown as a table (data grid), and all simulated data read from seed tables (`items`, `metrics`, `points`)                                             | Chosen by the user; the same data in every app, no per-app generators                        |
 
 ## Work log
 
