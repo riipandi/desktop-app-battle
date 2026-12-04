@@ -32,6 +32,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("show_images", ""),
     ("show_charts", ""),
     ("show_terminal", "ctrl+`"),
+    ("show_web", "shift+mod+w"),
     ("zoom_in", "mod+="),
     ("zoom_out", "mod+-"),
     ("zoom_reset", "mod+0"),

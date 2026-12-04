@@ -1485,6 +1485,42 @@ px on a 17 px line, 10,000 lines of scrollback.
   (the grid element on screen, typing and paste with unchanged rows reused, resize reflow, key
   bytes, the accelerator, the font advance).
 
+## Web view embedding
+
+Rune has no web view (no `wry` or WebView in any of its crates), so the Web View window (View > Web
+View, Cmd+Shift+W; `web.rs`, `web_ui.rs`) uses `wry` 0.58, as the other apps do. It is **embedded in
+the native layout**, not a separate window.
+
+- **How it is embedded.** `WindowHandle::with_raw_handle` lends the window's raw handle for the
+  length of a call, and wry's `WebViewBuilder::build_as_child` takes the content `NSView` from it (a
+  `WKWebView` added as a child view). No `objc2` code of the app's own and no window lookup by
+  title, which the other two apps needed. The handle comes from `SharedWindowSpec`'s return value
+  (the Web View window) or from the main window's `on_ready` (the scenario).
+- **Layout.** A Rune toolbar (Back, Forward, Reload, the address, the page's report) sits above an
+  empty element; the view's bounds are that element's area, written by the view from
+  `Cx::window_size` and the known toolbar height (not read back from the layout) and applied in
+  `poll`. The native view is above Rune's Metal surface, so Rune cannot draw over it (a Rune popup
+  over that area would be hidden by it; not exercised).
+- **Messages.** Rust to JS: `evaluate_script` shows a banner in the page. JS to Rust:
+  `window.ipc.postMessage` reports `navigator.userAgent` and the WebGL renderer string; the toolbar
+  shows `WebGL: <renderer>`. Both directions came back true on `https://browserleaks.com/webgl`
+  (renderer "Apple GPU"). The page is untrusted: messages are capped at 4 KiB, parsed strictly and
+  control characters removed; only `http(s)` and `about:blank` navigations are allowed
+  (`with_navigation_handler`).
+- **Events.** wry's page-load, navigation and IPC handlers run on the main thread; they push to a
+  channel and call the `Waker`, and `poll` takes them (no `AppHandle::update` needed).
+- **Scenario** (single runs, needs the internet, 60 Hz): `webview` in the main window, load event
+  1.07 to 2.41 s after the request (cache state), process count 2 to 5 (the app and WebKit's
+  helpers, counted by name across the machine, one was already running), app RSS 121.6 to 141.7 MB
+  plus 126.8 MB in the helpers, and the native UI drew 62 frames over the load with p50 16.67 ms,
+  p99 66.67 ms and 2 dropped.
+- **WebGL/GPU.** WebGL 1 and 2 are supported in the view (the page's own report).
+- Cookies and storage: the default `WKWebView` data store, shared by every view of the app; not
+  tested.
+- Tests: the message parser and the URL filter (`web.rs`), and a headless test of the toolbar and
+  the area (`tests.rs`). The view itself needs a native window, so it is covered by the scenario and
+  the screenshot state.
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1767,6 +1803,15 @@ history; the other agents were compiling at the same time on this machine.
     method); `Tx::send_key` reaches the focused element's `on_key`, so the echo scenario uses the
     keyboard's own path.
   - AI-assistant fit: 1 wrong method (`Waker::wake`), 1 wrong guess about a font table.
+- **Web view (item 13).**
+  - Checking Rune first (about 5 min): no web view anywhere in the vendored crates;
+    `with_raw_handle` is the way in and it is documented in `window/handle.rs`.
+  - Build (about 1 h): the first build compiled and the scenario passed on its first run: a wry
+    child view needs only a `HasWindowHandle`, and Rune's `WindowHandle::with_raw_handle` passes one
+    in. One real problem: the native window does not exist on the frame the window is requested, so
+    the first `build_as_child` failed with "window is closed"; the app retries on the next frame
+    until it works and only keeps wry's own errors.
+  - AI-assistant fit: 0 invented APIs.
 
 ## Next steps
 

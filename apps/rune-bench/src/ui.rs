@@ -677,6 +677,9 @@ fn page(s: &State, t: &Tokens, accent: Color, z: f32, win_h: f32) -> El {
     if s.images.scene {
         return crate::images::content(s, t, accent, z);
     }
+    if s.web.scene {
+        return crate::web_ui::scene_content(s, t, accent);
+    }
     if s.terminal.scene {
         let width = s.win_size.get().0 - s.sidebar.shown() - 1.0;
         return crate::terminal_ui::content(s, t, width, win_h - TITLEBAR_H);

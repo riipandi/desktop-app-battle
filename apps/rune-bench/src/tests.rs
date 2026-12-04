@@ -1744,3 +1744,28 @@ fn ctrl_keys_and_arrows_become_the_bytes_a_terminal_expects() {
     assert_eq!(encode_key(K::Up, M::NONE, false), b"\x1b[A");
     assert_eq!(encode_key(K::Up, M::NONE, true), b"\x1bOA");
 }
+
+// ---- Web view -----------------------------------------------------------------------------
+
+#[test]
+fn the_web_view_window_has_a_toolbar_and_an_empty_area_for_the_page() {
+    let rt = window_runtime(crate::web_ui::web_view, "web-window");
+    for key in [
+        "web-back",
+        "web-forward",
+        "web-reload",
+        "web-url",
+        "web-area",
+    ] {
+        assert!(rt.find(key).is_some(), "{key} is on screen");
+    }
+    let area = rt
+        .state
+        .web
+        .area
+        .get()
+        .expect("the view reports where the page goes");
+    assert_eq!((area[0], area[1]), (0.0, crate::web::TOOLBAR_H));
+    // No view yet: nothing to go back or reload, and the toolbar says the page is loading.
+    assert!(!rt.state.web.has_view());
+}

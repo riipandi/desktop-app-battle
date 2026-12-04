@@ -10,6 +10,7 @@ mod bench_files;
 mod bench_images;
 mod bench_layout;
 mod bench_term;
+mod bench_web;
 mod charts;
 mod crash;
 mod db;
@@ -34,6 +35,8 @@ mod theme_file;
 mod tray;
 mod ui;
 mod update;
+mod web;
+mod web_ui;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -139,7 +142,7 @@ fn parse_cli() -> Result<Cli, String> {
                          db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
                          textarea-type, editor-open, editor-type, editor-scroll, input-latency, \
                          layout-stress, resize, images, panic-bg, sidebar-toggle, csv-load, csv-sort, \
-                         md-load, md-scroll, file-watch, chart-stream, chart-interact, term-flood, term-echo, term-resize)"
+                         md-load, md-scroll, file-watch, chart-stream, chart-interact, term-flood, term-echo, term-resize, webview)"
                     )
                 })?);
             }
@@ -264,6 +267,7 @@ fn main() -> ExitCode {
         },
         setup: Some(|s: &mut State, waker| {
             s.search.set_waker(waker.clone());
+            s.web.waker = Some(waker.clone());
             s.images.waker = Some(waker);
         }),
         poll: Some(app::poll),
@@ -359,6 +363,9 @@ fn main() -> ExitCode {
         })
         .on_ready(move |window| {
             bench::announce_window(window);
+            // The web view of the `webview` scenario is a child of this window.
+            let main = window.clone();
+            ready_handle.update(move |s, _| s.web.main = Some(main));
             // Fallback when the platform reports no presentation timestamps: first-frame-ready.
             let ms = (age + t0.elapsed()).as_secs_f64() * 1000.0;
             let handle = ready_handle.clone();

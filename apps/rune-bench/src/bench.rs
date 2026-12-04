@@ -35,6 +35,7 @@ use crate::bench_files::{self, FilesRun};
 use crate::bench_images::{self, ImagesRun};
 use crate::bench_layout::{self, LayoutRun};
 use crate::bench_term::{self, TermRun};
+use crate::bench_web::{self, WebRun};
 use crate::crash;
 use crate::router::Route;
 use crate::theme::Tokens;
@@ -80,10 +81,11 @@ pub enum Scenario {
     TermFlood,
     TermEcho,
     TermResize,
+    Webview,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 35] = [
+    pub const ALL: [Scenario; 36] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -119,6 +121,7 @@ impl Scenario {
         Scenario::TermFlood,
         Scenario::TermEcho,
         Scenario::TermResize,
+        Scenario::Webview,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -162,6 +165,7 @@ impl Scenario {
             Scenario::TermFlood => "term-flood",
             Scenario::TermEcho => "term-echo",
             Scenario::TermResize => "term-resize",
+            Scenario::Webview => "webview",
         }
     }
 
@@ -401,6 +405,15 @@ impl Scenario {
                  resize path (reflow, a full snapshot, every row built again); resize_done_ms is \
                  the call's duration, resize_reflow_ms the engine's reflow alone, \
                  resize_visible_ms ends at the first presented frame at the new size"
+            }
+            Scenario::Webview => {
+                "per-frame heartbeat; needs the internet. A wry WKWebView is added as a child view \
+                 of the main window (Rune lends the raw handle) over an empty area of the layout \
+                 next to the sidebar, under a Rune toolbar; load_ms runs from the scenario's \
+                 request to the page load event and the frame fields cover that span (the main \
+                 window's frames); rss_*_bytes are the app only, helpers_rss_* the WebKit XPC \
+                 helpers counted by name across the machine (another browser would be counted \
+                 too); processes_* are 1 plus those helpers"
             }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
@@ -798,6 +811,7 @@ pub struct Run {
     files: FilesRun,
     charts: ChartsRun,
     term: TermRun,
+    web: WebRun,
     // panic-bg
     panic_at: Option<Instant>,
     error_ms: Option<f64>,
@@ -860,6 +874,9 @@ impl Run {
     pub fn term_mut(&mut self) -> &mut TermRun {
         &mut self.term
     }
+    pub fn web_mut(&mut self) -> &mut WebRun {
+        &mut self.web
+    }
     /// Starts the scenario's clock again (the trigger moved after a settle).
     pub fn restart_clock(&mut self) {
         self.started = Instant::now();
@@ -917,6 +934,7 @@ impl Run {
             files: FilesRun::new(),
             charts: ChartsRun::new(),
             term: TermRun::new(),
+            web: WebRun::new(),
             panic_at: None,
             error_ms: None,
             alive_from: 0,
@@ -1006,6 +1024,7 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         Scenario::TermFlood | Scenario::TermEcho | Scenario::TermResize => {
             bench_term::start(s, tx, run)
         }
+        Scenario::Webview => bench_web::start(s, tx, run),
         Scenario::PanicBg => {
             rec_start(false);
             reset_mark();
@@ -1165,6 +1184,7 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         Scenario::TermFlood | Scenario::TermEcho | Scenario::TermResize => {
             bench_term::step(s, tx, run)
         }
+        Scenario::Webview => bench_web::step(s, tx, run),
         Scenario::PanicBg => panic_step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
@@ -1875,6 +1895,7 @@ pub const STATES: &[&str] = &[
     "files-md",
     "charts",
     "terminal",
+    "webview",
 ];
 
 pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
@@ -1896,6 +1917,7 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
         }
         "images" => s.open_images(tx),
         "charts" => s.open_charts(tx),
+        "webview" => s.open_web(tx),
         "terminal" => {
             s.open_terminal(tx);
             // `ls -la` with colors, then a prompt, so the screenshot does not depend on the shell
@@ -1942,7 +1964,10 @@ pub fn state_step(s: &mut State, tx: &mut Tx) -> bool {
         || s.images.load == crate::images::Load::Decoding
         || s.files.load == crate::files::Load::Loading
         || s.charts.load == crate::charts::Load::Loading
-        || s.terminal.pending.is_some();
+        || s.terminal.pending.is_some()
+        || (s.web.window_open
+            && !(s.web.loaded_at.is_some() && s.web.js_to_rust_ok && s.web.rust_to_js_ok)
+            && s.web.error.is_none());
     let Some(run) = s.state_run.as_mut() else {
         return false;
     };

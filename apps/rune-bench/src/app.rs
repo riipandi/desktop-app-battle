@@ -190,6 +190,8 @@ pub struct State {
     pub charts: crate::charts::Charts,
     /// The Terminal window (rio-vt) and its screen.
     pub terminal: crate::terminal_ui::Terminal,
+    /// The web view (wry) and its toolbar.
+    pub web: crate::web::WebState,
     /// The sidebar's open state and width (kept across routes and windows).
     pub sidebar: crate::sidebar::Pane,
     /// Reduce Motion as the main view last saw it (a handler cannot ask).
@@ -294,6 +296,7 @@ impl State {
             files: crate::files::Files::new(),
             charts: crate::charts::Charts::new(),
             terminal: crate::terminal_ui::Terminal::new(),
+            web: crate::web::WebState::new(),
             crash: None,
             sidebar: crate::sidebar::Pane::new(!cfg_collapsed),
             reduced_motion: Cell::new(false),
@@ -1049,6 +1052,7 @@ impl State {
             "show_images" => self.open_images(tx),
             "show_charts" => self.open_charts(tx),
             "show_terminal" => self.open_terminal(tx),
+            "show_web" => self.open_web(tx),
             "toggle_sidebar" => self.toggle_sidebar(tx),
             "hide_dock" => self.set_hide_dock(!self.hide_dock),
             "zoom_in" => self.zoom = (self.zoom * 1.1).min(2.0),
@@ -1370,6 +1374,7 @@ pub fn menu_items(
     items.push(menu_action("Images", "show_images").menu("View"));
     items.push(menu_action("Charts", "show_charts").menu("View"));
     items.push(menu_action("Terminal", "show_terminal").menu("View"));
+    items.push(menu_action("Web View", "show_web").menu("View"));
     if mac {
         items.push(
             menu_action("Hide from Dock", "hide_dock")
@@ -1435,6 +1440,7 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     changed |= s.images_poll();
     changed |= s.charts_poll(tx);
     changed |= s.terminal_poll();
+    changed |= s.web.poll();
     changed |= bench::state_step(s, tx);
     changed |= bench::step(s, tx);
     changed
