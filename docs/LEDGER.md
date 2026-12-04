@@ -1,0 +1,96 @@
+# Ledger
+
+The single place to see where the project stands. Three parts: the status of every test-app item
+per framework, the decisions made along the way, and a log of each work batch. Details live in the
+linked files; this page only points to them.
+
+Agents update the rows they touch in the same commit as the work (use an exact edit of your own
+row; several agents share this file). The main session updates the work log.
+
+## Status
+
+Values: `done` (built and verified), `partial` (built with a recorded gap), `gap` (the framework
+cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number points to
+[`KNOWN_ISSUES.md`](../KNOWN_ISSUES.md).
+
+### Phase 1
+
+| #   | Item (AGENTS.md "Test app")                         | rune           | cpui                  | gpui                 |
+| --- | --------------------------------------------------- | -------------- | --------------------- | -------------------- |
+| 1   | Main window, custom titlebar, 10,000-row list       | done           | done                  | done                 |
+| 2   | Child windows (frameless, vibrancy), live theme     | partial KI-020 | done                  | done                 |
+| 3a  | Tray with template icons                            | done           | done                  | done                 |
+| 3b  | Dynamic tray icon (animation, title, tooltip)       | todo           | todo                  | wip                  |
+| 3c  | Tray-only mode (hidden from Dock and Cmd+Tab)       | todo           | todo                  | wip                  |
+| 3d  | Application menu and context menu                   | partial KI-019 | partial KI-011 KI-012 | partial KI-013       |
+| 3e  | Keyboard shortcuts and global hotkey                | done           | done                  | done                 |
+| 3f  | About window (custom and standard)                  | todo           | todo                  | wip                  |
+| 4   | SQLite panel                                        | done           | done                  | done                 |
+| 5   | Fonts (embedded and system)                         | done           | partial KI-010        | done                 |
+| 6   | HTTP panel                                          | done           | done                  | partial KI-015       |
+| 7   | Update check                                        | done           | done                  | done                 |
+| 8   | CLI flags and scenarios on the shared schema        | todo KI-002    | todo KI-002           | wip KI-002           |
+| 9   | Tests                                               | partial KI-021 | done                  | done                 |
+| —   | Hot reload                                          | gap KI-017     | done                  | gap KI-016           |
+
+### Phase 2
+
+| #   | Item (AGENTS.md "Test app, phase 2")      | rune | cpui | gpui |
+| --- | ----------------------------------------- | ---- | ---- | ---- |
+| 1   | Editor window (textarea, code editor)     | todo | todo | todo |
+| 2   | Layout window                             | todo | todo | todo |
+| 3   | Images window                             | todo | todo | todo |
+| 4   | Accessibility                             | todo | todo | todo |
+| 5   | IME and i18n                              | todo | todo | todo |
+| 6   | Clipboard and drag and drop               | todo | todo | todo |
+| 7   | Dialogs                                   | todo | todo | todo |
+| 8   | Notifications                             | todo | todo | todo |
+| 9   | Single instance and deep link             | todo | todo | todo |
+| 10  | Dock and autostart                        | todo | todo | todo |
+| 11  | Secure storage                            | todo | todo | todo |
+| 12  | Animation                                 | todo | todo | todo |
+| 13  | Web view                                  | todo | todo | todo |
+| 14  | Crash handling                            | todo | todo | todo |
+| 15  | Routing                                   | todo | todo | todo |
+| 16  | Files window (CSV, Markdown, watch)       | todo | todo | todo |
+| 17  | Themes                                    | todo | todo | todo |
+| 18  | Charts window                             | todo | todo | todo |
+| 19  | Terminal window                           | todo | todo | todo |
+
+### Packaging, screenshots, and measurement
+
+| Item                               | rune       | cpui       | gpui       | Where                               |
+| ---------------------------------- | ---------- | ---------- | ---------- | ----------------------------------- |
+| `.app` and `.dmg` (`make bundles`) | done       | done       | done       | `dist/bundles.json` (not committed) |
+| DMG license page                   | gap KI-031 | gap KI-031 | gap KI-031 | `scripts/package-macos.sh`          |
+| Screenshots                        | todo       | todo       | todo       | `docs/screenshots/<key>/`           |
+| Preliminary benchmark              | done       | done       | done       | `results/2026-12-04-prelim/`        |
+| Full benchmark (AC power, 20 runs) | todo       | todo       | todo       | `results/<date>/`                   |
+| Audit and project health           | done       | done       | done       | `results/2026-12-04/`               |
+
+## Decisions
+
+| Date       | Decision                                                                                    | Why                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 2026-12-04 | Each app is a standalone crate, not a workspace member                                      | The frameworks' dependency trees would mix and distort build-time and crate-count numbers |
+| 2026-12-04 | GPUI from crates.io `=0.2.2`, not the Zed git repo                                          | Chosen by the user: the version most users can depend on; newer APIs are recorded as gaps |
+| 2026-12-04 | Rune and CPUI as git dependencies pinned to a commit                                        | Rune is not on crates.io; CPUI's crates.io 0.1.3 lacks the APIs the app needs             |
+| 2026-12-04 | Exact versions (`=x.y.z`) for every dependency                                              | Requested by the user; keeps builds reproducible                                          |
+| 2026-12-04 | Same `rusqlite`, `ureq`, `cargo-packager-updater`, `syntect`, `pulldown-cmark` in every app | The comparison measures the framework, not the library choice                             |
+| 2026-12-04 | HTTP benchmarks hit a local fixture server only                                             | Removes network noise; the web view test is the one exception                             |
+| 2026-12-04 | Global hotkey Ctrl+Opt+Cmd+B instead of Ctrl+Opt+Space                                      | macOS reserves Ctrl+Opt+Space (KI-033)                                                    |
+| 2026-12-04 | Charts drawn with each framework's own drawing API                                          | A chart library would measure the library, not the framework                              |
+| 2026-12-04 | Embedded terminal uses Rio-VT by default, libghostty-vt as fallback                         | Rio-VT is Rust and includes a PTY; libghostty-vt needs a Zig/C build and a separate PTY   |
+| 2026-12-04 | One scenario JSON schema (`docs/scenario-schema.md`)                                        | The preliminary run showed the apps defined the same metrics differently (KI-002)         |
+
+## Work log
+
+| Date       | Batch                                    | Result                                                                                      | Commits / files                               |
+| ---------- | ---------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| 2026-12-04 | Setup                                    | Agent workflow, conventions, tooling config                                                 | `2cc77a0`                                     |
+| 2026-12-04 | Research                                 | One research note per framework                                                             | `docs/research/`                              |
+| 2026-12-04 | Scripts and assets                       | Measurement scripts, deterministic fixtures, fonts, icons, tray icons, themes               | `scripts/`, `assets/`                         |
+| 2026-12-04 | Phase 1 apps                             | All three apps built with tests; gaps recorded                                              | `apps/*-bench`                                |
+| 2026-12-04 | Packaging                                | `make bundles` builds `.app` and `.dmg` for each app                                        | `9f2e1e9`                                     |
+| 2026-12-04 | Preliminary benchmark and initial report | Size, startup, six scenarios; report written                                                | `results/2026-12-04-prelim/`, `docs/reports/` |
+| 2026-12-04 | Batch A                                  | Shared schema, Metal shaders, tray-only mode, About window, dynamic tray icon (in progress) |                                               |

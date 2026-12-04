@@ -295,6 +295,9 @@ scripts/                  Measurement and packaging scripts (bash, POSIX tools +
 results/<date>/           Raw output per run: CSV/JSON + machine.txt
 docs/research/<key>.md    Research notes per framework
 docs/REPORT.md            Final comparison report
+docs/LEDGER.md            Status per item and framework, decisions, work log
+docs/scenario-schema.md   Scenario JSON fields and definitions
+KNOWN_ISSUES.md           Issues found, with status and evidence
 assets/fonts/             Embedded fonts (Allo, Obel Mono), shared by all apps
 assets/themes/            Shared theme tokens (light, dark, high-contrast)
 assets/icon/, assets/dmg/ App icon (.icns + PNG sizes) and DMG background/license (`make icon`)
@@ -597,6 +600,8 @@ builds or other measurements.
   - Do not push, amend, rebase, or force anything unless the user asks. The main session pushes.
   - Raw results are committed per run (`results/<date>/` for one framework in one commit), and
     never edited afterwards.
+- Ledger: `docs/LEDGER.md` tracks the status of every test-app item per framework. Update your
+  framework's cells in the same commit as the work, with an exact edit of those cells only.
 - Known issues: record any problem you cannot fix in the same change in `KNOWN_ISSUES.md`
   (next free `KI-` number, framework, status, evidence). Mark fixed entries with the commit
   instead of deleting them.
