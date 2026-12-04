@@ -175,6 +175,10 @@ If Rio-VT cannot build for a framework, the fallback is libghostty-vt (Zig, C AP
 
 ## Integration sketch
 
+The sketch below does not compile as written against 0.5.32: `Machine::new` returns a different
+error type, and there is no `Wide::LeadingSpacer` variant (found by the gpui agent in batch C).
+Treat it as an outline; `apps/gpui-bench/src/term.rs` is a working version.
+
 Same shape in every app. Only the wake-up call differs per framework.
 
 ```rust
