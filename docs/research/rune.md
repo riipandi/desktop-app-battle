@@ -977,6 +977,47 @@ tests and by the `routes` scenario; a physical swipe, mouse button and Cmd+[ pre
 - Side effect: next to the sidebar the Home content is 823 px wide at 1024, so the toolbar wraps
   onto a second row.
 
+## Editor
+
+Verdict: **partial.** Both editors are Rune-kit widgets and the window, tabs and scenarios work;
+the code editor is slow to edit at 10,000 lines and highlights only half of the file (KI-083,
+KI-084). Nothing was hand-built for text editing, which is the opposite of the other two apps:
+`TextArea` is the plain textarea and `CodeEditor` is the code editor, both over Rune's `TextEdit`
+(selection, undo and redo, multi-caret type, IME composition, word and line movement all come
+from it). The syntax highlighter is Rune's own (`rune-highlights`, 80 lexers, the `syntax` feature
+of `rune-kit`), so `syntect` is not used.
+
+- Where it lives: `editor.rs` (state, loading, the view, the window) and the Editor route of the
+  main window show the same content; File > Open Editor (Cmd+E) opens the window. Both use the
+  same `State::editor`, so text typed in one shows in the other. The two tabs are Rune-kit's
+  `SegmentedControl` in `as_tabs()` mode. Fixtures come from `--fixtures=<results/tmp>` or the
+  first `results/tmp` found above the working directory or the executable.
+- Features, from the widget docs and checked in tests: line-number gutter, active-line highlight,
+  bracket matching, indent and outdent with Tab, auto-indent on Enter, optional soft wrap, kit
+  scroll bars (`scroll_bar(true)`), read-only mode, extra spans and line fills. Undo, redo and
+  select all work through the keys (headless test: type, select all, Backspace, Cmd+Z restores).
+  Missing or not tried: code folding, multiple cursors from the UI (`TextEdit` has secondary
+  carets in the API), a minimap.
+- Sizing: `CodeEditor::height` and `TextArea::max_height` need a number, so the view reads
+  `Cx::window_size()` and subtracts the header; there is no "fill the parent" mode.
+- Fonts: the code editor takes a `TextStyle` (Obel Mono 13 px on a 20 px line); the `TextArea`
+  takes its style from `Kit::metrics.text_area`, which the app sets on a copy of the kit.
+- Highlighter limits: colors only the first 128 KiB and 32,768 ranges of a buffer
+  (`syntax.rs`), cached per buffer text on the UI thread (a thread-local cache). `sample.rs` is
+  257 KB, so the lower half is plain (visible in a screenshot at line 7,534).
+- Scenarios (`bench_editor.rs`): all drive the Editor route of the main window, because
+  `Tx::send_key` goes to the window that runs the handler. Keys are sent on a 1/30 s schedule while
+  earlier ones are still in flight, so each frame records the text length its view held
+  (`view_doc_len`, read when the frame is encoded) and a key is timed to the first presented frame
+  whose view held its character. `editor-open`: 3.4 ms to build the buffers and 240 ms to the first
+  frame with the code editor (single run). `textarea-type`: key to frame p50 24 ms, p95 41 ms, 300
+  keys. `editor-type`: see KI-084 (p50 1.4 s to 11 s over three runs); select all and delete took 40
+  ms to show an empty buffer, undo 41 ms to show the text again. `editor-scroll`: 5 s at 2,000 lines
+  per s, 55 fps, p50 16.7 ms, no frame over 33.3 ms. `input-latency`: 100 row selections p50 23.9
+  ms, 100 keys p50 23.9 ms, p95 40.6 ms. These are single runs on a shared machine, not benchmark
+  results.
+- Input: no IME or pointer injection exists in the app API (KI-085).
+
 ## Themes
 
 Verdict: **partial.** Runtime-swappable tokens, View > Theme, a theme file with reload, the system
@@ -1184,6 +1225,22 @@ history; the other agents were compiling at the same time on this machine.
     `fail()` wrote only to stdout.
   - AI-assistant fit: 0 invented APIs; 1 self-inflicted bug (a helper script opened a file for
     writing before reading it and emptied `rune.md`; restored from the git index).
+- **Editor (batch B, item 1).**
+  - Looking for editors (about 5 min): `rune-kit` already had `TextArea` and `CodeEditor`, and
+    `rune-highlights` behind the `syntax` feature, which the app had turned off with
+    `default-features = false`. Enabling it was one Cargo line and a 3.5 min rebuild.
+  - Build (about 2 h): the widgets matched the spec on the first try; the time went into the
+    scenarios. `Tx::send_key` goes to the window that runs the handler, so the typing runs live on
+    the Editor route of the main window, not in the Editor window. Overlapping keys needed a
+    per-frame record of what the view held (see Editor).
+  - Mistake of mine: `run_step` returns true when the scenario finished, and I returned true for
+    "state changed", which dropped the run after its first step (no error, the process just
+    waited). Found by printing the stage.
+  - `editor-type` at 10,000 lines is slow in `CodeEditor` (KI-084); I tried switching off the
+    language, the gutter, the active line and bracket matching: highlighting is the largest part
+    but the widget is slow without it too (single runs on a busy machine).
+  - AI-assistant fit: 0 invented APIs; 2 self-inflicted bugs (the return value above; a
+    `byte_of_line` off by one, caught by its test).
 
 ## Next steps
 

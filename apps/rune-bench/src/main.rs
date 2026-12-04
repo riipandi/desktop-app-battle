@@ -4,7 +4,9 @@
 mod about;
 mod app;
 mod bench;
+mod bench_editor;
 mod db;
+mod editor;
 mod http;
 mod keymap;
 mod platform;
@@ -107,7 +109,8 @@ fn parse_cli() -> Result<Cli, String> {
                 cli.scenario = Some(Scenario::parse(&name).ok_or_else(|| {
                     format!(
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
-                         db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch)"
+                         db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
+                         textarea-type, editor-open, editor-type, editor-scroll, input-latency)"
                     )
                 })?);
             }
@@ -115,6 +118,7 @@ fn parse_cli() -> Result<Cli, String> {
                 let path = PathBuf::from(need(value)?);
                 keymap::install(keymap::Keymap::from_file(&path)?);
             }
+            "--fixtures" => cli.config.fixtures = Some(PathBuf::from(need(value)?)),
             "--db" => cli.config.db = Some(PathBuf::from(need(value)?)),
             "--http-base" => cli.config.http_base = Some(need(value)?),
             "--update-url" => cli.config.update_url = Some(need(value)?),

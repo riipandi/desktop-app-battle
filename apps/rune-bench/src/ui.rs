@@ -231,6 +231,7 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
 
 /// The search field: Obel Mono, `Search items`, 240 to 420 px.
 fn search_box(s: &State, t: &Tokens, accent: Color) -> El {
+    crate::bench_editor::view_query_len(s.query.text.len());
     text_input(
         &s.query,
         TextStyle::new(t.font_md, 400.0).family(Family::Mono),
@@ -524,7 +525,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .min_h(0.0)
         .child(sidebar(s, t, accent))
         .child(el().w(1.0).h_full().fill(t.border))
-        .child(page(s, t, accent, z));
+        .child(page(s, t, accent, z, cx.window_size().1));
     root.child(body)
         // A trackpad swipe arrives as horizontal scroll, a mouse back/forward button as a button.
         .on_wheel(swipe_nav)
@@ -581,7 +582,7 @@ fn sidebar(s: &State, t: &Tokens, accent: Color) -> El {
 }
 
 /// The content of the current route.
-fn page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
+fn page(s: &State, t: &Tokens, accent: Color, z: f32, win_h: f32) -> El {
     match s.route() {
         Route::Home => home_page(s, t, accent, z),
         Route::Data => data_page(s, t, accent, z),
@@ -593,13 +594,12 @@ fn page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
             "No file open",
             "Open a CSV or Markdown file to see it here.",
         ),
-        Route::Editor => placeholder(
+        Route::Editor => crate::editor::content(
+            s,
             t,
             accent,
             z,
-            "Editor",
-            "No document open",
-            "The editor opens here.",
+            win_h - TITLEBAR_H - 44.0 - 2.0 * t.space_lg,
         ),
         Route::Settings => settings_page(s, t, accent, z),
         Route::About => crate::about::view_embedded(s, t, accent, z),

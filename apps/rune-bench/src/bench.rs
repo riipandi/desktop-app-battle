@@ -29,6 +29,7 @@ use rune::{FrameEncoded, FrameOutcome, FramePresented, Key, KeyEvent, Mods, Tx};
 use serde_json::{Map, Value, json};
 
 use crate::app::{MAX_CHILDREN, ROW_H, State};
+use crate::bench_editor::{self, EditorRun};
 use crate::router::Route;
 use crate::theme::Tokens;
 use crate::update;
@@ -53,10 +54,15 @@ pub enum Scenario {
     TrayAnim,
     Routes,
     ThemeSwitch,
+    TextareaType,
+    EditorOpen,
+    EditorType,
+    EditorScroll,
+    InputLatency,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 15] = [
+    pub const ALL: [Scenario; 20] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -72,6 +78,11 @@ impl Scenario {
         Scenario::TrayAnim,
         Scenario::Routes,
         Scenario::ThemeSwitch,
+        Scenario::TextareaType,
+        Scenario::EditorOpen,
+        Scenario::EditorType,
+        Scenario::EditorScroll,
+        Scenario::InputLatency,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -95,6 +106,11 @@ impl Scenario {
             Scenario::TrayAnim => "tray-anim",
             Scenario::Routes => "routes",
             Scenario::ThemeSwitch => "theme-switch",
+            Scenario::TextareaType => "textarea-type",
+            Scenario::EditorOpen => "editor-open",
+            Scenario::EditorType => "editor-type",
+            Scenario::EditorScroll => "editor-scroll",
+            Scenario::InputLatency => "input-latency",
         }
     }
 
@@ -108,6 +124,10 @@ impl Scenario {
                 | Scenario::TrayAnim
                 | Scenario::Routes
                 | Scenario::ThemeSwitch
+                | Scenario::TextareaType
+                | Scenario::EditorOpen
+                | Scenario::EditorType
+                | Scenario::InputLatency
         )
     }
 
@@ -177,6 +197,34 @@ impl Scenario {
                  first frame drawn after the change); the next starts after that. file_visible_ms \
                  starts at the write to disk and includes the notify watcher's latency; the \
                  children open one at a time first and are not timed"
+            }
+            Scenario::TextareaType | Scenario::EditorType => {
+                "event driven, so frame_ms_* and dropped_frames are null: 300 keys on a fixed \
+                 30 per second schedule go through Tx::send_key (Rune has no input-method \
+                 injection) into the Rune-kit TextArea or CodeEditor of the Editor route, the \
+                 caret on line 5,000; each key is timed to the first presented frame whose view \
+                 already held its character, several keys can be in flight. editor-type also \
+                 times Cmd+A with Backspace and then Cmd+Z, each to the frame whose view holds an \
+                 empty buffer or the whole text again"
+            }
+            Scenario::EditorOpen => {
+                "event driven, so frame_ms_* are null: the trigger opens the Editor route on the \
+                 Code tab; open_done_ms covers the file reads on a task thread, building both \
+                 TextEdit buffers and the first syntax highlight (rune-highlights, 128 KiB), and \
+                 open_visible_ms ends at the first presented frame that holds the code editor"
+            }
+            Scenario::EditorScroll => {
+                "per-frame heartbeat; the code editor (Rune-kit CodeEditor, highlighted, 10,000 \
+                 lines) is scrolled with Tx::scroll_to_y along a triangle wave at lines_per_s over \
+                 the whole file"
+            }
+            Scenario::InputLatency => {
+                "event driven, so frame_ms_* are null: Rune has no pointer event injection into the \
+                 window's input pipeline, so a click is the grid row's selection call \
+                 (TableState::select) timed to the next presented frame; the 100 keys go through \
+                 Tx::send_key into the focused search box and each is timed to the first \
+                 presented frame whose view showed it (the 100 queries run as in normal use); 50 \
+                 ms pause between actions"
             }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
@@ -269,7 +317,7 @@ fn note(text: impl Into<String>) {
     NOTES.with(|n| n.borrow_mut().push(text.into()));
 }
 
-fn rec_start(continuous: bool) {
+pub(crate) fn rec_start(continuous: bool) {
     REC.with(|r| {
         let mut r = r.borrow_mut();
         let refresh = r.refresh_hz;
@@ -287,6 +335,9 @@ fn rec_start(continuous: bool) {
 /// Called from `App::on_frame_encoded`.
 pub fn on_encoded(f: &FrameEncoded) {
     wmark_encoded("main", f);
+    if f.outcome() == FrameOutcome::Drawn {
+        bench_editor::frame_encoded(f.seq(), f.at());
+    }
     ENCODED.with(|c| c.set(c.get() + 1));
     REC.with(|r| {
         let mut r = r.borrow_mut();
@@ -313,7 +364,7 @@ pub fn on_encoded(f: &FrameEncoded) {
 /// the screen (an event-driven scenario needs a poll then, because nothing else would run one).
 pub fn on_presented(p: &FramePresented) -> bool {
     let at = p.presented_at();
-    let window_marked = wmark_presented("main", p);
+    let window_marked = wmark_presented("main", p) | bench_editor::frame_presented(p.seq(), at);
     REC.with(|r| {
         let mut r = r.borrow_mut();
         if let (true, Some(at)) = (r.active, at)
@@ -347,7 +398,7 @@ pub fn mark_rows_landed() {
     });
 }
 
-fn reset_mark() {
+pub(crate) fn reset_mark() {
     MARK.with(|m| *m.borrow_mut() = Mark::default());
 }
 
@@ -372,12 +423,12 @@ pub fn percentile(values: &[f64], percent: f64) -> f64 {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
-fn round2(v: f64) -> f64 {
+pub(crate) fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
 /// Stops the recorder and returns the window's fields of the schema's common table.
-fn rec_stop() -> Map<String, Value> {
+pub(crate) fn rec_stop() -> Map<String, Value> {
     REC.with(|r| {
         let mut r = r.borrow_mut();
         r.active = false;
@@ -529,6 +580,8 @@ pub struct Run {
     theme_stage: ThemeStage,
     theme_ms: Vec<f64>,
     theme_file: Option<ThemeFile>,
+    // editor scenarios
+    ed: EditorRun,
     /// The scenario changed state in this step: ask for a frame.
     dirty: bool,
 }
@@ -551,6 +604,28 @@ const RESIZE_TO: f32 = 400.0;
 const SORT_COLUMN: &str = "price";
 
 impl Run {
+    pub fn scenario(&self) -> Scenario {
+        self.scenario
+    }
+    pub fn started(&self) -> Instant {
+        self.started
+    }
+    pub fn duration(&self) -> Duration {
+        self.duration
+    }
+    pub fn first_visible(&self) -> Option<Instant> {
+        self.first_visible
+    }
+    pub fn take_first_visible(&mut self) -> Option<Instant> {
+        self.first_visible.take()
+    }
+    pub fn set_dirty(&mut self) {
+        self.dirty = true;
+    }
+    pub fn ed_mut(&mut self) -> &mut EditorRun {
+        &mut self.ed
+    }
+
     fn new(scenario: Scenario, duration: Duration) -> Run {
         Run {
             scenario,
@@ -592,6 +667,7 @@ impl Run {
             theme_stage: ThemeStage::Opening,
             theme_ms: Vec::new(),
             theme_file: None,
+            ed: EditorRun::new(),
             dirty: false,
         }
     }
@@ -661,6 +737,11 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         }
         Scenario::TableResize => rec_start(true),
         Scenario::Routes | Scenario::ThemeSwitch => rec_start(false),
+        Scenario::TextareaType
+        | Scenario::EditorOpen
+        | Scenario::EditorType
+        | Scenario::EditorScroll
+        | Scenario::InputLatency => bench_editor::start(s, tx, run),
         Scenario::TrayAnim => {
             rec_start(false);
             run.tray_updates_start =
@@ -725,14 +806,14 @@ pub fn finalize(scenario: Scenario, mut fields: Map<String, Value>) -> Value {
     Value::Object(fields)
 }
 
-fn emit(scenario: Scenario, fields: Map<String, Value>, tx: &mut Tx) {
+pub(crate) fn emit(scenario: Scenario, fields: Map<String, Value>, tx: &mut Tx) {
     println!("{}", finalize(scenario, fields));
     use std::io::Write;
     let _ = std::io::stdout().flush();
     tx.quit();
 }
 
-fn fail(run: &Run, message: &str) -> ! {
+pub(crate) fn fail(run: &Run, message: &str) -> ! {
     // Also on stderr: the JSON line alone leaves an empty errors log (KI-069).
     eprintln!("rune-bench: {}: {message}", run.scenario.name());
     println!(
@@ -797,6 +878,11 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         Scenario::Multiwindow => multiwindow_step(s, tx, run),
         Scenario::Routes => routes_step(s, tx, run),
         Scenario::ThemeSwitch => theme_switch_step(s, tx, run),
+        Scenario::TextareaType
+        | Scenario::EditorOpen
+        | Scenario::EditorType
+        | Scenario::EditorScroll
+        | Scenario::InputLatency => bench_editor::step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
             let t = run.started.elapsed().as_secs_f32().min(1.0);
@@ -1456,6 +1542,7 @@ pub const STATES: &[&str] = &[
     "context",
     "tray-only",
     "about",
+    "editor",
 ];
 
 pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
@@ -1471,6 +1558,10 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
         "fonts" => s.open_fonts(tx),
         "tray-only" => s.set_hide_dock(true),
         "about" => crate::about::open(s, tx),
+        "editor" => {
+            s.editor.tab = crate::editor::Tab::Code;
+            s.open_editor(tx);
+        }
         // Native menus and the tray menu cannot be opened from app code: the state is the main
         // window ready, and the script clicks the menu bar / tray item.
         "menu-app" | "menu-file" | "tray" => settle = Duration::from_millis(600),
@@ -1486,7 +1577,7 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
 
 /// Driven from `poll`: prints `STATE_READY` once the state has settled.
 pub fn state_step(s: &mut State, tx: &mut Tx) -> bool {
-    let loading = s.loading;
+    let loading = s.loading || s.editor.load == crate::editor::Load::Loading;
     let Some(run) = s.state_run.as_mut() else {
         return false;
     };

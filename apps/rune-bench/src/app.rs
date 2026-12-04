@@ -35,6 +35,8 @@ pub struct Config {
     pub http_base: Option<String>,
     pub update_url: Option<String>,
     pub update_pubkey: String,
+    /// `--fixtures=<dir>`: the `results/tmp` folder with the editor and image fixtures.
+    pub fixtures: Option<PathBuf>,
     pub duration_s: f64,
     /// `--native-titlebar`: the standard titlebar instead of the custom 40 px bar.
     pub native_titlebar: bool,
@@ -54,6 +56,7 @@ impl Default for Config {
             http_base: None,
             update_url: None,
             update_pubkey: update::DEFAULT_PUBKEY.to_string(),
+            fixtures: None,
             duration_s: 10.0,
             native_titlebar: false,
             tray_only: false,
@@ -170,6 +173,9 @@ pub struct State {
     pub settings_builds: u32,
     /// The row the `/item/<id>` page shows.
     pub item: Option<Row>,
+    /// The plain textarea and the code editor (the Editor window and the Editor route).
+    pub editor: crate::editor::Editor,
+    pub editor_window: Option<WindowHandle>,
 }
 
 impl State {
@@ -178,8 +184,10 @@ impl State {
     pub fn new(cfg: Arc<Config>, handle: Option<AppHandle<State>>) -> State {
         let mut state = State::blank(cfg, handle);
         state.start_initial_load();
-        if let Route::Item(id) = state.route() {
-            state.load_item(id);
+        match state.route() {
+            Route::Item(id) => state.load_item(id),
+            Route::Editor => state.ensure_editor(),
+            _ => {}
         }
         state
     }
@@ -243,6 +251,8 @@ impl State {
             settings_draft: 1.0,
             settings_builds: 0,
             item: None,
+            editor: crate::editor::Editor::new(),
+            editor_window: None,
         }
     }
 
@@ -344,6 +354,7 @@ impl State {
             }
             Route::About => crate::about::load_icon(self),
             Route::Item(id) => self.load_item(id),
+            Route::Editor => self.ensure_editor(),
             _ => {}
         }
     }
@@ -978,6 +989,7 @@ impl State {
             "find" => tx.focus("search", true),
             "toggle_dark" => self.toggle_dark(tx),
             "show_fonts" => self.open_fonts(tx),
+            "open_editor" => self.open_editor(tx),
             "hide_dock" => self.set_hide_dock(!self.hide_dock),
             "zoom_in" => self.zoom = (self.zoom * 1.1).min(2.0),
             "zoom_out" => self.zoom = (self.zoom / 1.1).max(0.6),
@@ -1212,6 +1224,7 @@ pub fn menu_items(
         ),
         app_menu(menu_action("Settings\u{2026}", "settings"), "File"),
         menu_action("New Window", "open_child").menu("File"),
+        menu_action("Open Editor", "open_editor").menu("File"),
         menu_action("Load from DB", "load").menu("File"),
         menu_action("Fetch from HTTP", "fetch").menu("File"),
         MenuItem::with_action("Insert 10k", |s: &mut State, tx: &mut Tx| {

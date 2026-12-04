@@ -40,10 +40,14 @@ fn temp_db(tag: &str) -> PathBuf {
 }
 
 fn headless(db: Option<PathBuf>) -> Runtime<State> {
-    let cfg = Arc::new(Config {
+    headless_with(Config {
         db,
         ..Config::default()
-    });
+    })
+}
+
+fn headless_with(cfg: Config) -> Runtime<State> {
+    let cfg = Arc::new(cfg);
     let spec = AppSpec::<State> {
         setup: Some(|s: &mut State, waker| s.search.set_waker(waker)),
         poll: Some(app::poll),
@@ -634,4 +638,102 @@ fn item_route_shows_the_row_and_double_click_opens_it() {
     assert_eq!(route_of(&rt), Route::Item(3));
     assert_eq!(rt.state.item.as_ref().map(|r| r.id), Some(3));
     assert!(rt.find("item-back").is_some());
+}
+
+// ---- editor -------------------------------------------------------------------------------
+
+/// A `results/tmp` folder with small editor fixtures.
+fn temp_fixtures(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rune-bench-{}-{tag}", std::process::id()));
+    let editor = dir.join("editor");
+    std::fs::create_dir_all(&editor).expect("fixture dir");
+    let plain: String = (1..=300).map(|n| format!("plain line {n}\n")).collect();
+    let code: String = (1..=300)
+        .map(|n| format!("fn item_{n}() -> u32 {{ {n} }}\n"))
+        .collect();
+    std::fs::write(editor.join("plain.txt"), plain).expect("plain");
+    std::fs::write(editor.join("sample.rs"), code).expect("sample");
+    dir
+}
+
+fn editor_runtime(tag: &str) -> Runtime<State> {
+    let mut rt = headless_with(Config {
+        route: crate::router::Route::Editor,
+        fixtures: Some(temp_fixtures(tag)),
+        ..Config::default()
+    });
+    rt.frame(DT);
+    rt
+}
+
+#[test]
+fn the_editor_route_loads_both_fixtures() {
+    let rt = editor_runtime("load");
+    assert_eq!(rt.state.editor.load, crate::editor::Load::Ready);
+    assert_eq!(rt.state.editor.lines, 300);
+    assert!(rt.state.editor.plain.text.starts_with("plain line 1\n"));
+    assert!(rt.find("editor-tabs").is_some() || rt.find("editor").is_some());
+}
+
+#[test]
+fn a_missing_fixture_shows_the_reason_instead_of_an_editor() {
+    let dir = std::env::temp_dir().join(format!("rune-bench-{}-nofix", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut rt = headless_with(Config {
+        route: crate::router::Route::Editor,
+        fixtures: Some(dir),
+        ..Config::default()
+    });
+    rt.frame(DT);
+    assert!(matches!(
+        rt.state.editor.load,
+        crate::editor::Load::Failed(_)
+    ));
+}
+
+#[test]
+fn typing_selecting_and_undoing_in_the_code_editor() {
+    let mut rt = editor_runtime("code");
+    let original = rt.state.editor.code.text.clone();
+    rt.state.editor.code.set_caret(0);
+    rt.state.editor.code.focused = true;
+    rt.invalidate();
+    rt.frame(DT);
+    for c in "abc".chars() {
+        press(&mut rt, Key::Text(c.to_string()), Mods::default());
+    }
+    assert!(rt.state.editor.code.text.starts_with("abcfn item_1"));
+    let typed = rt.state.editor.code.text.clone();
+    // Select all and delete, then undo brings the whole text back.
+    press(&mut rt, Key::Command('a'), cmd());
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert!(rt.state.editor.code.text.is_empty());
+    press(&mut rt, Key::Command('z'), cmd());
+    assert_eq!(rt.state.editor.code.text, typed);
+    assert_ne!(typed, original);
+}
+
+#[test]
+fn typing_in_the_plain_textarea_and_tab_switch() {
+    let mut rt = editor_runtime("plain");
+    rt.state.editor.tab = crate::editor::Tab::Plain;
+    rt.state.editor.plain.set_caret(0);
+    rt.state.editor.plain.focused = true;
+    rt.invalidate();
+    rt.frame(DT);
+    press(&mut rt, Key::Text("x".into()), Mods::default());
+    assert!(rt.state.editor.plain.text.starts_with("xplain line 1"));
+    assert!(
+        rt.state.editor.code.text.starts_with("fn item_1"),
+        "the other tab is untouched"
+    );
+}
+
+#[test]
+fn byte_of_line_finds_the_start_of_a_line() {
+    use crate::bench_editor::byte_of_line;
+    assert_eq!(byte_of_line("a\nbb\nccc\n", 1), 0);
+    assert_eq!(byte_of_line("a\nbb\nccc\n", 2), 2);
+    assert_eq!(byte_of_line("a\nbb\nccc\n", 3), 5);
+    assert_eq!(byte_of_line("a\nbb", 9), 4);
 }
