@@ -11,6 +11,9 @@ where it was not read from source.
 | --------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Multi-window    | yes (partial for parent/child)                           | `cx.open_window` + `WindowKind::{Normal,PopUp,Floating}` in 0.2.2 (`Dialog` only on main). No `parent` field. Verified: 5 floating children, closed with the main window by hand. |
 | System tray     | no (not built in)                                        | No tray/status-item code. `tray-icon 0.28` created inside the run closure works on macOS (icon visible in the menu bar, screenshot taken).                                        |
+| Tray-only mode  | partial (objc2, no API in 0.2.2)                         | Activation policy flips at runtime (verified by readback); focus on "Show" in Accessory mode not working under scripting (KI-044).                                                |
+| Dynamic tray    | yes (through `tray-icon`, built by hand)                 | 10 fps template animation, title text, tooltip, 2 s badge; 10 % CPU of one core over 60 s (`tray-anim`).                                                                          |
+| About window    | built by hand; standard panel via objc2                  | `about.rs`; one instance, Esc and Cmd+W close, Opt+click gives the standard panel.                                                                                                |
 | Packaging       | partial (no generic tool)                                | Only Zed's own scripts (`script/bundle-mac`, `bundle-linux`, `bundle-windows.ps1`). GPUI has no bundler or auto-update.                                                           |
 | Background work | yes                                                      | `cx.background_spawn` / `cx.spawn` with `WeakEntity::update`. Optional `gpui_tokio` bridge.                                                                                       |
 | Platforms       | macOS, Windows, Linux (X11+Wayland), also web/iOS crates | `crates/gpui_platform/Cargo.toml:41-71`                                                                                                                                           |
@@ -164,9 +167,11 @@ Verdict: **no, not built in** (gpui has no tray API). Use the external `tray-ico
     tray-icon docs, unverified here).
   - With `QuitMode::Explicit` (macOS default) the app survives closing the last window, which fits a
     tray app.
-  - Menu-bar-only mode: `App::set_activation_policy(ActivationPolicy::Accessory)` hides the Dock
-    icon while windows still work (`crates/gpui/src/app.rs:2358`, `platform.rs:160-173`). Not needed
-    for the bench.
+  - Menu-bar-only mode: on `main`, `App::set_activation_policy(ActivationPolicy::Accessory)` hides
+    the Dock icon while windows still work (`crates/gpui/src/app.rs:2358`, `platform.rs:160-173`).
+    It is not in 0.2.2 (the activation policy is set to Regular at launch,
+    `gpui-0.2.2/src/platform/mac/platform.rs:1390`); the bench app calls `NSApplication` through
+    `objc2`, see "Tray-only mode".
   - Windows and Linux: unverified. tray-icon on Windows needs a Win32 message loop on that thread;
     GPUI runs its own Win32 loop on the main thread (`crates/gpui_windows`), which is probably
     enough, but this was not checked. On Linux GTK/AppIndicator needs a GTK loop, which GPUI does
@@ -749,6 +754,114 @@ state indicators are missing in 0.2.2. Evidence: `gpui-0.2.2/src/platform/app_me
 - Layout independence (AZERTY/Dvorak): not tested. GPUI matches keystrokes by the produced key, not
   the physical key (unverified).
 
+## Tray-only mode (hidden from Dock and Cmd+Tab)
+
+Verdict: **partial: no API in 0.2.2, about 30 lines of `objc2` code**. Verified on macOS arm64 with
+System Events (accessibility actions) and the app's own readback; not verified with a real click.
+
+- GPUI 0.2.2 sets `NSApplicationActivationPolicyRegular` once at launch
+  (`gpui-0.2.2/src/platform/mac/platform.rs:1390`) and exposes nothing to change it.
+  `App::set_activation_policy` exists only on `main` (see "System tray"). The app calls
+  `-[NSApplication setActivationPolicy:]` itself (`platform::set_hide_from_dock`; Regular = 0,
+  Accessory = 1) and reads the policy back with `-[NSApplication activationPolicy]`. It prints
+  `ACTIVATION_POLICY=<accessory|regular>` after every change so scripts can check what AppKit
+  accepted.
+- UI: "Hide from Dock" is a real checkbox in the tray menu (`tray-icon` `CheckMenuItem`) and a
+  text-prefix checkmark in the View menu (`\u{2713} `, because 0.2.2 menu items have no checkmark,
+  KI-013). Both flip the same state (`actions::set_hide_from_dock`) and stay in sync. The action is
+  also bindable (`hide_from_dock` in `--keymap`, unbound by default). `--tray-only` applies the
+  policy before the main window opens.
+- What was verified (run on the dev machine, other apps competing for focus):
+  - Regular to Accessory and back through the tray checkbox and through View > Hide from Dock:
+    `ACTIVATION_POLICY` flips each time; System Events reports `background only` true in Accessory.
+  - The main window (1) and a child window survive the switch; a `screencapture -l` of the main
+    window after the switch renders normally (traffic lights grey because the app is inactive).
+  - The tray icon stays and its menu still works (Show, Hide, Open child were clicked by script in
+    Accessory mode; Open child created the window).
+  - The checkbox mark (`AXMenuItemMarkChar`) is set after a switch from either menu, and at start
+    with `--tray-only`.
+- Menu bar and focus in Accessory mode:
+  - The process still has a menu bar in the accessibility tree and View > Hide from Dock can be
+    clicked by script, but macOS shows the menu bar of the frontmost app, so an Accessory app has no
+    visible menu bar of its own. Menu accelerators are GPUI key bindings, not `NSMenu` key
+    equivalents, so they depend on the app receiving key events (not verified in Accessory mode:
+    the app never became frontmost under scripting).
+  - "Show" from the tray (`cx.activate(true)` plus `window.activate_window()`) brought the app to
+    the front in Regular mode, but in Accessory mode the app did not become frontmost and the window
+    stayed behind other apps' windows; `set frontmost of process ... to true` did not work either.
+    A floating child opened from the tray in Accessory mode was not visible in a screenshot either.
+    A real click or key press might behave differently; recorded as KI-044.
+  - After switching back to Regular, `cx.activate(true)` did not make the app frontmost by itself
+    in one test (the previous app stayed in front) until "Show" was used.
+  - Closing the main window still quits the app (the lifecycle rule shared by all three apps), so in
+    tray-only mode "Hide" (`cx.hide()`) is the way to put the windows away.
+- Global hotkey (Ctrl+Opt+Cmd+B): `global-hotkey` uses Carbon `RegisterEventHotKey`, which does not
+  depend on the activation policy. On the dev machine the registration failed
+  (`HotKey already registered`, held by another process), so the toggle was not observed (KI-044).
+- Windows and Linux: not built. The criterion's Windows equivalent (tool window / skip taskbar) has
+  no GPUI 0.2.2 option; unverified.
+
+## Dynamic tray icon
+
+Verdict: **yes, through `tray-icon`; built by hand on top of it (about 170 lines in `tray.rs`)**.
+
+- API used: `TrayIcon::set_icon_templated` (image plus template flag, called on every frame so the
+  flag is kept), `set_title` (macOS text next to the icon), `set_tooltip`, `MenuItem::set_text`,
+  `CheckMenuItem::set_checked`. All main-thread only.
+- Behavior (`tray::begin_work` / `end_work`): while a DB write (`Insert 10k`) or an HTTP fetch runs
+  the tray plays the 8 frames of `assets/tray/macos/anim/trayAnim*Template@2x.png` at 10 fps, shows
+  the progress as title text (`42%`, or an ellipsis when unknown) and in the tooltip
+  (`GPUI Bench: working 42%`). When the work ends the busy badge stays 2 s (tooltip
+  `GPUI Bench: done`), then the idle icon returns. A single foreground task ticks every 100 ms
+  against a fixed deadline (no drift) and stops when idle. The file-load trigger does not exist yet
+  (phase 2).
+- Progress sources: Insert 10k reports every 100 rows through an `AtomicU8` that the ticker reads
+  (the work thread never touches UI types); Fetch 100 reports completed requests; Fetch reports the
+  percentage of body bytes read when the server sends `Content-Length` (`ureq` path only).
+  These operations take 10 to 60 ms against the local fixture server, so in practice only the
+  badge phase is visible; the animation is seen with `--scenario=tray-anim` or a slow fetch.
+- Verified by script: during `--scenario=tray-anim` the title read 17 %, 36 %, 54 % at 2 s intervals
+  and the tooltip matched; after File > Fetch from HTTP the tooltip read `GPUI Bench: done` for
+  about 2 s and then `GPUI Bench`. Not verified: how the frames look on screen (template rendering
+  on a light menu bar is KI-041) and flicker.
+- Cost (`--scenario=tray-anim`, 60 s, one run, machine busy with other builds): 599 icon updates
+  (9.98 per second), `cpu_percent` 10.0, RSS 106.5 MB at the start and +2.8 MB at the end (a 12 s
+  run grew +4.3 MB, so it is start-up growth, not a steady leak; a longer run would confirm). Per
+  update the app sets an icon, a title, and a tooltip. `cargo` shows no extra dependency (the PNG
+  decoder was already there).
+- On Windows and Linux the same code sets the color PNG frames and the tooltip (no title text);
+  built with `cfg`, not run.
+
+## About window
+
+Verdict: **built by hand (no widget); the standard panel needs `objc2`**. Verified on macOS by
+script and screenshot (light and dark).
+
+- Custom window (`about.rs`, 214 lines): native titlebar, 460x580, not resizable
+  (`is_resizable: false`), app icon (`assets/icon/icon-256.png` through `gpui::img` and
+  `Image::from_bytes`), name, `Version 0.1.0 (build <git hash>, <profile>)`,
+  `Built with GPUI 0.2.2`, links (Documentation, Source; `cx.open_url`), "Copy version info"
+  (`cx.write_to_clipboard`, label changes to "Copied"), and a scrollable credits and licenses list
+  (`overflow_y_scroll`) with the libraries, the licenses, and the full OFL 1.1 texts of Allo and
+  Obel Mono (`include_str!` of the `OFL.txt` files). The build id comes from a small `build.rs` (git
+  short hash, rustc version, profile). The framework version is a constant, checked against
+  `Cargo.toml` by a unit test.
+- Single instance: `Shared::about_window` holds the window id; a second request finds the window
+  with `cx.windows()` and calls `activate_window()`. Verified by script: three menu clicks, one
+  window. Esc closes it (the `CloseChild` action in the `Child` key context; verified with a real
+  key press while the app was frontmost) and Cmd+W closes it (a `CloseWindow` listener on the view;
+  verified the same way). Cmd+W through the global handler did not close it under scripting because
+  `cx.active_window()` was `None` while the app was not active; the view-level listener avoids that.
+- Menu: "About GPUI Bench" in the app menu on macOS, in Help elsewhere. Opt+click opens
+  `orderFrontStandardAboutPanel:` (checked with `NSEvent.modifierFlags`; verified with the Option
+  key held by script: an `AXDialog` panel appeared and no custom window). Unbundled, the standard
+  panel shows the process name and no version; a bundle fixes that (packaging stage).
+- `--state=about` opens the window for screenshots. The titlebar follows the system appearance, not
+  the in-app theme override, so under `--theme=dark` on a light system the title bar stays light.
+- Not verified: clicking the links and "Copy version info" (GPUI views are not in the accessibility
+  tree and no real click was sent); the clipboard content is covered only by the unit test of
+  `version_info()`.
+
 ## Hot reload
 
 Verdict: no working hot reload (see the result at the end of this section). GPUI 0.2.2 has no hot
@@ -785,6 +898,13 @@ stopwatch was used.
 | Tests with `--release`                                                 | `debug_selector`/`debug_bounds` are compiled out without `debug_assertions`. Raw window handle panics in test windows.                                                                                                                                                                        | Fixed click coordinates from layout constants; `cfg(test)` guard. About 20 minutes.                                                                                                                           |
 | `subsecond::call` around `render`                                      | `captured variable cannot escape FnMut closure body` (the `impl IntoElement` return borrows `self`).                                                                                                                                                                                          | `.into_any_element()` inside the closure.                                                                                                                                                                     |
 | `cargo-packager-updater`                                               | `Updater::check()` does not verify signatures, so a tampered manifest passes the check.                                                                                                                                                                                                       | Recorded; verification only exists in the download path.                                                                                                                                                      |
+| `Rgba::opacity`, `try_global_mut` (my guesses)                         | `error[E0599]: no method named `opacity` found for struct `gpui::Rgba``; `App` has no `try_global_mut` (use `has_global` + `global_mut`).                                                                                                                                                     | Two invented APIs, about 2 minutes. Counts for AI-assistant fit.                                                                                                                                              |
+| Activation policy                                                      | Not in 0.2.2; the research note said it existed because `main` has it.                                                                                                                                                                                                                        | About 30 lines of `objc2`, 20 minutes including testing with System Events.                                                                                                                                   |
+| Menu actions that need the main window                                 | `main.update(cx, ...)` inside `cx.on_action` worked from the menu, but `cx.active_window()` is `None` while the app is not active, so File > Close Window did nothing under scripted clicks.                                                                                                  | Moved Cmd+W handling into the view (`on_action` on the focused element). About 15 minutes of guessing before reading `active_window`.                                                                         |
+| Tray animation state                                                   | No timer API besides `background_executor().timer`; a fixed-deadline loop avoids drift.                                                                                                                                                                                                       | 100 lines, no surprises.                                                                                                                                                                                      |
+| Scenario schema                                                        | `Window::on_next_frame` is the only frame hook, so "presented frames" are draw requests; idle needed a passive mode (count `render` calls) so idle CPU is not inflated by forced redraws.                                                                                                     | Two recording modes plus a note in the JSON. About 1 hour.                                                                                                                                                    |
+| `update-check`                                                         | `Updater::check()` verifies nothing (KI-032); the signature check only runs inside `Update::download`.                                                                                                                                                                                        | `verify_ms` is download plus verify.                                                                                                                                                                          |
+| Build time                                                             | Dropping `runtime_shaders` made the `gpui` build script run `metal`: clean build of the app crate went from a few seconds (cached deps) to 1 min 2 s once.                                                                                                                                    | None needed.                                                                                                                                                                                                  |
 
 Scores and proxies (to be finalized with the other apps):
 
