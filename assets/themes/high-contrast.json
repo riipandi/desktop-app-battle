@@ -37,5 +37,13 @@
     "window": 12
   },
   "titlebar_height": 40,
-  "row_height": 28
+  "row_height": 28,
+  "motion": {
+    "fast_ms": 120,
+    "normal_ms": 200,
+    "slow_ms": 300,
+    "easing": "cubic-bezier(0.2, 0, 0, 1)",
+    "press_scale": 0.97,
+    "tooltip_delay_ms": 500
+  }
 }
