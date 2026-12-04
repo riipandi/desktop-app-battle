@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
-use gpui::{AsyncWindowContext, Entity, WeakEntity, Window};
+use gpui::{AppContext as _, AsyncWindowContext, Entity, WeakEntity, Window};
 use serde_json::{Map, Value, json};
 
 use crate::actions::{self, UiState};
@@ -68,6 +68,7 @@ pub enum Scenario {
     LayoutStress,
     Resize,
     PanicBg,
+    Images,
 }
 
 impl Scenario {
@@ -96,6 +97,7 @@ impl Scenario {
             "layout-stress" => Self::LayoutStress,
             "resize" => Self::Resize,
             "panic-bg" => Self::PanicBg,
+            "images" => Self::Images,
             _ => return None,
         })
     }
@@ -125,6 +127,7 @@ impl Scenario {
             Self::LayoutStress => "layout-stress",
             Self::Resize => "resize",
             Self::PanicBg => "panic-bg",
+            Self::Images => "images",
         }
     }
 
@@ -1016,6 +1019,59 @@ pub async fn run(
             );
             probe.end(&this, cx)?
         }
+        Scenario::Images => {
+            let rss_before = rss_bytes();
+            let (signal, decoded) = async_channel::bounded(1);
+            // The grid replaces the page in the main window (next to the sidebar).
+            this.update_in(cx, |view, window, cx| {
+                let dir = crate::editor::fixture_path("images");
+                view.images = Some(cx.new(|cx| {
+                    let mut grid = crate::images::ImagesView::new(dir, crate::ui::layout::SIDEBAR);
+                    grid.report_tx = Some(signal);
+                    grid.start(window, cx);
+                    grid
+                }));
+                cx.notify();
+            })?;
+            let report =
+                recv_within(cx, &decoded, 120.0, "the thumbnails were not decoded").await?;
+            if report.images == 0 {
+                return Err(anyhow!(
+                    "no thumbnails in {}: run scripts/image-fixtures.sh",
+                    crate::editor::fixture_path("images").display()
+                ));
+            }
+            sleep(cx, SETTLE_SECONDS).await;
+            let rss_after = rss_bytes();
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::ImagesScroll)?;
+            sleep(cx, duration_seconds).await;
+            extra.insert("images".into(), json!(report.images));
+            extra.insert("failed".into(), json!(report.failed));
+            extra.insert(
+                "decode_done_ms".into(),
+                json!(r2(elapsed_ms(report.started, report.decoded_at))),
+            );
+            extra.insert(
+                "first_visible_ms".into(),
+                json!(
+                    report
+                        .first_visible
+                        .map(|at| r2(elapsed_ms(report.started, at)))
+                ),
+            );
+            extra.insert("rss_before_bytes".into(), json!(rss_before));
+            extra.insert("rss_after_bytes".into(), json!(rss_after));
+            extra.insert("rows_per_s".into(), json!(crate::images::ROWS_PER_SECOND));
+            extra.insert("duration_s".into(), json!(duration_seconds));
+            notes.push(
+                "thumbnails are 256x256 PNGs decoded with GPUI's decoder (Image::to_image_data, \
+                 cores minus one workers) on the background executor and kept as BGRA \
+                 images; the grid scrolls by grid rows at rows_per_s (scroll_to_item); \
+                 rss_after_bytes is read 1 s after the last decode, before the scroll"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
@@ -1215,9 +1271,10 @@ fn visible_ms(report: &OpReport) -> f64 {
     elapsed_ms(report.started, report.done_visible)
 }
 
-pub const STATES: [&str; 11] = [
+pub const STATES: [&str; 12] = [
     "editor",
     "layout",
+    "images",
     "main",
     "main-native",
     "children",
@@ -1277,6 +1334,11 @@ pub async fn prepare_state(
         }
         "layout" => {
             this.update(cx, |view, cx| view.open_layout_window(cx))?;
+        }
+        "images" => {
+            this.update(cx, |view, cx| view.open_images_window(cx))?;
+            // The decode of 1,000 thumbnails runs in the window; give it time to finish.
+            sleep(cx, 3.0).await;
         }
         "fonts" => {
             this.update(cx, |view, cx| view.open_fonts(cx))?;

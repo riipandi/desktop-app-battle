@@ -12,6 +12,7 @@ mod fonts;
 mod format;
 mod grid;
 mod highlight;
+mod images;
 mod layout_demo;
 mod net;
 mod ops;
@@ -44,9 +45,9 @@ use crate::ui::{Endpoints, MainView, Shared, frame_presented, open_main_window};
 
 const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
-[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim|routes|panic-bg>] \
+[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim|routes|panic-bg|images>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
-[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--fixtures=<dir>] [--keymap=<file.json>] [--state=<editor|layout|main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
+[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--fixtures=<dir>] [--keymap=<file.json>] [--state=<editor|layout|images|main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClientKind {

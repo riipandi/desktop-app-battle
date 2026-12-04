@@ -844,3 +844,14 @@ fn ui_background_panic_shows_an_error_and_the_window_keeps_working(cx: &mut Test
     visual.run_until_parked();
     assert_eq!(visual.windows().len(), 2);
 }
+
+#[gpui::test]
+fn ui_images_action_opens_one_window(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    for _ in 0..3 {
+        visual.dispatch_action(actions::ShowImages);
+        visual.run_until_parked();
+    }
+    assert_eq!(visual.windows().len(), 2, "one images window, not three");
+}

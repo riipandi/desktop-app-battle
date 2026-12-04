@@ -130,6 +130,7 @@ pub struct Shared {
     pub about_window: Option<WindowId>,
     pub editor_window: Option<WindowId>,
     pub layout_window: Option<WindowId>,
+    pub images_window: Option<WindowId>,
     pub next_child: usize,
     pub tray_clicks: u32,
 }
@@ -178,6 +179,8 @@ pub enum RecordMode {
     /// Redraw at every vsync while the code editor scrolls by wall-clock time
     /// (`editor-scroll`).
     EditorScroll,
+    /// Redraw at every vsync while the thumbnail grid scrolls by wall-clock time (`images`).
+    ImagesScroll,
     /// Redraw at every vsync while the window is resized one step per frame from `from` to
     /// `to` and back (`resize`).
     WindowResize {
@@ -274,6 +277,9 @@ pub struct MainView {
     pub(crate) recording: bool,
     pub(crate) scroll_started: Option<Instant>,
     pub(crate) editor_scroll_started: Option<Instant>,
+    pub(crate) images_scroll_started: Option<Instant>,
+    /// The thumbnail grid shown instead of the page (`images`).
+    pub(crate) images: Option<Entity<crate::images::ImagesView>>,
     /// `(from, to, steps, next step)` of a running `resize`.
     pub(crate) window_resize: Option<WindowResizeState>,
     pub(crate) resize_anim: Option<ResizeAnim>,
@@ -359,6 +365,8 @@ impl MainView {
             recording: false,
             scroll_started: None,
             editor_scroll_started: None,
+            images_scroll_started: None,
+            images: None,
             window_resize: None,
             resize_anim: None,
             startup_task: None,
@@ -565,6 +573,46 @@ impl MainView {
         }
     }
 
+    /// View > Images (one instance): the thumbnail grid, decoded when the window opens.
+    pub fn open_images_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.shared.read(cx).images_window
+            && let Some(existing) = cx.windows().into_iter().find(|w| w.window_id() == id)
+        {
+            existing
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+            return;
+        }
+        let bounds = Bounds::centered(None, size(px(820.), px(620.)), cx);
+        let handle = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Images".into()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(px(360.), px(280.))),
+                ..Default::default()
+            },
+            |window, cx| {
+                platform::announce_window(window, "images");
+                cx.new(|cx| {
+                    cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                        .detach();
+                    let mut view =
+                        crate::images::ImagesView::new(crate::editor::fixture_path("images"), 0.0);
+                    view.start(window, cx);
+                    view
+                })
+            },
+        );
+        if let Ok(handle) = handle {
+            self.shared.update(cx, |shared, _| {
+                shared.images_window = Some(handle.window_id());
+            });
+        }
+    }
+
     /// File > Open Editor: the editor in its own window (one instance; a second request
     /// brings it to the front).
     pub fn open_editor_window(&mut self, cx: &mut Context<Self>) {
@@ -659,6 +707,7 @@ impl MainView {
         self.recording = true;
         self.scroll_started = matches!(mode, RecordMode::Scroll).then(Instant::now);
         self.editor_scroll_started = matches!(mode, RecordMode::EditorScroll).then(Instant::now);
+        self.images_scroll_started = matches!(mode, RecordMode::ImagesScroll).then(Instant::now);
         self.window_resize = match mode {
             RecordMode::WindowResize { from, to, steps } => Some((from, to, steps, 0)),
             _ => None,
@@ -727,6 +776,16 @@ impl MainView {
         {
             let row = (now.duration_since(started).as_secs_f64() * SCROLL_ROWS_PER_SECOND) as usize;
             editor.read(cx).scroll_to_line(row);
+        }
+        if let Some(started) = self.images_scroll_started
+            && let Some(images) = &self.images
+        {
+            let images = images.read(cx);
+            let rows = images.row_count().max(1);
+            let row = (now.duration_since(started).as_secs_f64() * crate::images::ROWS_PER_SECOND)
+                as usize
+                % rows;
+            images.scroll_to_row(row);
         }
         if let Some(resize) = self.resize_anim {
             let t = (now.duration_since(resize.started).as_secs_f64() / resize.seconds).min(1.0);
@@ -914,7 +973,7 @@ fn titlebar_drag(area: Div) -> Stateful<Div> {
 
 /// Progress of the running work: a filled bar when the fraction is known, a sliding segment
 /// otherwise.
-fn progress_bar(progress: Option<f32>, theme: Theme) -> AnyElement {
+pub(crate) fn progress_bar(progress: Option<f32>, theme: Theme) -> AnyElement {
     const WIDTH: f32 = 140.0;
     const SEGMENT: f32 = 48.0;
     let track = div()
@@ -1389,9 +1448,10 @@ impl MainView {
 
         let titlebar = self.render_titlebar(theme, zoom);
         let sidebar = self.render_sidebar(theme, cx);
-        let content = match &self.stress {
-            Some(stress) => stress.render(theme),
-            None => self.render_route(theme, &query, cx),
+        let content = match (&self.stress, &self.images) {
+            (Some(stress), _) => stress.render(theme),
+            (None, Some(images)) => images.clone().into_any_element(),
+            (None, None) => self.render_route(theme, &query, cx),
         };
         let context_menu = self.render_context_menu(theme, cx);
         crate::routes::on_navigation_buttons(div().id("main-root"), cx)
@@ -1723,6 +1783,9 @@ pub fn open_main_window(
             }
             if shared.layout_window.is_some_and(|id| !open.contains(&id)) {
                 shared.layout_window = None;
+            }
+            if shared.images_window.is_some_and(|id| !open.contains(&id)) {
+                shared.images_window = None;
             }
             cx.notify();
         });

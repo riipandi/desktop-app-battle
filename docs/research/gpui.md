@@ -1101,6 +1101,40 @@ window still handles a click) and the `panic-bg` scenario.
   (`cx.background_spawn`) catches nothing: a panic there is reported by the same hook, and the
   task's result never arrives. No crash report file or minidump was written.
 
+## Images
+
+Verdict: **works with built-in pieces (decoder, `img`, `uniform_list`); nothing hand-built except
+the grid math**. Verified by 3 unit tests (listing, PNG to BGRA, a decode failure), 2 headless UI
+tests (a window over 40 generated PNGs decodes all of them and reaches the done state; an empty
+folder shows the empty state), light and dark screenshots, and the `images` scenario through
+`scripts/bench-scenario.sh` (schema check passes).
+
+- Window: View > Images (`images.rs`, one instance, `--state=images`). Thumbnails are drawn at 96 px
+  (the files are 256 px squares) in a `uniform_list` whose rows hold as many cells as the window
+  width allows. States follow docs/design.md: decoding (`Decoding 1,000 images…` and a progress
+  bar), done (`1,000 images · Decoded in 54 ms`), empty (`No images found` with the command that
+  creates them), and decode failures counted in the status bar.
+- Decode: `gpui::Image::from_bytes(ImageFormat::Png, bytes).to_image_data(cx.svg_renderer())`, the
+  decoder the `img` element uses, called on `cx.background_executor()` by one worker per core minus
+  one. Workers take the next file from an atomic counter and send each result over an
+  `async_channel`; a foreground task (`cx.spawn_in`) drains it in batches and redraws, so the first
+  rows appear while the rest still decode. `SvgRenderer` is not exported by 0.2.2, so a function
+  that takes it cannot be written: `decode_file` takes a closure that captures it.
+- Display: `img(Arc<RenderImage>)` with `ObjectFit::Cover` and rounded corners. Decoded images stay
+  in memory as BGRA (256 KB each, 262 MB for 1,000) and the GPU atlas takes a texture tile for every
+  image that is drawn. There is no scroll bar for `uniform_list` in 0.2.2.
+- `images` scenario: the grid replaces the page in the main window (next to the sidebar).
+  `decode_done_ms` is the trigger to the last worker's finish stamp; `first_visible_ms` is the
+  trigger to the first presented frame that has thumbnails. After a 1 s pause the grid scrolls 20
+  grid rows per second (`scroll_to_item` on the list handle: 0.2.2 gives no pixel offset on
+  `UniformListScrollHandle`) for `--duration` seconds, and the frame fields cover that scroll.
+  Single run on a busy machine at 60 Hz (not a benchmark result): 1,000 images decoded in 29 to 63
+  ms, first thumbnails visible after 22 to 27 ms, RSS 104 MB before and 388 MB after, scroll p50
+  16.67 ms, p99 17.65 ms, 0 dropped.
+- Test limit: the headless test platform never runs `on_next_frame` callbacks, so anything that
+  waits for a presented frame (the scenario's report) cannot finish in a test. The done state is set
+  before that wait for this reason.
+
 ## Next steps (batch B, not done)
 
 Items 5 (images window and the `images` scenario), 6 (accessibility, IME gaps beyond the editor
@@ -1158,6 +1192,7 @@ stopwatch was used.
 | Theme choice, accent, theme file                                       | No theme API. `NSColor.controlAccentColor` through `msg_send!` needed `getRed:green:blue:alpha:` with `&mut f64`, which worked first time; `notify` 9 needed no changes from 8's API. A theme switch measured over six windows needed `window.window_handle()` and per-handle `update`, since nested updates of the active window error. | About 2 hours including the scenario and the menu check prefixes.                                                                                                                                                    |
 | Editor, syntax highlighting, input method                              | No text widget to copy: `examples/input.rs` is single-line. `Window::dispatch_event` is `pub` but returns a private type, so `error: type `gpui::window::DispatchEventResult` is private` at the call (even with `let _ =`). Row clicks for `input-latency` needed an `NSEvent` posted through `objc2`.                                  | About 4 hours for the buffer, the view, the input handler, syntect, tests and the scenarios; the clicks 20 minutes. The first run of the editor drew correctly, which the compiler errors before it did not predict. |
 | Layout demo, stress tree, resize                                       | No way to time layout from the app: frame times hide it at 60 Hz. A wrapper `Element` between `request_layout` and `prepaint` works because layout is computed in between. `grid_cols` takes a count only.                                                                                                                               | About 1 hour including the scenarios.                                                                                                                                                                                |
+| Images window and `images` scenario                                    | `Image::to_image_data` needs an `SvgRenderer`, a type 0.2.2 does not export, so a helper with that parameter does not compile; `on_next_frame` callbacks never run in the test platform, so a test that waited for a presented frame hung at `Decoding`.                                                                                 | A closure captures the renderer; the done state no longer waits for a frame. About 1.5 hours including the screenshots.                                                                                              |
 
 Scores and proxies (to be finalized with the other apps):
 
