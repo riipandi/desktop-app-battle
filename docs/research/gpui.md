@@ -1347,6 +1347,30 @@ Gaps and limits:
   calls the open function directly), and the Open File panel by hand (headless tests cannot open
   it).
 
+## Scrollbars
+
+Design spec: docs/design.md "Scrollbars". GPUI 0.2.2 ships no scrollbar element. It exposes the
+numbers a bar needs: `ScrollHandle::offset`, `max_offset`, `bounds`, `set_offset` (also inside
+`UniformListScrollHandle`, whose `base_handle` is public), and for `ListState`
+`max_offset_for_scrollbar`, `scroll_px_offset_for_scrollbar`, `set_offset_from_scrollbar`,
+`scrollbar_drag_started` and `scrollbar_drag_ended`. The widget that uses them lives in Zed's `ui`
+crate, not in `gpui`.
+
+Built in `scrollbar.rs` (about 300 lines with tests): a `ScrollSource` trait over those three
+handle types and one `canvas` element per axis. It paints a rounded thumb (`text_muted` at 50%,
+80% while dragged; 7 px, 11 px under the pointer; 24 px minimum length), handles thumb drag, track
+click (one page, Option-click jumps to the spot), and fades the thumb out 0.9 s after the last
+scroll. An idle bar asks for no frames (`request_animation_frame` only during the linger and the
+fade). "Show scroll bars: Always" and a connected mouse are read from
+`NSScroller.preferredScrollerStyle` through `objc2` (at most once a second; GPUI has no
+notification for it), which switches to the legacy look with a visible track. `BATTLE_SCROLLBARS`
+(`always` or `overlay`) overrides the system for screenshots and tests.
+
+Limits: the bar overlays the content (it does not reserve a gutter, so legacy mode covers 14 px of
+the rightmost column); no inertia or rubber-band; the thumb does not follow a drag past the track
+end the way AppKit's does; arrow-key and page-key scrolling belong to each view. Tests: thumb
+geometry, drag mapping, fade, and a headless drag and track click on a scrolled box.
+
 ## Next steps
 
 Batch B is done for gpui 0.2.2: images, accessibility (a recorded gap), IME and i18n, clipboard and

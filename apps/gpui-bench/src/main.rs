@@ -24,6 +24,7 @@ mod platform;
 mod router;
 mod routes;
 mod scenario;
+mod scrollbar;
 mod sidebar;
 mod text_input;
 mod theme;

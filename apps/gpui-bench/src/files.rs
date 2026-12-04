@@ -10,7 +10,8 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, FontWeight, ListAlignment, ListState, PathPromptOptions, Render,
-    SharedString, Task, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    ScrollHandle, SharedString, Task, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
 };
 use notify::{RecursiveMode, Watcher as _};
 
@@ -19,6 +20,7 @@ use crate::fonts::Fonts;
 use crate::format;
 use crate::markdown::{self, Block, Style};
 use crate::ops::{CancelGuard, elapsed_ms};
+use crate::scrollbar::{self, Axis, ScrollbarState};
 use crate::theme::Theme;
 use crate::ui::{ROW_HEIGHT, button, enabled_when, frame_presented, progress_bar};
 
@@ -119,11 +121,16 @@ struct CsvState {
     widths: Vec<f32>,
     numeric: Vec<bool>,
     scroll: UniformListScrollHandle,
+    /// The sideways scroll of the whole table (header and rows).
+    h_scroll: ScrollHandle,
+    v_bar: ScrollbarState,
+    h_bar: ScrollbarState,
 }
 
 struct MarkdownState {
     blocks: Vec<Block>,
     list: ListState,
+    bar: ScrollbarState,
 }
 
 enum Content {
@@ -447,6 +454,9 @@ impl FilesView {
                     order: Vec::new(),
                     sort: None,
                     scroll: UniformListScrollHandle::new(),
+                    h_scroll: ScrollHandle::new(),
+                    v_bar: ScrollbarState::default(),
+                    h_bar: ScrollbarState::default(),
                 });
             }
             Event::Rows(chunk, progress) => {
@@ -850,21 +860,46 @@ impl FilesView {
         )
         .track_scroll(csv.scroll.clone())
         .h_full();
+        let (v_bar, h_bar) = (csv.v_bar.clone(), csv.h_bar.clone());
+        let (scroll, h_scroll) = (csv.scroll.clone(), csv.h_scroll.clone());
         div()
-            .id("csv-scroll")
+            .relative()
             .flex_1()
             .min_h_0()
-            .overflow_x_scroll()
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .h_full()
-                    .w(px(total))
-                    .min_w_full()
-                    .child(header)
-                    .child(div().flex_1().min_h_0().child(body)),
+                    .id("csv-scroll")
+                    .size_full()
+                    .overflow_x_scroll()
+                    .track_scroll(&csv.h_scroll)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .h_full()
+                            .w(px(total))
+                            .min_w_full()
+                            .child(header)
+                            .child(div().flex_1().min_h_0().child(body)),
+                    ),
             )
+            // The vertical bar starts under the sticky header and leaves the corner free.
+            .child(scrollbar::scrollbar(
+                Axis::Vertical,
+                scroll,
+                &v_bar,
+                theme,
+                HEADER_HEIGHT,
+                scrollbar::BAR,
+            ))
+            .child(scrollbar::scrollbar(
+                Axis::Horizontal,
+                h_scroll,
+                &h_bar,
+                theme,
+                0.0,
+                scrollbar::BAR,
+            ))
             .into_any_element()
     }
 
@@ -892,6 +927,7 @@ impl FilesView {
         )
         .size_full();
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .pt(px(theme.spacing_lg))
@@ -903,6 +939,14 @@ impl FilesView {
                     .mx_auto()
                     .child(list),
             )
+            .child(scrollbar::scrollbar(
+                Axis::Vertical,
+                markdown.list.clone(),
+                &markdown.bar,
+                theme,
+                0.0,
+                0.0,
+            ))
             .into_any_element()
     }
 }
@@ -917,6 +961,7 @@ fn empty_markdown() -> Content {
     Content::Markdown(MarkdownState {
         blocks: Vec::new(),
         list: ListState::new(0, ListAlignment::Top, px(400.0)),
+        bar: ScrollbarState::default(),
     })
 }
 

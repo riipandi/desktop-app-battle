@@ -353,6 +353,18 @@ mod mac {
         }
     }
 
+    #[cfg_attr(test, allow(dead_code))]
+    /// `NSScroller.preferredScrollerStyle` is legacy (0): System Settings > "Show scroll bars" is
+    /// "Always", or a mouse is connected and it is "Automatic". The style 1 is overlay.
+    pub fn scrollers_always_visible() -> bool {
+        let Some(class) = AnyClass::get(c"NSScroller") else {
+            return false;
+        };
+        // SAFETY: a class getter with no arguments.
+        let style: isize = unsafe { msg_send![class, preferredScrollerStyle] };
+        style == 0
+    }
+
     pub fn show_about_panel() {
         let Some(application) = AnyClass::get(c"NSApplication") else {
             return;
@@ -585,6 +597,41 @@ pub fn reduce_motion() -> bool {
     #[cfg(all(target_os = "macos", not(test)))]
     {
         mac::reduce_motion()
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        false
+    }
+}
+
+/// Whether scroll bars stay visible (System Settings "Show scroll bars" is "Always", or a mouse
+/// is connected and it is "Automatic"). Read again at most once a second, so changing the
+/// setting while the app runs is picked up without a notification (GPUI 0.2.2 has none).
+///
+/// `BATTLE_SCROLLBARS=always` or `overlay` overrides the system (screenshots and tests need a
+/// fixed look).
+pub fn scrollers_always_visible() -> bool {
+    match std::env::var("BATTLE_SCROLLBARS").as_deref() {
+        Ok("always") => return true,
+        Ok("overlay") => return false,
+        _ => {}
+    }
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+        let mut cache = CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match *cache {
+            Some((at, value)) if at.elapsed() < Duration::from_secs(1) => value,
+            _ => {
+                let value = mac::scrollers_always_visible();
+                *cache = Some((Instant::now(), value));
+                value
+            }
+        }
     }
     #[cfg(any(not(target_os = "macos"), test))]
     {
