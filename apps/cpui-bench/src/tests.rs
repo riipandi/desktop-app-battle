@@ -1522,3 +1522,24 @@ fn settings_says_when_notifications_are_not_available() {
     assert!(harness.has_label("Notifications"));
     assert!(harness.has_label("Not available in this run."));
 }
+
+// ---- crash handling -----------------------------------------------------------------------------
+
+#[test]
+fn a_background_panic_shows_an_error_banner_and_the_window_keeps_working() {
+    crate::crash::install_hook();
+    let mut harness = Harness::new(bench(None));
+    crate::crash::panic_in_background("boom on purpose");
+    harness.wait_for("the panic report", |app| app.crash.is_some());
+    let banner = "A background task failed.";
+    assert!(harness.has_label(banner));
+    assert!(harness.has_label("battle-worker: boom on purpose"));
+    // The UI still works: a click on a sidebar link navigates.
+    harness.click(Role::Link, "Data");
+    assert_eq!(harness.app.router.current(), Route::Data);
+    assert!(harness.has_label(banner), "the banner stays on every route");
+    harness.click(Role::Button, "Dismiss");
+    harness.frame();
+    assert!(harness.app.crash.is_none());
+    assert!(!harness.has_label(banner));
+}

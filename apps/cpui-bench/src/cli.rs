@@ -30,6 +30,7 @@ pub enum Scenario {
     LayoutStress,
     Resize,
     Images,
+    PanicBg,
 }
 
 impl Scenario {
@@ -58,6 +59,7 @@ impl Scenario {
             "layout-stress" => Scenario::LayoutStress,
             "resize" => Scenario::Resize,
             "images" => Scenario::Images,
+            "panic-bg" => Scenario::PanicBg,
             _ => return None,
         })
     }
@@ -87,6 +89,7 @@ impl Scenario {
             Scenario::LayoutStress => "layout-stress",
             Scenario::Resize => "resize",
             Scenario::Images => "images",
+            Scenario::PanicBg => "panic-bg",
         }
     }
 }
@@ -327,6 +330,7 @@ mod tests {
             "layout-stress",
             "resize",
             "images",
+            "panic-bg",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

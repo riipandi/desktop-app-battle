@@ -1350,6 +1350,30 @@ macOS; a notification has a title, body and click, but no action buttons.** Evid
 - **Cost**: the crate adds `block2` and `objc2` calls only; the binary grew by the size of the
   UserNotifications glue (not measured separately).
 
+## Crash handling
+
+Verdict: **no crash reporter or panic isolation in cpui; a panic hook plus a channel to the UI is
+enough for a background thread.** `panic = "unwind"` (the default) keeps a panicking worker
+from touching the UI thread.
+
+- **Pattern** (`crash.rs`): `std::panic::set_hook` runs the previous hook (the stderr message),
+  skips the main thread, and pushes `{thread, message}` onto a static `Mutex<Vec<_>>`; then it calls
+  the `Waker` that `update` stored, because cpui draws on demand and would not redraw otherwise.
+  `Bench::drain` takes the reports and keeps the latest; the main window draws an alert ("A
+  background task failed.") with the thread name and message and a Dismiss button, on every route.
+  The hook is installed in `main` before `cpui::run`.
+- **`panic-bg`**: a thread named `battle-worker` panics 1 s after the first frame;
+  `error_visible_ms` runs from its spawn to the presented frame that drew the banner (heartbeat
+  paint callback), and `ui_alive` is true when ten more frames follow within 2 s. Three runs:
+  4.6 to 5.0 ms, `ui_alive` and `error_shown` true each time.
+- **Tests**: a headless test panics on a worker, waits for the banner, clicks a sidebar link
+  (the UI still works), sees the banner on the next route, and dismisses it; a unit test covers
+  the payload text for `&str`, `String` and other payloads.
+- **Not covered**: a panic on the main thread (inside `App::ui` or `update`): the hook leaves
+  that to the default behaviour and it was not exercised, so whether cpui or winit unwinds
+  through the event loop is unknown. No crash report is written to disk; the hook is the place
+  to add one.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1499,6 +1523,11 @@ Friction log, in the order it happened. Times are rough.
     the other apps share. `Permission` is `non_exhaustive`, so the first `match` failed with
     `error[E0004]: non-exhaustive patterns: `_` not covered`. The spec's "Show" action does not
     exist; the live permission question could not be answered.
+35. **Crash handling** (45 min). The hook, the queue and the scenario were plain Rust. The one
+    cpui-specific point was the wake-up: a report that arrives while the window is idle shows
+    nothing until something redraws, so the hook holds the `Waker`. The first banner layout put
+    "Dismiss" off the right edge (the content column is as wide as the toolbar, KI-052), found
+    in a headless snapshot; the button now sits next to the message.
 
 ## Next steps
 

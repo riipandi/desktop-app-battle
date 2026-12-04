@@ -1320,6 +1320,46 @@ impl Bench {
                 }
             }
 
+            // panic-bg: a worker thread panics; the hook reports it and the window shows the error.
+            (Scenario::PanicBg, 0) if settled => {
+                self.begin_window();
+                let run = self.run();
+                run.mark = Some(now);
+                run.goto(1);
+                crate::crash::panic_in_background("the background task panicked on purpose");
+            }
+            (Scenario::PanicBg, 1) => {
+                if run_stage_age(&self.scenario) > Duration::from_secs(5) {
+                    fail("the panic was not reported");
+                }
+                if let Some(visible) = self.crash_visible {
+                    let started = self.run().mark.unwrap_or(now);
+                    let base = self.frame_count;
+                    let run = self.run();
+                    run.mark_ms = ms(visible.saturating_duration_since(started));
+                    run.base = base;
+                    run.goto(2);
+                }
+            }
+            // The window must keep presenting frames after the panic: ten more within 2 s.
+            (Scenario::PanicBg, 2) => {
+                let alive = self.frame_count >= self.run().base + 10;
+                if alive || run_stage_age(&self.scenario) > Duration::from_secs(2) {
+                    let mut extra = Map::new();
+                    extra.insert("panicked".into(), json!(true));
+                    extra.insert("ui_alive".into(), json!(alive));
+                    extra.insert("error_shown".into(), json!(self.crash.is_some()));
+                    extra.insert("error_visible_ms".into(), json!(self.run().mark_ms));
+                    self.run().notes.push(
+                        "a worker thread panics; a panic hook queues the report and wakes the \
+                         loop; the main window shows an error banner; error_visible_ms runs from \
+                         the spawn of the thread to the presented frame that drew the banner"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
             // input-latency: 100 clicks on grid rows, then 100 keystrokes in the search box.
             (Scenario::InputLatency, 0) if settled => {
                 self.start_query(None);

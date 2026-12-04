@@ -5,6 +5,7 @@ mod alerts;
 mod app;
 mod cli;
 mod cmd;
+mod crash;
 mod data;
 mod db;
 mod editor;
@@ -56,6 +57,7 @@ fn main() {
             std::process::exit(2);
         }
     };
+    crash::install_hook();
     let options = app::main_options(&config, &keymap);
     if let Err(error) = cpui::run(options, app::Bench::new(config, keymap)) {
         eprintln!("cpui-bench: {error}");

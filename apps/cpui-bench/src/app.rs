@@ -13,6 +13,7 @@ use crate::about;
 use crate::alerts::Alerts;
 use crate::cli::Config;
 use crate::cmd::{self, Cmd, Command};
+use crate::crash::{self, PanicReport};
 use crate::data::{Row, Source};
 use crate::db::{self, DbHandle};
 use crate::editor_ui::{self, EditorState};
@@ -390,6 +391,11 @@ pub struct Bench {
     pub pasted: Option<cpui::Bitmap>,
     /// A dialog a command asked for: the next main-window frame shows it.
     pub dialog_request: Option<DialogKind>,
+    /// A panic on a background thread, shown as a banner until dismissed (`crash.rs`).
+    pub crash: Option<PanicReport>,
+    /// The first presented frame that drew the banner, and the one before drawing it.
+    pub crash_visible: Option<Instant>,
+    crash_drawn: bool,
     /// System notifications; none in scenarios (they would add a permission prompt and the cost
     /// of a notification to the numbers) and in unit tests.
     alerts: Option<Alerts>,
@@ -542,6 +548,9 @@ impl Bench {
             import_rx,
             pasted: None,
             dialog_request: None,
+            crash: None,
+            crash_visible: None,
+            crash_drawn: false,
             alerts: None,
             pending_delete: None,
             export_dir: None,
@@ -630,6 +639,7 @@ impl Bench {
                 return outcome;
             }
             self.waker = Some(waker.clone());
+            crash::set_waker(waker.clone());
             if let Some(path) = self.cfg.theme_file.clone() {
                 self.use_theme_file(&path);
             }
@@ -1192,6 +1202,10 @@ impl Bench {
         self.drain_theme_file();
         self.ed.drain();
         self.images.drain();
+        if let Some(report) = crash::take_reports().pop() {
+            self.crash = Some(report);
+            self.crash_visible = None;
+        }
         if let Some(rx) = &self.db_rx {
             let messages: Vec<db::Msg> = rx.try_iter().collect();
             for message in messages {
@@ -1862,6 +1876,7 @@ impl Bench {
                 }
                 ui.column().w(1).h_fill().bg(theme.border).children(|_| {});
                 ui.column().w_fill().h_fill().children(|ui| {
+                    self.crash_banner(ui);
                     if self.images.in_main {
                         images::show(ui, &mut self.images);
                         return;
@@ -2178,6 +2193,32 @@ impl Bench {
         }
         if let Some(path) = first(ui.file_dialog_result("folder")) {
             self.export_dir = Some(path);
+        }
+    }
+
+    /// The error banner of a background panic: the app keeps running, the user can dismiss it.
+    fn crash_banner(&mut self, ui: &mut Ui<'_>) {
+        let Some(report) = &self.crash else { return };
+        self.crash_drawn |= self.crash_visible.is_none();
+        let detail = format!("{}: {}", report.thread, report.message);
+        let mut dismiss = false;
+        ui.row()
+            .w_fill()
+            .px(16)
+            .py(8)
+            .gap(12)
+            .items_center()
+            .children(|ui| {
+                ui.alert("A background task failed.").danger();
+                // The button sits next to the message: the row is as wide as the toolbar (KI-052).
+                if ui.button("Dismiss").clicked() {
+                    dismiss = true;
+                }
+                ui.text(detail.as_str()).muted().text_sm();
+            });
+        ui.separator();
+        if dismiss {
+            self.crash = None;
         }
     }
 
@@ -2779,6 +2820,9 @@ impl Bench {
         }
         self.ed.mark_visible(now);
         self.images.mark_visible(now);
+        if self.crash_visible.is_none() && std::mem::take(&mut self.crash_drawn) {
+            self.crash_visible = Some(now);
+        }
         let (selected, search) = (self.selected_seen, self.search_seen);
         for probe in self.input_probes.iter_mut().filter(|p| p.visible.is_none()) {
             let shown = match probe.effect {
