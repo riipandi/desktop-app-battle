@@ -7,6 +7,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use cpui::{Keymap, Waker};
 use tray_icon::menu::MenuEvent;
 
+use crate::theme::ThemeChoice;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cmd {
     Show,
@@ -38,6 +40,8 @@ pub enum Cmd {
     ToggleDock,
     /// The n-th entry of the File > Recent submenu.
     Recent(usize),
+    /// A View > Theme radio item.
+    Theme(ThemeChoice),
 }
 
 impl Cmd {
@@ -63,6 +67,9 @@ impl Cmd {
             "docs" => Cmd::Docs,
             "hide_dock" => Cmd::ToggleDock,
             "about" => Cmd::About,
+            other if ThemeChoice::from_id(other).is_some() => {
+                Cmd::Theme(ThemeChoice::from_id(other)?)
+            }
             other => Cmd::Recent(other.strip_prefix("recent")?.parse().ok()?),
         })
     }

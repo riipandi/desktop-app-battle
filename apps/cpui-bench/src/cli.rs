@@ -21,6 +21,7 @@ pub enum Scenario {
     TableSort,
     TableResize,
     Routes,
+    ThemeSwitch,
 }
 
 impl Scenario {
@@ -40,6 +41,7 @@ impl Scenario {
             "table-sort" => Scenario::TableSort,
             "table-resize" => Scenario::TableResize,
             "routes" => Scenario::Routes,
+            "theme-switch" => Scenario::ThemeSwitch,
             _ => return None,
         })
     }
@@ -60,6 +62,7 @@ impl Scenario {
             Scenario::TableSort => "table-sort",
             Scenario::TableResize => "table-resize",
             Scenario::Routes => "routes",
+            Scenario::ThemeSwitch => "theme-switch",
         }
     }
 }
@@ -112,6 +115,8 @@ pub struct Config {
     pub keymap: Option<PathBuf>,
     /// Route the main window starts on (`--route=/data`).
     pub route: Option<crate::router::Route>,
+    /// Design tokens loaded at start and reloaded when the file changes (`--theme-file`).
+    pub theme_file: Option<PathBuf>,
     pub http_base: String,
     pub update_url: Option<String>,
     /// Base64 minisign public key (the content of the `.pub` file, base64 encoded), as
@@ -142,6 +147,7 @@ impl Default for Config {
             native_titlebar: false,
             keymap: None,
             route: None,
+            theme_file: None,
             http_base: DEFAULT_HTTP_BASE.to_string(),
             update_url: None,
             update_pubkey: None,
@@ -168,6 +174,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--native-titlebar" => config.native_titlebar = true,
             "--tray-only" => config.tray_only = true,
             "--keymap" => config.keymap = Some(PathBuf::from(need(value)?)),
+            "--theme-file" => config.theme_file = Some(PathBuf::from(need(value)?)),
             "--route" => {
                 let path = need(value)?;
                 config.route = Some(
@@ -271,6 +278,7 @@ mod tests {
             "table-sort",
             "table-resize",
             "routes",
+            "theme-switch",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

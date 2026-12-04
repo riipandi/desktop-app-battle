@@ -240,6 +240,27 @@ mod mac {
         }
     }
 
+    /// The system accent color in sRGB (`NSColor.controlAccentColor`), 0 to 1 per channel.
+    pub fn system_accent() -> Option<(f32, f32, f32)> {
+        // SAFETY: class methods and a color conversion; every object is null-checked.
+        unsafe {
+            let color: *mut AnyObject = msg_send![class!(NSColor), controlAccentColor];
+            let space: *mut AnyObject = msg_send![class!(NSColorSpace), sRGBColorSpace];
+            if color.is_null() || space.is_null() {
+                return None;
+            }
+            let rgb: *mut AnyObject = msg_send![color, colorUsingColorSpace: space];
+            if rgb.is_null() {
+                return None;
+            }
+            let (mut red, mut green, mut blue, mut alpha) = (0f64, 0f64, 0f64, 0f64);
+            let _: () = msg_send![rgb, getRed: &mut red as *mut f64,
+                green: &mut green as *mut f64, blue: &mut blue as *mut f64,
+                alpha: &mut alpha as *mut f64];
+            Some((red as f32, green as f32, blue as f32))
+        }
+    }
+
     /// Brings the app to the front. An accessory app is not active by itself, so a window that is
     /// opened from the tray or the hotkey needs this to take focus.
     pub fn activate() {
@@ -399,6 +420,17 @@ pub fn show_standard_about(name: &str, version: &str, build: &str, copyright: &s
     mac::show_standard_about(name, version, build, copyright);
     #[cfg(not(target_os = "macos"))]
     let _ = (name, version, build, copyright);
+}
+
+/// The system accent color (macOS `controlAccentColor`); `None` elsewhere.
+pub fn system_accent() -> Option<cpui::Color> {
+    #[cfg(target_os = "macos")]
+    return mac::system_accent().map(|(r, g, b)| {
+        let byte = |v: f32| (v * 255.0).round() as u32;
+        cpui::Color::hex(byte(r) << 16 | byte(g) << 8 | byte(b))
+    });
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// Brings the app to the front (macOS).

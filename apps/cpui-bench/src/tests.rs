@@ -655,6 +655,64 @@ fn the_detail_route_shows_the_row_or_an_empty_state() {
     assert!(harness.has_label("Item 20000 is not loaded"));
 }
 
+// ---- themes ------------------------------------------------------------------------------
+
+#[test]
+fn theme_commands_switch_the_choice_and_the_menu_checkmark() {
+    use crate::theme::ThemeChoice;
+    let mut harness = Harness::new(bench(None));
+    assert_eq!(harness.app.menu_theme(), Some(ThemeChoice::System));
+    for choice in ThemeChoice::ALL {
+        harness.app.cmd_tx.send(Cmd::Theme(choice)).unwrap();
+        harness.update();
+        harness.frame();
+        assert_eq!(harness.app.theme_choice, choice);
+        assert_eq!(harness.app.menu_theme(), Some(choice));
+        assert_eq!(Cmd::from_id(choice.id()), Some(Cmd::Theme(choice)));
+    }
+    // Toggle Dark Mode (and Cmd+K Cmd+T) picks Light or Dark by what is shown.
+    harness.app.cmd_tx.send(Cmd::ToggleDark).unwrap();
+    harness.update();
+    harness.frame();
+    assert!(matches!(
+        harness.app.theme_choice,
+        ThemeChoice::Light | ThemeChoice::Dark
+    ));
+}
+
+#[test]
+fn a_theme_file_is_loaded_and_reloaded_when_it_changes() {
+    use crate::theme::{DARK, LIGHT};
+    let dir = std::env::temp_dir().join(format!("cpui-bench-theme-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("theme.json");
+    std::fs::write(&path, LIGHT).unwrap();
+    let mut harness = Harness::new(bench(None));
+    harness.app.use_theme_file(&path);
+    assert_eq!(
+        harness.app.menu_theme(),
+        None,
+        "a file theme checks no item"
+    );
+    // Motion off in the harness theme only until set_themes runs: step until the fade is over.
+    let settle = |harness: &mut Harness| {
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(10));
+            harness.update();
+            harness.frame();
+        }
+    };
+    settle(&mut harness);
+    assert!(!harness.app.is_dark);
+    std::fs::write(&path, DARK).unwrap();
+    let started = Instant::now();
+    while !harness.app.is_dark {
+        assert!(started.elapsed() < Duration::from_secs(5), "no reload");
+        settle(&mut harness);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ---- what the framework cannot test ------------------------------------------------------
 
 #[test]

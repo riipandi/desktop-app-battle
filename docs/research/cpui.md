@@ -1063,6 +1063,40 @@ Verdict: **no router in cpui; hand-built** (`apps/cpui-bench/src/router.rs`, 150
   M-series test machine, one run: cold 0.4 to 7.6 ms (About is the slowest: it decodes the icon and
   builds the credits), warm p50 0.9 ms, RSS +1.6 MB over 693 warm visits.
 
+## Themes
+
+Verdict: **theme system built in; accent, theme files and the menu are app code.**
+
+- cpui ships `Theme` (public fields: colors, font sizes, radii, spacing, `motion`), `Theme::light()`
+  and `dark()`, `with_accent`, and `Appearance::{System, Light, Dark}`. `Ui::set_themes`,
+  `set_theme` and `set_appearance` apply to every window at once (`ui.rs:337-392`; the
+  `Context` is shared), so "all windows switch together" needs no code. Built-in widgets follow the
+  theme with no per-widget work.
+- Design tokens: `theme.rs` maps `assets/themes/*.json` onto `Theme` fields (about 70 lines);
+  light, dark and high contrast are embedded, so `View > Theme` is four radio items
+  (System, Light, Dark, High Contrast) over `muda` check items kept to one checked by `sync`.
+- Accent: cpui has no system accent API. `platform::system_accent()` reads
+  `NSColor.controlAccentColor` through `objc2` (sRGB), and a token `"accent": "system"` uses it
+  (the selection color becomes the accent at 20% alpha). It is read every frame and re-applied on
+  change, because cpui gets no event for it. A live change in System Settings was not exercised.
+- `--theme-file=<file>`: loaded at start, watched with `notify` 8 (FSEvents, one watch on the
+  parent directory, so a save that replaces the file also fires) and re-applied on every change; a
+  half-written file that does not parse keeps the current theme. While a file theme is active no
+  menu item is checked. A test rewrites a file and waits for the app to turn dark.
+- The OS "Increase Contrast" setting is not followed (cpui has no API for it); High Contrast is a
+  menu choice only.
+- **Theme changes fade.** `set_themes` blends the old theme into the new one over
+  `2 * Theme::motion` (240 ms for the default 0.12 s; `context/settings.rs:274-287`). That is a nice
+  default and it dominates `theme-switch`: all six windows reach the new colors about 250 ms after
+  the trigger, but the first changed frame is presented after about 9 ms. The scenario reports both
+  (`switch_visible_ms_*` is the end of the fade; `switch_first_change_ms_p50` the start).
+- Menu checkmarks: `update` pushes the checked item, and it runs only on a wake, so a theme or
+  appearance change calls `nudge()` after applying; without it the check stayed on the old item
+  (found with System Events: after "High Contrast" the menu still showed System).
+- `theme-switch` (one run): 20 light/dark switches, p50 250.3 ms, max 250.8 ms; first visible
+  change p50 8.8 ms; `file_load_ms` 0.12; `file_visible_ms` 267 ms (fade plus about 17 ms of
+  watcher latency).
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1154,3 +1188,11 @@ Friction log, in the order it happened. Times are rough.
 22. **AI-assistant fit, routing**: guessed `IconName::Edit` for the editor and `Search` for data
     (fine, but `Code` and `Database` exist); assumed a `Table` scroll setter; nothing invented
     in the sidebar API.
+23. **Themes** (1.5 h). `Theme` has public fields and three setters, so the token mapping and the
+    four choices were quick. Two surprises: the 240 ms crossfade made the first `theme-switch` run
+    read a constant 250 ms (checked in `settings.rs`), and the menu checkmark stayed on the old
+    item until `update` was woken again. `NSColor` calls needed no `NSApplication` and worked in
+    the tests too. An `objc2` out-pointer call (`getRed:green:blue:alpha:`) compiled without
+    type checking of the selector; it worked first time.
+24. **AI-assistant fit, themes**: guessed `Color::luma` (absent; `Theme::is_dark` exists) and a
+    `Palette`-like struct in cpui (there is none, `set_themes(light, dark)` takes two themes).

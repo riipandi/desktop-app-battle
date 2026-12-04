@@ -23,6 +23,7 @@ use crate::metrics::{self, FrameRecorder};
 use crate::platform;
 use crate::router::{Route, Router, SIDEBAR};
 use crate::scenario::Run;
+use crate::theme::{self, ThemeChoice};
 use crate::tray::Tray;
 use crate::tray_anim::{Anim, Ticker};
 use crate::update;
@@ -83,7 +84,16 @@ pub fn about_options() -> Options {
 }
 
 pub fn main_options(config: &Config, keymap: &Keymap) -> Options {
-    let (light, dark) = crate::theme::themes();
+    let custom = config
+        .theme_file
+        .as_ref()
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let palette = theme::palette(
+        ThemeChoice::System,
+        custom.as_deref(),
+        platform::system_accent(),
+    );
+    let (light, dark) = (palette.light, palette.dark);
     Options {
         fonts: fonts::font_set(!config.no_embedded_fonts),
         keymap: keymap.clone(),
@@ -237,6 +247,19 @@ pub struct NavTrack {
     pub visible: Option<Instant>,
 }
 
+/// A theme change in flight: from the trigger until every window has presented a frame that
+/// was drawn with the new background (the `theme-switch` scenario).
+#[derive(Debug)]
+pub struct ThemeTrack {
+    pub requested: Instant,
+    /// The background before the change: a frame with another one has started to change.
+    pub from: Option<Color>,
+    pub expected: Color,
+    /// First presented frame per window that differs from `from`: cpui fades the theme in.
+    pub started: [Option<Instant>; 1 + MAX_CHILDREN as usize],
+    pub seen: [Option<Instant>; 1 + MAX_CHILDREN as usize],
+}
+
 /// State of the Settings page. Created on each visit and dropped when the user leaves: the page
 /// is rebuilt, unlike Home, which keeps its search text, selection and scroll position.
 #[derive(Debug, Default)]
@@ -317,7 +340,16 @@ pub struct Bench {
     pub col_widths: Vec<f32>,
     chord: Option<Instant>,
     focus_search: bool,
-    pending_appearance: Option<Appearance>,
+    pending_theme: Option<ThemeChoice>,
+    pub theme_choice: ThemeChoice,
+    /// Tokens of the `--theme-file`, while they are the active theme.
+    custom_theme: Option<String>,
+    theme_watch: Option<theme::FileWatch>,
+    theme_dirty: bool,
+    accent: Option<Color>,
+    /// The background each window's latest pass drew with: main, then children 1 to 5.
+    pub window_bg: [Option<Color>; 1 + MAX_CHILDREN as usize],
+    pub theme_track: Option<ThemeTrack>,
     pub is_dark: bool,
     pub zoom: f32,
     applied_zoom: f32,
@@ -420,7 +452,14 @@ impl Bench {
             col_widths: Vec::new(),
             chord: None,
             focus_search: false,
-            pending_appearance: None,
+            pending_theme: None,
+            theme_choice: ThemeChoice::System,
+            custom_theme: None,
+            theme_watch: None,
+            theme_dirty: false,
+            accent: None,
+            window_bg: [None; 1 + MAX_CHILDREN as usize],
+            theme_track: None,
             is_dark: false,
             zoom: 1.0,
             applied_zoom: 1.0,
@@ -467,6 +506,9 @@ impl Bench {
                 return outcome;
             }
             self.waker = Some(waker.clone());
+            if let Some(path) = self.cfg.theme_file.clone() {
+                self.use_theme_file(&path);
+            }
             // cpui draws on demand: after a hot patch, ask for a frame so the new code runs.
             #[cfg(feature = "hot-reload")]
             {
@@ -538,6 +580,7 @@ impl Bench {
             menu.sync(&MenuState {
                 insert_enabled: !self.insert_busy(),
                 dark: self.is_dark,
+                theme: self.menu_theme(),
                 dock_hidden: self.dock_hidden,
                 recent: self.recent.iter().map(|(label, _)| label.clone()).collect(),
             });
@@ -591,7 +634,82 @@ impl Bench {
     }
 
     pub fn set_appearance(&mut self, appearance: Appearance) {
-        self.pending_appearance = Some(appearance);
+        self.pending_theme = Some(match appearance {
+            Appearance::Light => ThemeChoice::Light,
+            Appearance::Dark => ThemeChoice::Dark,
+            _ => ThemeChoice::System,
+        });
+    }
+
+    /// Switches to a View > Theme choice (applied at the start of the next main-window pass).
+    pub fn set_theme(&mut self, choice: ThemeChoice) {
+        self.pending_theme = Some(choice);
+        self.nudge();
+    }
+
+    /// Starts reading and watching `path` as the active theme.
+    pub fn use_theme_file(&mut self, path: &std::path::Path) {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        match theme::FileWatch::start(path, waker) {
+            Ok(watch) => self.theme_watch = Some(watch),
+            Err(error) => eprintln!("cpui-bench: cannot watch {}: {error}", path.display()),
+        }
+        self.reload_theme_file(path);
+    }
+
+    fn reload_theme_file(&mut self, path: &std::path::Path) {
+        match std::fs::read_to_string(path) {
+            Ok(text) if serde_json::from_str::<serde_json::Value>(&text).is_ok() => {
+                self.custom_theme = Some(text);
+                self.theme_dirty = true;
+                self.nudge();
+            }
+            // A half-written file: keep the current theme, the next change event retries.
+            Ok(_) => {}
+            Err(error) => eprintln!("cpui-bench: cannot read {}: {error}", path.display()),
+        }
+    }
+
+    fn drain_theme_file(&mut self) {
+        let Some(watch) = &self.theme_watch else {
+            return;
+        };
+        if watch.changes.try_iter().count() > 0 {
+            let path = watch.path.clone();
+            self.reload_theme_file(&path);
+        }
+    }
+
+    /// Applies a pending theme change, a reloaded token file or a new system accent to cpui. The
+    /// theme is shared by every window, so this runs once, from the main window's pass.
+    fn apply_theme(&mut self, ui: &mut Ui<'_>) {
+        if let Some(choice) = self.pending_theme.take() {
+            self.theme_choice = choice;
+            self.custom_theme = None;
+            self.theme_dirty = true;
+            self.nudge();
+        }
+        // The accent can change in System Settings while the app runs; cpui gets no event for it.
+        if self.cfg.tray {
+            let accent = platform::system_accent();
+            if accent != self.accent {
+                self.accent = accent;
+                self.theme_dirty = true;
+            }
+        }
+        if std::mem::take(&mut self.theme_dirty) {
+            let palette =
+                theme::palette(self.theme_choice, self.custom_theme.as_deref(), self.accent);
+            ui.set_themes(palette.light, palette.dark);
+            ui.set_appearance(palette.appearance);
+        }
+    }
+
+    /// The checked View > Theme item: none while a token file is the active theme.
+    pub fn menu_theme(&self) -> Option<ThemeChoice> {
+        self.custom_theme.is_none().then_some(self.theme_choice)
     }
 
     /// A database write or an HTTP fetch is running (the tray shows its busy icon).
@@ -845,12 +963,11 @@ impl Bench {
             }
             Cmd::Find => self.focus_search = true,
             Cmd::ToggleDark => {
-                let wanted = if self.is_dark {
+                self.set_appearance(if self.is_dark {
                     Appearance::Light
                 } else {
                     Appearance::Dark
-                };
-                self.pending_appearance = Some(wanted);
+                });
             }
             Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
             // Opening an open window raises it, so a second click focuses the first.
@@ -861,6 +978,7 @@ impl Bench {
                 &about::build(),
                 about::COPYRIGHT,
             ),
+            Cmd::Theme(choice) => self.set_theme(choice),
             Cmd::ToggleDock => self.dock_hidden = !self.dock_hidden,
             Cmd::ZoomIn => self.zoom = (self.zoom + 0.1).min(2.0),
             Cmd::ZoomOut => self.zoom = (self.zoom - 0.1).max(0.6),
@@ -920,6 +1038,7 @@ impl Bench {
     /// Applies everything the worker threads sent since the last call.
     pub fn drain(&mut self) {
         let now = Instant::now();
+        self.drain_theme_file();
         if let Some(rx) = &self.db_rx {
             let messages: Vec<db::Msg> = rx.try_iter().collect();
             for message in messages {
@@ -1402,10 +1521,13 @@ impl Bench {
         let new_frame = self.frame_stamp != ui.elapsed();
         self.frame_stamp = ui.elapsed();
         if new_frame {
-            self.is_dark = ui.theme().is_dark();
-            if let Some(appearance) = self.pending_appearance.take() {
-                ui.set_appearance(appearance);
+            let dark = ui.theme().is_dark();
+            if dark != self.is_dark {
+                // `update` pushes the checkmark state to the menu; nothing else would run it.
+                self.is_dark = dark;
+                self.nudge();
             }
+            self.apply_theme(ui);
             if (self.zoom - self.applied_zoom).abs() > f32::EPSILON {
                 ui.set_text_scale(TextScale::Fixed(self.zoom));
                 self.applied_zoom = self.zoom;
@@ -2117,6 +2239,7 @@ impl App for Bench {
             .filter(|n| *n < MAX_CHILDREN as usize)
         {
             self.child_presented[slot].get_or_insert_with(Instant::now);
+            self.theme_seen(slot + 1, Instant::now());
             return;
         }
         if tag != HEARTBEAT {
@@ -2161,6 +2284,14 @@ impl Bench {
     fn ui_inner(&mut self, ui: &mut Ui<'_>) {
         let window = ui.window();
         self.announce(window);
+        let slot = if window == Window::MAIN {
+            Some(0)
+        } else {
+            child_number(window).map(|n| n as usize)
+        };
+        if let Some(slot) = slot {
+            self.window_bg[slot] = Some(ui.theme().background);
+        }
         if window == Window::MAIN {
             self.main_ui(ui);
         } else if window == fonts_window() {
@@ -2198,8 +2329,23 @@ impl Bench {
         }
     }
 
+    /// Window `slot` (0 main, 1 to 5 children) presented a frame: if it was drawn with the
+    /// background the running theme change aims for, that window has switched.
+    fn theme_seen(&mut self, slot: usize, now: Instant) {
+        if let Some(track) = &mut self.theme_track {
+            let bg = self.window_bg[slot];
+            if track.started[slot].is_none() && bg != track.from {
+                track.started[slot] = Some(now);
+            }
+            if track.seen[slot].is_none() && bg == Some(track.expected) {
+                track.seen[slot] = Some(now);
+            }
+        }
+    }
+
     /// Marks the first painted frame that shows rows applied for the latest query or fetch.
     fn mark_visible(&mut self, now: Instant) {
+        self.theme_seen(0, now);
         if let Some(track) = &mut self.track {
             if track.visible.is_none() && track.first_update.is_some() {
                 track.visible = Some(now);

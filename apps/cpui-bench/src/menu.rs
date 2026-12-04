@@ -11,6 +11,8 @@ pub struct MenuState {
     pub insert_enabled: bool,
     pub dark: bool,
     pub dock_hidden: bool,
+    /// The checked View > Theme item; none while a `--theme-file` theme is active.
+    pub theme: Option<crate::theme::ThemeChoice>,
     pub recent: Vec<String>,
 }
 
@@ -38,12 +40,14 @@ mod mac {
 
     use super::MenuState;
     use crate::cmd::{Command, accelerator};
+    use crate::theme::ThemeChoice;
 
     pub struct AppMenu {
         menu: Menu,
         insert: MenuItem,
         dark: CheckMenuItem,
         hide_dock: CheckMenuItem,
+        themes: Vec<(ThemeChoice, CheckMenuItem)>,
         recent: [MenuItem; 3],
         shown: std::cell::RefCell<MenuState>,
     }
@@ -141,9 +145,29 @@ mod mac {
             let zoom_in = item("zoom_in", "Zoom In", keymap, Some(Command::ZoomIn));
             let zoom_out = item("zoom_out", "Zoom Out", keymap, Some(Command::ZoomOut));
             let zoom_reset = item("zoom_reset", "Reset Zoom", keymap, Some(Command::ZoomReset));
+            // Radio items: `muda` has no radio kind, so `sync` keeps exactly one checked.
+            let themes: Vec<(ThemeChoice, CheckMenuItem)> = ThemeChoice::ALL
+                .into_iter()
+                .map(|choice| {
+                    let item = CheckMenuItem::with_id(
+                        MenuId::new(choice.id()),
+                        choice.label(),
+                        true,
+                        false,
+                        None,
+                    );
+                    (choice, item)
+                })
+                .collect();
+            let theme_items: Vec<&dyn IsMenuItem> = themes
+                .iter()
+                .map(|(_, item)| item as &dyn IsMenuItem)
+                .collect();
+            let theme_menu = submenu("Theme", &theme_items)?;
             let view = submenu(
                 "View",
                 &[
+                    &theme_menu,
                     &dark,
                     &fonts,
                     &hide_dock,
@@ -179,6 +203,7 @@ mod mac {
                 insert,
                 dark,
                 hide_dock,
+                themes,
                 recent,
                 shown: std::cell::RefCell::new(MenuState::default()),
             })
@@ -186,6 +211,10 @@ mod mac {
 
         /// Dynamic state: enabled, checked and relabelled items.
         pub fn sync(&self, state: &MenuState) {
+            // A click toggles a check item by itself, so the radio state is pushed every time.
+            for (choice, item) in &self.themes {
+                item.set_checked(state.theme == Some(*choice));
+            }
             if *self.shown.borrow() == *state {
                 return;
             }

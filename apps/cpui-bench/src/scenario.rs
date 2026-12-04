@@ -18,6 +18,7 @@ use crate::cmd::Cmd;
 use crate::grid;
 use crate::metrics::{self, ms};
 use crate::router::Route;
+use crate::theme::{self, ThemeChoice};
 
 /// Time between the first frame and the first scripted action (the schema's settle time).
 const SETTLE: Duration = Duration::from_secs(1);
@@ -57,6 +58,9 @@ const ROUTES_CYCLE: [Route; 7] = [
     Route::Item(1),
 ];
 const ROUTE_PASSES: usize = 100;
+/// `theme-switch`: alternating light and dark switches, and the pause between two of them.
+const THEME_SWITCHES: usize = 20;
+const THEME_PAUSE: Duration = Duration::from_millis(150);
 
 /// One measured window: from the scenario's trigger to its end.
 struct Window {
@@ -89,6 +93,9 @@ pub struct Run {
     rss_before: Option<u64>,
     updates_before: usize,
     finished: bool,
+    /// `theme-switch`: the directory of the token file it rewrites, and the file's load time.
+    scratch: Option<std::path::PathBuf>,
+    file_load_ms: f64,
 }
 
 impl Run {
@@ -111,6 +118,8 @@ impl Run {
             rss_before: None,
             updates_before: 0,
             finished: false,
+            scratch: None,
+            file_load_ms: 0.0,
         }
     }
 
@@ -848,6 +857,137 @@ impl Bench {
                 }
             }
 
+            // theme-switch: five children, 20 light/dark switches, then a rewrite of the token file.
+            (Scenario::ThemeSwitch, 0) if settled => {
+                self.set_theme(ThemeChoice::Light);
+                self.run().goto(1);
+            }
+            (Scenario::ThemeSwitch, 1) if run_stage_age(&self.scenario) >= THEME_PAUSE => {
+                let n = self.run().index as u32 + 1;
+                self.note_child_open(n);
+                ui.open_window(child_window(n), child_options(n));
+                self.run().goto(2);
+            }
+            (Scenario::ThemeSwitch, 2) => {
+                let index = self.run().index;
+                if self.child_presented[index].is_some() {
+                    let run = self.run();
+                    run.index += 1;
+                    if run.index >= MAX_CHILDREN as usize {
+                        run.goto(3);
+                    } else {
+                        run.goto(1);
+                    }
+                }
+            }
+            (Scenario::ThemeSwitch, 3) if settled => {
+                self.begin_window();
+                self.run().index = 0;
+                self.run().goto(4);
+            }
+            (Scenario::ThemeSwitch, 4) => {
+                let choice = if self.run().index.is_multiple_of(2) {
+                    ThemeChoice::Dark
+                } else {
+                    ThemeChoice::Light
+                };
+                let expected = theme::palette(choice, None, None).background(false);
+                self.start_theme_track(expected);
+                self.set_theme(choice);
+                self.run().goto(5);
+            }
+            (Scenario::ThemeSwitch, 5) => {
+                if let Some((took, started)) = self.theme_track_done() {
+                    let run = self.run();
+                    run.list.push(json!(took));
+                    run.keys.push((started, 0.0));
+                    run.index += 1;
+                    run.goto(6);
+                }
+            }
+            (Scenario::ThemeSwitch, 6) if run_stage_age(&self.scenario) >= THEME_PAUSE => {
+                if self.run().index < THEME_SWITCHES {
+                    self.run().goto(4);
+                } else {
+                    self.run().goto(7);
+                }
+            }
+            // The token file starts as the light theme and is rewritten as high contrast.
+            (Scenario::ThemeSwitch, 7) => {
+                let dir = std::env::temp_dir().join(format!("cpui-theme-{}", std::process::id()));
+                if std::fs::create_dir_all(&dir).is_err()
+                    || std::fs::write(dir.join("hc.json"), theme::HIGH_CONTRAST).is_err()
+                    || std::fs::write(dir.join("theme.json"), theme::LIGHT).is_err()
+                {
+                    fail("cannot write the scratch theme file");
+                }
+                self.use_theme_file(&dir.join("theme.json"));
+                let run = self.run();
+                run.scratch = Some(dir);
+                run.goto(8);
+            }
+            (Scenario::ThemeSwitch, 8) if run_stage_age(&self.scenario) >= SETTLE / 2 => {
+                let dir = self.run().scratch.clone().unwrap_or_default();
+                let started = Instant::now();
+                let tokens = std::fs::read_to_string(dir.join("hc.json")).unwrap_or_default();
+                let palette = theme::palette(ThemeChoice::System, Some(&tokens), None);
+                let load_ms = ms(started.elapsed());
+                self.run().file_load_ms = load_ms;
+                self.start_theme_track(palette.background(false));
+                if std::fs::write(dir.join("theme.json"), &tokens).is_err() {
+                    fail("cannot rewrite the scratch theme file");
+                }
+                self.run().goto(9);
+            }
+            (Scenario::ThemeSwitch, 9) => {
+                if let Some((took, _)) = self.theme_track_done() {
+                    let run = self.run();
+                    let first: Vec<f64> = run.keys.iter().map(|k| k.0).collect();
+                    let switches: Vec<f64> = run
+                        .list
+                        .iter()
+                        .filter_map(serde_json::Value::as_f64)
+                        .collect();
+                    let mut extra = Map::new();
+                    extra.insert("windows".into(), json!(1 + MAX_CHILDREN));
+                    extra.insert("switches".into(), json!(switches.len()));
+                    extra.insert(
+                        "switch_visible_ms_p50".into(),
+                        json!(round2(metrics::percentile(&switches, 50.0))),
+                    );
+                    extra.insert(
+                        "switch_visible_ms_max".into(),
+                        json!(round2(switches.iter().copied().fold(0.0, f64::max))),
+                    );
+                    extra.insert(
+                        "switch_first_change_ms_p50".into(),
+                        json!(round2(metrics::percentile(&first, 50.0))),
+                    );
+                    extra.insert(
+                        "theme_fade_ms".into(),
+                        json!(round2(cpui::Theme::light().motion as f64 * 2000.0)),
+                    );
+                    extra.insert("file_load_ms".into(), json!(round2(run.file_load_ms)));
+                    extra.insert("file_visible_ms".into(), json!(took));
+                    if let Some(dir) = run.scratch.take() {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
+                    run.notes.push(
+                        "a switch is set_themes plus set_appearance on the next main-window \
+                         pass, timed from the trigger to the last of the six windows (main and \
+                         five children) to present a frame drawn with the new background; cpui \
+                         fades a theme change in over theme_fade_ms (2 x Theme::motion), so the \
+                         switch times include that animation, and switch_first_change_ms_p50 is \
+                         the first presented frame that already differs from the old theme in \
+                         all windows; file tokens are read from a scratch copy of \
+                         high-contrast.json, and file_visible_ms includes the notify (FSEvents) \
+                         latency and the same fade"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
             // db-write: click "Insert 10k", measure until the result is painted.
             (Scenario::DbWrite, 0) if settled => {
                 self.begin_window();
@@ -993,6 +1133,30 @@ impl Bench {
             }
             _ => {}
         }
+    }
+
+    /// Starts timing a theme change that ends with every window drawn on background `expected`.
+    fn start_theme_track(&mut self, expected: cpui::Color) {
+        self.theme_track = Some(crate::app::ThemeTrack {
+            requested: Instant::now(),
+            from: self.window_bg[0],
+            expected,
+            started: [None; 1 + MAX_CHILDREN as usize],
+            seen: [None; 1 + MAX_CHILDREN as usize],
+        });
+    }
+
+    /// Milliseconds from the trigger to the last window's frame, once all six have presented.
+    fn theme_track_done(&self) -> Option<(f64, f64)> {
+        let track = self.theme_track.as_ref()?;
+        let last = |marks: &[Option<Instant>]| {
+            let all = marks.iter().copied().collect::<Option<Vec<_>>>()?;
+            Some(ms(all
+                .into_iter()
+                .max()?
+                .saturating_duration_since(track.requested)))
+        };
+        Some((last(&track.seen)?, last(&track.started)?))
     }
 
     fn run(&mut self) -> &mut Run {
