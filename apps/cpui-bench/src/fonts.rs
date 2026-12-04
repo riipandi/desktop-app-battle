@@ -14,6 +14,13 @@ pub const HELVETICA_NEUE: FontKind = FontKind::Custom(0);
 /// `FontKind` of the Menlo stack (`Custom(1)`).
 pub const MENLO: FontKind = FontKind::Custom(1);
 
+/// One line in six scripts (AGENTS.md, phase 2 item 5): Latin, Japanese and Chinese, Arabic
+/// (right to left, inside the line), Devanagari, Thai, and an emoji ZWJ sequence (a family).
+pub const MIXED_SCRIPTS: &str = "Hello \u{65e5}\u{672c}\u{8a9e} \u{4e2d}\u{6587} \
+\u{645}\u{631}\u{62d}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645} \
+\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947} \u{e2a}\u{e27}\u{e31}\u{e2a}\u{e14}\u{e35} \
+\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
+
 /// Builds the font set shared by all windows. With `embedded` false, the interface and
 /// monospaced fonts are the platform defaults.
 pub fn font_set(embedded: bool) -> FontSet {

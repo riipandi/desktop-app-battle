@@ -1166,6 +1166,69 @@ absolute positioning inside a container, no RTL mirroring.** Demo: View > Layout
   132 frames, p50 2.6 ms, p99 16.7 ms, no dropped frames, 78 % of a core. The app does not count
   blank or stretched frames (`artifacts` is null); the CPU rasteriser draws each size from scratch.
 
+## Accessibility
+
+Verdict: **built in, one AccessKit tree per window; labels and roles come with the widgets, the
+data grid is the weak spot.** Evidence: `crates/cpui/src/access.rs` (the tree), `ui/widget.rs`
+(`aria_label`, `aria_role`, `aria_value`, `aria_range`), `docs/widgets.md` section 5.
+
+- **Tree**: widgets record a role, label, value, toggled, selected, sort direction and actions as
+  they are built; `Context::accessibility()` turns that into an AccessKit `TreeUpdate`, and the
+  winit adapter hands it to the platform (NSAccessibility on macOS, UI Automation on Windows,
+  AT-SPI through `zbus` on Linux). The tree is only built while assistive technology is on.
+- **App code needed**: two `.aria_label(..)` calls (the search box and the Settings note field,
+  whose only text was a placeholder). Everything else already had a name: buttons and sidebar
+  links take it from their label, column headers from the column title, child-window buttons from
+  the label given with `icon_only()`, images from `.alt(..)`.
+- **Checked headless** (`tests.rs`, no display):
+  `every_control_in_every_window_has_a_role_and_a_name` walks the main window on all seven routes
+  and the About, Fonts, Layout, Editor and child windows and fails on any button, link, text input,
+  column header, splitter or switch without a label;
+  `the_grid_exposes_a_table_with_header_cells_and_selectable_rows`;
+  `tab_walks_the_controls_in_reading_order_and_shift_tab_goes_back` (search box, six sidebar links,
+  six toolbar buttons, then the column headers; Shift+Tab goes back one).
+- **Checked on the running app** (`osascript`, System Events reading the AX tree of the process):
+  `AXTextField` "Search items", six `AXLink`, six `AXButton`, one `AXTable` with five `AXCell`
+  headers and five `AXSplitter`, then `AXRow` elements whose children are `AXStaticText` with the
+  cell values (`1 | bravo-000001 | books | 80.19 | Jan 1, 2024, 02:11`). The tree is created on
+  the first AX query: the first dump of a fresh process listed only the three window buttons and
+  an empty group, the second one (a second later) had everything.
+- **Gaps**:
+  - `Table` cannot be named (`TableBuilder` has no `aria_label`) and reports no row count: only
+    the rows that are built exist in the tree (24 of 10,000 at 1024x768), and `size_of_set` is
+    set for `List` only. A screen reader cannot say "row 3 of 10,000".
+  - System Events read `selected` of the selected row as `missing value`; the headless node says
+    selected. Not traced further.
+  - No Reduce Motion or Increase Contrast API in the crate (`grep -ri reduce.motion` finds
+    nothing); the OS settings could be read with `objc2` (`NSWorkspace`), not done here.
+  - VoiceOver itself was **not run** (it needs a person to turn it on and listen); the AX tree
+    above is what it would read. Accessibility Inspector was not opened either.
+
+## IME and internationalization
+
+Verdict: **works through cpui's own shaper and winit's input-method path; the live composition
+check is open.**
+
+- **Mixed-script line**: the Fonts window starts with one line: Latin, Japanese and Chinese,
+  Arabic, Devanagari, Thai and an emoji ZWJ family (`fonts::MIXED_SCRIPTS`). Screenshots (light
+  and dark, `--state=fonts`): the Han and kana come from the platform fallback, the Arabic is
+  joined and runs right to left inside the line, the Devanagari conjunct and the Thai marks are
+  shaped, and the ZWJ sequence is one family glyph (color emoji bitmap). No tofu boxes.
+- **Search box composition (headless)**:
+  `the_search_box_takes_ime_composition_and_right_to_left_text` sets `Input::preedit` (the
+  composition string winit reports) while the box is focused: the text stays empty, the placeholder
+  is replaced by the preedit, and a committed `日本語` and then an Arabic word land in the text.
+- **Editor**: the canvas editor already draws the preedit at the caret and calls `p.ime_caret`
+  (see "Text input and editor"); not driven by a real input source either.
+- **Not verified**: composition with a real input source (Japanese Hiragana, Pinyin), because
+  that needs a person to switch the input source and type. An attempt to inject
+  `setMarkedText:` / `insertText:` into the content view from inside the app (a temporary
+  patch, removed) did not reach the search box: the box stayed unfocused, so even a synthetic
+  `keyDown:` sent in the same run was ignored. That says nothing about the real IME path; it
+  stays in KNOWN_ISSUES as a manual check.
+- **Locale text**: `Locale::ja()` etc. exist for framework strings; the app does not switch
+  locales.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1283,6 +1346,14 @@ Friction log, in the order it happened. Times are rough.
     absolute positioning and no RTL mirroring, which the roadmap says. The stress tree needed a
     budget counter to land on exactly 5,000 nodes. A scenario to measure layout alone is not
     possible: only the whole frame is observable. The layout code compiled on the first try.
+29. **Accessibility and IME** (2 h). The AccessKit tree needed two `aria_label` calls; the rest
+    was a test that walks `Context::accessibility()`, which compiled and passed at once. Time
+    went to the live check: the first System Events dump of a new process showed only the window
+    buttons (the tree is created on the first AX query), which looked like "no accessibility"
+    until a second dump. About 30 minutes went into injecting `setMarkedText:` for a live IME
+    check, without result (focus never reached the search box in that run); dropped.
+30. **AI-assistant fit, accessibility**: no wrong API guesses; `aria_label` and `TreeUpdate::focus`
+    were found by reading `widget.rs` and `access.rs` before writing.
 
 ## Next steps
 

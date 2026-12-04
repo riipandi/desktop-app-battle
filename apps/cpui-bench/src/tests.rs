@@ -972,3 +972,195 @@ fn scenario_json_explains_null_frame_fields() {
     assert_eq!(report["frames"], 0);
     assert!(report["notes"].as_str().is_some_and(|n| !n.is_empty()));
 }
+
+// ---- accessibility, IME and i18n -----------------------------------------------------------
+
+/// Roles a user can focus or act on: each must have a name for a screen reader.
+fn acts(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Button
+            | Role::Link
+            | Role::TextInput
+            | Role::MultilineTextInput
+            | Role::ColumnHeader
+            | Role::Splitter
+            | Role::Switch
+            | Role::CheckBox
+    )
+}
+
+fn unnamed(harness: &Harness) -> Vec<String> {
+    harness
+        .ctx
+        .accessibility()
+        .nodes
+        .into_iter()
+        .filter(|(_, node)| acts(node.role()))
+        .filter(|(_, node)| node.label().unwrap_or_default().trim().is_empty())
+        .map(|(_, node)| format!("{:?}", node.role()))
+        .collect()
+}
+
+#[test]
+fn every_control_in_every_window_has_a_role_and_a_name() {
+    use crate::app::{about_window, child_window, editor_window, fonts_window, layout_window};
+    let mut harness = Harness::new(bench(None));
+    // The main window on every route, then each other window.
+    for route in [
+        Route::Home,
+        Route::Data,
+        Route::Files,
+        Route::Editor,
+        Route::Settings,
+        Route::About,
+        Route::Item(1),
+    ] {
+        harness.app.navigate(route);
+        harness.frame();
+        harness.frame();
+        assert_eq!(unnamed(&harness), Vec::<String>::new(), "route {route:?}");
+    }
+    for window in [
+        about_window(),
+        fonts_window(),
+        layout_window(),
+        editor_window(),
+        child_window(1),
+    ] {
+        harness.ctx.set_windows(window, &[Window::MAIN, window]);
+        harness.frame();
+        harness.frame();
+        assert_eq!(unnamed(&harness), Vec::<String>::new(), "window {window:?}");
+    }
+}
+
+#[test]
+fn the_grid_exposes_a_table_with_header_cells_and_selectable_rows() {
+    let harness = Harness::new(bench(None));
+    let nodes: Vec<Node> = harness
+        .ctx
+        .accessibility()
+        .nodes
+        .into_iter()
+        .map(|(_, node)| node)
+        .collect();
+    let count = |role| nodes.iter().filter(|node| node.role() == role).count();
+    assert_eq!(count(Role::Table), 1);
+    assert_eq!(count(Role::ColumnHeader), 5);
+    // Only the rows that are built exist in the tree: a 10,000-row table exposes a window of them.
+    let rows = count(Role::Row);
+    assert!((10..=40).contains(&rows), "{rows} rows in the tree");
+    assert_eq!(
+        nodes
+            .iter()
+            .filter(|node| node.role() == Role::Row && node.is_selected() == Some(true))
+            .count(),
+        1,
+        "the selected row is marked"
+    );
+    // The search box has a name and a placeholder; the sidebar marks its routes as links.
+    assert_eq!(
+        harness.node(Role::TextInput, "").label(),
+        Some("Search items")
+    );
+    assert_eq!(count(Role::Link), 6);
+}
+
+/// The name of the focused node: `Role text`.
+fn focused(harness: &Harness) -> String {
+    let tree = harness.ctx.accessibility();
+    tree.nodes
+        .iter()
+        .find(|(id, _)| *id == tree.focus)
+        .map(|(_, node)| format!("{:?} {}", node.role(), text_of(node)))
+        .unwrap_or_else(|| "(none)".into())
+}
+
+#[test]
+fn tab_walks_the_controls_in_reading_order_and_shift_tab_goes_back() {
+    let mut harness = Harness::new(bench(None));
+    let mut order: Vec<String> = Vec::new();
+    for _ in 0..13 {
+        harness.ctx.input.keys.push(cpui::Key::Tab);
+        harness.frame();
+        order.push(focused(&harness));
+    }
+    // Search box, the six sidebar routes, the six toolbar buttons: top to bottom, left to right.
+    let expected = [
+        "TextInput Search items",
+        "Link Home",
+        "Link Data",
+        "Link Files",
+        "Link Editor",
+        "Link Settings",
+        "Link About",
+        "Button Load from Database",
+        "Button Insert 10,000 Rows",
+        "Button Fetch from Server",
+        "Button Fetch 100 Requests",
+        "Button Open Window",
+        "Button Check for Updates…",
+    ];
+    assert_eq!(order, expected);
+    harness.ctx.input.shift = true;
+    harness.ctx.input.keys.push(cpui::Key::Tab);
+    harness.frame();
+    assert_eq!(focused(&harness), expected[11]);
+}
+
+#[test]
+fn the_search_box_takes_ime_composition_and_right_to_left_text() {
+    let mut harness = Harness::new(bench(None));
+    harness.click(Role::TextInput, "");
+    assert_eq!(
+        harness.node(Role::TextInput, "").placeholder(),
+        Some("Search items")
+    );
+    // Composition: the preedit replaces the placeholder but is not part of the text until commit.
+    harness.ctx.input.preedit = "\u{306b}\u{307b}\u{3093}\u{3054}".into();
+    harness.ctx.input.preedit_cursor = Some((12, 12));
+    harness.frame();
+    assert_eq!(harness.app.search, "");
+    assert_eq!(harness.node(Role::TextInput, "").placeholder(), None);
+    // Commit: Japanese text, then Arabic appended to it.
+    harness.ctx.input.preedit.clear();
+    harness.ctx.input.preedit_cursor = None;
+    harness.ctx.input.text = "\u{65e5}\u{672c}\u{8a9e}".into();
+    harness.frame();
+    assert_eq!(harness.app.search, "\u{65e5}\u{672c}\u{8a9e}");
+    harness.ctx.input.text = " \u{645}\u{631}\u{62d}\u{628}\u{627}".into();
+    harness.frame();
+    assert_eq!(
+        harness.node(Role::TextInput, "").value(),
+        Some("\u{65e5}\u{672c}\u{8a9e} \u{645}\u{631}\u{62d}\u{628}\u{627}")
+    );
+}
+
+#[test]
+fn the_fonts_window_has_the_mixed_script_line() {
+    use crate::app::fonts_window;
+    use crate::fonts::MIXED_SCRIPTS;
+    let mut harness = Harness::new(bench(None));
+    harness
+        .ctx
+        .set_windows(fonts_window(), &[Window::MAIN, fonts_window()]);
+    harness.frame();
+    assert!(harness.has_label(MIXED_SCRIPTS));
+    // Every script of the spec is in the line: Latin, CJK, Arabic, Devanagari, Thai, emoji ZWJ.
+    for (name, range) in [
+        ("Latin", 0x41..=0x7a),
+        ("CJK", 0x4e00..=0x9fff),
+        ("Hiragana-Kanji", 0x3040..=0x9fff),
+        ("Arabic", 0x600..=0x6ff),
+        ("Devanagari", 0x900..=0x97f),
+        ("Thai", 0xe00..=0xe7f),
+        ("emoji", 0x1f300..=0x1faff),
+        ("ZWJ", 0x200d..=0x200d),
+    ] {
+        assert!(
+            MIXED_SCRIPTS.chars().any(|c| range.contains(&(c as u32))),
+            "{name}"
+        );
+    }
+}

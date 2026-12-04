@@ -1675,6 +1675,7 @@ impl Bench {
                     let search = ui
                         .text_input(&mut self.search)
                         .placeholder("Search items")
+                        .aria_label("Search items")
                         .w(SEARCH_WIDTH)
                         .small()
                         .response();
@@ -2210,6 +2211,7 @@ impl Bench {
             ui.text("Scratch note").font_medium();
             ui.text_input(&mut note)
                 .placeholder("Cleared when you leave this page")
+                .aria_label("Scratch note")
                 .w(320);
         });
         if let Some(page) = self.settings.as_mut() {
@@ -2307,6 +2309,8 @@ impl Bench {
         ui.column().fill().p(16).gap(2).children(|ui| {
             ui.heading("Fonts");
             ui.scroll().w_fill().h_fill().gap(2).children(|ui| {
+                ui.text("Mixed scripts").muted().text_sm();
+                ui.text(fonts::MIXED_SCRIPTS).text_size(15);
                 for (family, kind, available) in families {
                     for (weight_name, weight) in weights {
                         let label = if available {
