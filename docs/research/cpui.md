@@ -1543,6 +1543,39 @@ encoder every app uses.
 - **Gaps**: see KI-106 (IME preedit, grapheme clusters, selection autoscroll, cursor blink) and
   KI-107 (nothing was typed by hand).
 
+## Web view
+
+Verdict: **embedded in the native layout with `wry`, through platform code.** View > Web View
+(Cmd+Shift+W) opens a window with a cpui toolbar and, under it, a `WKWebView` on
+`https://browserleaks.com/webgl` (`webview.rs`, `webview_ui.rs`); the `webview` scenario shows the
+same in the main window next to the sidebar. This needs the internet, unlike the other scenarios.
+
+- **Embedding**: cpui has no web view and does not expose its winit window, so the window's
+  content `NSView` is found by the window title (`platform::content_view`, the same lookup as the
+  traffic-light fit) and wrapped in a `HasWindowHandle` that returns an `AppKitWindowHandle`;
+  `wry` 0.58 (`WebViewBuilder::build_as_child`) adds the `WKWebView` as a subview. A transparent
+  custom area marks the rectangle in the layout; its rectangle at paint time is given to
+  `WebView::set_bounds` each pass, so the view follows window resizes and the sidebar. Two more
+  crates (`wry`, macOS only, and `raw-window-handle`) and one `unsafe` block for the handle.
+- **Messages**: Rust to JS is `evaluate_script` (a banner in the page); JS to Rust is
+  `window.ipc.postMessage` from an initialization script. The page reports `navigator.userAgent`
+  and the WebGL renderer (`WEBGL_debug_renderer_info`, "Apple GPU" here) and confirms the banner;
+  the toolbar shows both. Because the page is not ours, messages are length-limited and parsed
+  strictly (unit tested), navigation is limited to http and https, and a link opened from a
+  Markdown file is limited the same way.
+- **Navigation**: Reload is `WebView::reload`; Back and Forward are `history.back()` and
+  `history.forward()` evaluated in the page (wry has no history API), so both stay enabled except
+  Back before a second page loads. The address shown is the last URL from the page-load and
+  navigation handlers.
+- **WebGL**: works (WebGL 2.0 reported, the fingerprint image drawn). Cookies and storage are
+  WKWebView's defaults; no isolation option was set.
+- **Coexistence**: the native view sits above everything cpui draws, so cpui tooltips, menus and
+  overlays cannot cover it, and keys sent to the page never reach cpui (KI-109, KI-110).
+- **Scenario** (one run on a loaded machine, not a result): page `load` event 1.1 to 2.8 s after
+  the request, the native UI drew 161 frames meanwhile (p50 16.7 ms, p99 33.9 ms, 2 dropped),
+  app RSS 133 to 153 MB, the WebKit helpers went from 1 to 4 processes and from 2 to 138 MB, both
+  messages arrived.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1744,6 +1777,14 @@ Friction log, in the order it happened. Times are rough.
     (text is handled first). The login-shell test needs the user's shell and `login`, and passed.
 42. **AI-assistant fit, Terminal**: two wrong guesses: `Input::ctrl` and `Input::alt` (they do not
     exist; the keys come as `Shortcut`), and `Color::to_rgba8` (colors are `f32` fields).
+43. **Web view** (about 2 h, the quickest item). The plan from the research ("find the NSView,
+    give wry a handle") worked first time: `build_as_child` on the content view, bounds in
+    logical pixels from the area's paint rectangle, WebGL on, messages both ways. One compile
+    error: `PageLoadEvent` has no `PartialEq` (`matches!` instead). Surprises: WebKit's helper
+    processes are XPC services, not children of the app, so "processes added" had to be counted by
+    name across the machine; wry has no back or forward calls.
+44. **AI-assistant fit, Web view**: no wrong APIs; I first assumed wry would hand back a history
+    API. Checking `wry-0.58.2/src/lib.rs` showed `evaluate_script` and `reload` only.
 
 ## Next steps
 

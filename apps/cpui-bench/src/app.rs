@@ -38,6 +38,8 @@ use crate::theme::{self, ThemeChoice};
 use crate::tray::Tray;
 use crate::tray_anim::{Anim, Ticker};
 use crate::update;
+use crate::webview::WebState;
+use crate::webview_ui;
 
 pub const MAX_CHILDREN: u32 = 5;
 pub const ROW_HEIGHT: u32 = 28;
@@ -115,6 +117,16 @@ pub fn files_window() -> Window {
 
 pub fn files_options() -> Options {
     Options::new("Files").size(900, 640).min_size(480, 360)
+}
+
+pub const WEB_TITLE: &str = "Web View";
+
+pub fn web_window() -> Window {
+    Window::named("webview")
+}
+
+pub fn web_options() -> Options {
+    Options::new(WEB_TITLE).size(1000, 720).min_size(640, 420)
 }
 
 pub fn terminal_window() -> Window {
@@ -434,6 +446,8 @@ pub struct Bench {
     pub charts_seen: bool,
     pub terminal: TerminalState,
     pub terminal_seen: bool,
+    pub web: WebState,
+    pub web_seen: bool,
     pub files: FilesState,
     pub files_seen: bool,
     import_tx: Sender<import::Msg>,
@@ -610,6 +624,8 @@ impl Bench {
             charts_seen: false,
             terminal: TerminalState::new(),
             terminal_seen: false,
+            web: WebState::new(),
+            web_seen: false,
             files: FilesState::new(files_dir),
             files_seen: false,
             images_seen: false,
@@ -750,6 +766,11 @@ impl Bench {
         }
 
         self.announced.retain(|window| windows.contains(window));
+        // Closing the Web View window drops the native view.
+        if self.web.has_view() && !self.web.in_main && !windows.contains(&web_window()) {
+            self.web = WebState::new();
+            self.web_seen = false;
+        }
         // Closing the Terminal window ends its shell.
         if self.terminal.term.is_some()
             && !self.terminal.in_main
@@ -1213,6 +1234,7 @@ impl Bench {
             Cmd::ShowImages => host.open(images_window(), images_options()),
             Cmd::ShowCharts => host.open(charts_window(), charts_options()),
             Cmd::ShowTerminal => host.open(terminal_window(), terminal_options()),
+            Cmd::ShowWebView => host.open(web_window(), web_options()),
             Cmd::ToggleSidebar => self.toggle_sidebar(),
             Cmd::OpenFile => {
                 self.dialog_request = Some(DialogKind::OpenFile);
@@ -1738,6 +1760,7 @@ impl Bench {
             (Command::Docs, Cmd::Docs),
             (Command::OpenFile, Cmd::OpenFile),
             (Command::OpenTerminal, Cmd::ShowTerminal),
+            (Command::OpenWebView, Cmd::ShowWebView),
         ] {
             if ui.action(action) {
                 self.apply_cmd(command, ui);
@@ -2042,6 +2065,11 @@ impl Bench {
                             self.crash_banner(ui);
                             if self.images.in_main {
                                 images::show(ui, &mut self.images, sidebar_before + 5.0);
+                                return;
+                            }
+                            if self.web.in_main {
+                                self.web.window_title = MAIN_TITLE.to_string();
+                                webview_ui::show(ui, &mut self.web);
                                 return;
                             }
                             if self.terminal.in_main {
@@ -2924,6 +2952,10 @@ impl App for Bench {
             self.theme_seen(slot + 1, Instant::now());
             return;
         }
+        if tag == webview_ui::TAG_WEB {
+            webview_ui::paint(&mut self.web, rect);
+            return;
+        }
         if (terminal_ui::TAG_ROW..=terminal_ui::TAG_ROW_END).contains(&tag)
             || tag == terminal_ui::TAG_INPUT
         {
@@ -2992,6 +3024,9 @@ impl Bench {
         } else if window == images_window() {
             self.images_seen = true;
             images::show(ui, &mut self.images, 0.0);
+        } else if window == web_window() {
+            self.web_seen = true;
+            webview_ui::show(ui, &mut self.web);
         } else if window == terminal_window() {
             self.terminal_seen = true;
             let mut commands = Vec::new();
@@ -3037,6 +3072,8 @@ impl Bench {
             ("Layout Demo".to_string(), "layout".to_string())
         } else if window == images_window() {
             ("Images".to_string(), "images".to_string())
+        } else if window == web_window() {
+            (WEB_TITLE.to_string(), "webview".to_string())
         } else if window == terminal_window() {
             ("Terminal".to_string(), "terminal".to_string())
         } else if window == charts_window() {

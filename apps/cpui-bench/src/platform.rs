@@ -445,6 +445,16 @@ mod mac {
         }
     }
 
+    /// The window's content `NSView`, as an address, for embedding a web view in it.
+    pub fn content_view(title: &str) -> Option<usize> {
+        // SAFETY: as above.
+        unsafe {
+            let window = window_titled(title)?;
+            let view: *mut AnyObject = msg_send![window, contentView];
+            (!view.is_null()).then_some(view as usize)
+        }
+    }
+
     pub fn window_number(title: &str) -> Option<i64> {
         // SAFETY: as above.
         unsafe {
@@ -633,6 +643,17 @@ pub fn add_vibrancy(title: &str, radius: f64) -> bool {
     {
         let _ = (title, radius);
         false
+    }
+}
+
+/// The address of the content `NSView` of the window with this title (macOS, main thread).
+pub fn content_view(title: &str) -> Option<usize> {
+    #[cfg(target_os = "macos")]
+    return mac::content_view(title);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = title;
+        None
     }
 }
 

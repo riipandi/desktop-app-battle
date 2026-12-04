@@ -34,6 +34,8 @@ mod theme;
 mod tray;
 mod tray_anim;
 mod update;
+mod webview;
+mod webview_ui;
 mod work;
 
 #[cfg(test)]

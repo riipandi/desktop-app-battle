@@ -52,6 +52,8 @@ pub enum Cmd {
     ShowCharts,
     /// View > Terminal (Ctrl+Backquote).
     ShowTerminal,
+    /// View > Web View (Cmd+Shift+W).
+    ShowWebView,
     /// File > Open File…: choose a CSV or Markdown file for the Files window.
     OpenFile,
     /// File > Export: save the loaded rows as JSON (save dialog).
@@ -90,6 +92,7 @@ impl Cmd {
             "images" => Cmd::ShowImages,
             "charts" => Cmd::ShowCharts,
             "terminal" => Cmd::ShowTerminal,
+            "webview" => Cmd::ShowWebView,
             "open_file" => Cmd::OpenFile,
             "export" => Cmd::Export,
             "import" => Cmd::Import,
@@ -136,6 +139,8 @@ cpui::actions! {
         OpenFile = "open_file",
         /// Show the Terminal window (`ctrl-`` `).
         OpenTerminal = "open_terminal",
+        /// Show the Web View window (`mod-shift-w`).
+        OpenWebView = "open_web_view",
         /// Back in the route history (`mod-[`).
         GoBack = "go_back",
         /// Forward in the route history (`mod-]`).
@@ -166,6 +171,7 @@ pub fn default_keymap() -> Keymap {
         .bind("mod-e", Command::OpenEditor)
         .bind("mod-alt-o", Command::OpenFile)
         .bind("ctrl-`", Command::OpenTerminal)
+        .bind("mod-shift-w", Command::OpenWebView)
         .bind("mod-=", Command::ZoomIn)
         .bind("mod--", Command::ZoomOut)
         .bind("mod-0", Command::ZoomReset)

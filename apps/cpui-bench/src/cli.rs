@@ -42,6 +42,7 @@ pub enum Scenario {
     TermFlood,
     TermEcho,
     TermResize,
+    Webview,
 }
 
 impl Scenario {
@@ -82,6 +83,7 @@ impl Scenario {
             "term-flood" => Scenario::TermFlood,
             "term-echo" => Scenario::TermEcho,
             "term-resize" => Scenario::TermResize,
+            "webview" => Scenario::Webview,
             _ => return None,
         })
     }
@@ -123,6 +125,7 @@ impl Scenario {
             Scenario::TermFlood => "term-flood",
             Scenario::TermEcho => "term-echo",
             Scenario::TermResize => "term-resize",
+            Scenario::Webview => "webview",
         }
     }
 }
@@ -148,6 +151,7 @@ pub enum State {
     FilesMd,
     Charts,
     Terminal,
+    Webview,
 }
 
 impl State {
@@ -171,6 +175,7 @@ impl State {
             "files-md" => State::FilesMd,
             "charts" => State::Charts,
             "terminal" => State::Terminal,
+            "webview" => State::Webview,
             _ => return None,
         })
     }
@@ -435,6 +440,7 @@ mod tests {
             "term-flood",
             "term-echo",
             "term-resize",
+            "webview",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

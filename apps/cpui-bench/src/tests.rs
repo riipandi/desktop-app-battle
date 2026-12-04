@@ -2090,3 +2090,28 @@ fn closing_the_terminal_window_ends_its_shell() {
     harness.update();
     assert!(harness.app.terminal.term.is_none());
 }
+
+// ---- web view ------------------------------------------------------------------------------
+
+#[test]
+fn the_web_view_window_has_a_toolbar_and_explains_when_there_is_no_window_to_embed_in() {
+    use crate::app::web_window;
+    let mut harness = Harness::new(bench(None));
+    harness.windows.push(web_window());
+    harness
+        .ctx
+        .set_windows(web_window(), &[Window::MAIN, web_window()]);
+    for _ in 0..4 {
+        harness.update();
+        harness.frame();
+    }
+    // The toolbar is cpui widgets; the page is a native view that a headless host cannot add.
+    assert!(harness.has_label("The web view could not open"));
+    for label in ["Back", "Forward", "Reload"] {
+        assert!(harness.has_label(label), "{label}");
+    }
+    // Back needs a page before the current one.
+    let back = harness.node(Role::Button, "Back");
+    assert!(back.is_disabled());
+    assert!(harness.has_label("https://browserleaks.com/webgl"));
+}
