@@ -7,6 +7,7 @@ mod cmd;
 mod data;
 mod db;
 mod fonts;
+mod grid;
 mod hotkey;
 mod http;
 mod menu;

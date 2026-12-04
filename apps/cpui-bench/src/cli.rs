@@ -18,6 +18,8 @@ pub enum Scenario {
     HttpSlow,
     UpdateCheck,
     TrayAnim,
+    TableSort,
+    TableResize,
 }
 
 impl Scenario {
@@ -34,6 +36,8 @@ impl Scenario {
             "http-slow" => Scenario::HttpSlow,
             "update-check" => Scenario::UpdateCheck,
             "tray-anim" => Scenario::TrayAnim,
+            "table-sort" => Scenario::TableSort,
+            "table-resize" => Scenario::TableResize,
             _ => return None,
         })
     }
@@ -51,6 +55,8 @@ impl Scenario {
             Scenario::HttpSlow => "http-slow",
             Scenario::UpdateCheck => "update-check",
             Scenario::TrayAnim => "tray-anim",
+            Scenario::TableSort => "table-sort",
+            Scenario::TableResize => "table-resize",
         }
     }
 }
@@ -245,6 +251,8 @@ mod tests {
             "http-slow",
             "update-check",
             "tray-anim",
+            "table-sort",
+            "table-resize",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

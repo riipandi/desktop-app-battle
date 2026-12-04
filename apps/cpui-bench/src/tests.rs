@@ -197,7 +197,7 @@ fn filter_returns_the_rows_sqlite_matches() {
     };
     assert!(!rows.is_empty());
     assert_eq!(rows.len(), db.count_like("alpha-0001"));
-    assert!(rows.iter().all(|row| row.text.contains("alpha-0001")));
+    assert!(rows.iter().all(|row| row.name().contains("alpha-0001")));
 }
 
 #[test]
@@ -411,7 +411,7 @@ fn keyboard_navigation_moves_the_selection_and_scrolls() {
         .push(cpui::Shortcut::parse("end").unwrap());
     harness.frame();
     harness.frame();
-    assert_eq!(harness.app.selected, 9_999);
+    assert_eq!(harness.app.selected, Some(9_999));
     assert!(harness.has_label("placeholder item 10000"));
     harness
         .ctx
@@ -419,7 +419,66 @@ fn keyboard_navigation_moves_the_selection_and_scrolls() {
         .shortcuts
         .push(cpui::Shortcut::parse("up").unwrap());
     harness.frame();
-    assert_eq!(harness.app.selected, 9_998);
+    assert_eq!(harness.app.selected, Some(9_998));
+}
+
+// ---- data grid -----------------------------------------------------------------------------
+
+#[test]
+fn grid_shows_the_five_columns_with_formatted_cells() {
+    let db = TempDb::new("grid-cells");
+    let mut harness = Harness::new(bench(Some(&db)));
+    harness.app.start_query(None);
+    harness.wait_for("the load", wait_done);
+    for header in ["ID", "Name", "Category", "Price", "Created"] {
+        assert!(harness.has_label(header), "header {header}");
+    }
+    // Row 1 is `bravo-000001`, 80.19 in the real seed; the fixture writes 1.50 and Jan 1.
+    assert!(harness.has_label("bravo-000001"));
+    assert!(harness.has_label("1.50"));
+    assert!(harness.has_label("Jan 1, 2024, 00:00"));
+}
+
+#[test]
+fn clicking_a_header_sorts_off_the_ui_thread_and_again_reverses() {
+    let db = TempDb::new("grid-sort");
+    let mut harness = Harness::new(bench(Some(&db)));
+    harness.app.start_query(None);
+    harness.wait_for("the load", wait_done);
+    // Ascending by name: the fixture's names are `<word>-<id>`, so `alpha-000005` comes first.
+    harness.click(Role::ColumnHeader, "Name");
+    harness.wait_for("the sort", |app| app.order.is_some());
+    assert_eq!(harness.app.sort.map(|s| s.column), Some(1));
+    let first = harness.app.row_at(0).unwrap();
+    assert!(first.name().starts_with("alpha-"), "{}", first.name());
+    let last_ascending = harness.app.row_at(FIXTURE_ROWS as usize - 1).unwrap();
+    // A second click sorts descending: the old last row comes first.
+    harness.app.order = None;
+    harness.click(Role::ColumnHeader, "Name");
+    harness.wait_for("the second sort", |app| app.order.is_some());
+    assert_eq!(harness.app.row_at(0).unwrap().id, last_ascending.id);
+    // A third click clears the sort and the loaded order returns.
+    harness.click(Role::ColumnHeader, "Name");
+    harness.frame();
+    assert!(harness.app.sort.is_none() && harness.app.order.is_none());
+    assert_eq!(harness.app.row_at(0).unwrap().id, 1);
+}
+
+#[test]
+fn dragging_state_in_column_widths_resizes_a_column() {
+    let db = TempDb::new("grid-resize");
+    let mut harness = Harness::new(bench(Some(&db)));
+    harness.app.start_query(None);
+    harness.wait_for("the load", wait_done);
+    let width_of = |harness: &Harness| {
+        let bounds = harness.node(Role::ColumnHeader, "Name").bounds().unwrap();
+        bounds.x1 - bounds.x0
+    };
+    let before = width_of(&harness);
+    harness.app.col_widths[crate::grid::NAME_COLUMN] = 400.0;
+    harness.frame();
+    harness.frame();
+    assert!(width_of(&harness) > before + 100.0, "the Name column grew");
 }
 
 #[test]

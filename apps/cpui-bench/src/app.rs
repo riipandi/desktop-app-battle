@@ -1,11 +1,12 @@
 //! The bench app: state, `App` implementation and the three kinds of window.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use cpui::{
     Align, App, AppControl, Appearance, Color, FontWeight, Frame, IconName, Keymap, Options, Rect,
-    TextScale, Ui, Waker, Window,
+    Sort, TableColumn, TextScale, Ui, Waker, Window,
 };
 
 use crate::about;
@@ -14,6 +15,7 @@ use crate::cmd::{self, Cmd, Command};
 use crate::data::{Row, Source};
 use crate::db::{self, DbHandle};
 use crate::fonts::{self, HELVETICA_NEUE, MENLO};
+use crate::grid;
 use crate::hotkey::Hotkey;
 use crate::http::{self, HttpHandle};
 use crate::menu::{AppMenu, MenuState};
@@ -25,7 +27,9 @@ use crate::tray_anim::{Anim, Ticker};
 use crate::update;
 
 pub const MAX_CHILDREN: u32 = 5;
-pub const ROW_HEIGHT: u32 = 24;
+pub const ROW_HEIGHT: u32 = 28;
+/// Rows the grid shows at start when there is a database ("Load" brings in all of them).
+const INITIAL_ROWS: usize = 10_000;
 /// Tag of the heartbeat area whose `paint` callback marks each presented frame.
 const HEARTBEAT: u32 = 0;
 /// Tag of the 1x1 marker in child window `n` (`CHILD_TAG + n - 1`): its `paint` callback is the
@@ -187,6 +191,19 @@ pub struct Progress {
     pub visible: Option<Instant>,
 }
 
+/// Timing of the latest grid sort.
+#[derive(Debug)]
+pub struct SortTrack {
+    pub seq: u64,
+    pub requested: Instant,
+    pub column: usize,
+    pub rows: usize,
+    /// When the sort thread finished.
+    pub done_at: Option<Instant>,
+    /// First painted frame after the new order was applied.
+    pub visible: Option<Instant>,
+}
+
 #[derive(Debug)]
 pub struct InsertDone {
     /// When the worker finished the transaction.
@@ -243,7 +260,17 @@ pub struct Bench {
     pub cmd_tx: Sender<Cmd>,
     cmd_rx: Receiver<Cmd>,
     pub recent: Vec<(String, Cmd)>,
-    pub selected: usize,
+    /// The selected row of the grid, as a row of the sorted view.
+    pub selected: Option<usize>,
+    /// The grid's sort (header clicks) and the order the sort thread produced for it.
+    pub sort: Option<Sort>,
+    pub order: Option<Vec<u32>>,
+    sort_seq: u64,
+    sort_tx: Sender<grid::Sorted>,
+    sort_rx: Receiver<grid::Sorted>,
+    pub sort_track: Option<SortTrack>,
+    /// Widths of the resizable columns (negative: the declared width).
+    pub col_widths: Vec<f32>,
     chord: Option<Instant>,
     focus_search: bool,
     pending_appearance: Option<Appearance>,
@@ -274,7 +301,6 @@ pub struct Bench {
     /// First presented frame of each child window.
     pub child_presented: [Option<Instant>; MAX_CHILDREN as usize],
     pub scenario: Option<Run>,
-    pub scroll_target: Option<usize>,
     pub want_quit: bool,
     heartbeat: Instant,
 }
@@ -283,6 +309,7 @@ impl Bench {
     pub fn new(cfg: Config, keymap: Keymap) -> Bench {
         let (update_tx, update_rx) = channel();
         let (cmd_tx, cmd_rx) = channel();
+        let (sort_tx, sort_rx) = channel();
         Bench {
             cfg,
             started: false,
@@ -323,7 +350,14 @@ impl Bench {
             cmd_tx,
             cmd_rx,
             recent: Vec::new(),
-            selected: 0,
+            selected: Some(0),
+            sort: None,
+            order: None,
+            sort_seq: 0,
+            sort_tx,
+            sort_rx,
+            sort_track: None,
+            col_widths: Vec::new(),
             chord: None,
             focus_search: false,
             pending_appearance: None,
@@ -350,7 +384,6 @@ impl Bench {
             child_first_ui: Default::default(),
             child_presented: Default::default(),
             scenario: None,
-            scroll_target: None,
             want_quit: false,
             heartbeat: Instant::now(),
         }
@@ -386,6 +419,11 @@ impl Bench {
             self.refresh_ms = metrics::refresh_interval_ms();
             self.begin_scenario();
             self.begin_state();
+            // The grid starts with the first rows of the database; scenarios and screenshot
+            // states load what they need themselves.
+            if self.cfg.db.is_some() && self.cfg.scenario.is_none() && self.cfg.state.is_none() {
+                self.start_query_limit(None, Some(INITIAL_ROWS));
+            }
         }
 
         self.announced.retain(|window| windows.contains(window));
@@ -659,6 +697,10 @@ impl Bench {
                 self.apply_http(message, now);
             }
         }
+        let sorted: Vec<grid::Sorted> = self.sort_rx.try_iter().collect();
+        for sorted in sorted {
+            self.apply_sorted(sorted);
+        }
         let reports: Vec<update::Report> = self.update_rx.try_iter().collect();
         for report in reports {
             self.update_status = report.status.label();
@@ -675,8 +717,11 @@ impl Bench {
                 };
                 track.first_update.get_or_insert(now);
                 match (&mut self.source, first) {
-                    (Source::Rows(existing), false) => existing.extend(rows),
-                    _ => self.source = Source::Rows(rows),
+                    (Source::Rows(existing), false) => Arc::make_mut(existing).extend(rows),
+                    _ => {
+                        self.source = Source::rows(rows);
+                        self.order = None;
+                    }
                 }
                 self.source_version += 1;
             }
@@ -692,8 +737,13 @@ impl Bench {
                 track.done = Some((at, total, query_ms));
                 if total == 0 {
                     track.first_update.get_or_insert(now);
-                    self.source = Source::Rows(Vec::new());
+                    self.source = Source::rows(Vec::new());
+                    self.order = None;
                     self.source_version += 1;
+                }
+                // The rows are complete: bring them into the order the header shows.
+                if self.sort.is_some() {
+                    self.start_sort();
                 }
                 self.db_status = format!("database: {total} rows in {query_ms:.0} ms");
             }
@@ -745,8 +795,12 @@ impl Bench {
                     "http: {} rows, {bytes} bytes, fetch {fetch_ms:.0} ms, parse {parse_ms:.0} ms",
                     rows.len()
                 );
-                self.source = Source::Rows(rows);
+                self.source = Source::rows(rows);
+                self.order = None;
                 self.source_version += 1;
+                if self.sort.is_some() {
+                    self.start_sort();
+                }
             }
             http::Msg::Small {
                 gen_id,
@@ -809,12 +863,17 @@ impl Bench {
 
     /// Queries all rows (`None`) or the rows whose name contains `pattern`.
     pub fn start_query(&mut self, pattern: Option<String>) {
+        self.start_query_limit(pattern, None);
+    }
+
+    /// Like [`Bench::start_query`], stopping after `limit` rows.
+    pub fn start_query_limit(&mut self, pattern: Option<String>, limit: Option<usize>) {
         let now = Instant::now();
         let Some(db) = self.db_handle() else {
             self.db_status = "database: pass --db=<path> to use SQLite".into();
             return;
         };
-        let seq = db.query(pattern);
+        let seq = db.query(pattern, limit);
         self.track = Some(QueryTrack {
             seq,
             requested: now,
@@ -946,76 +1005,122 @@ impl Bench {
         if !pending {
             self.chord = None;
         }
-        // List navigation.
-        let len = self.source.len();
-        let last = len.saturating_sub(1);
-        let before = self.selected;
-        if ui.action(Command::ListUp) {
-            self.selected = self.selected.saturating_sub(1);
+        // Grid navigation (the table handles the same keys itself while it has focus).
+        let last = self.source.len().saturating_sub(1);
+        let current = self.selected.unwrap_or(0);
+        let mut moved = None;
+        for (action, target) in [
+            (Command::ListUp, current.saturating_sub(1)),
+            (Command::ListDown, (current + 1).min(last)),
+            (Command::ListPageUp, current.saturating_sub(PAGE_ROWS)),
+            (Command::ListPageDown, (current + PAGE_ROWS).min(last)),
+            (Command::ListHome, 0),
+            (Command::ListEnd, last),
+        ] {
+            if ui.action(action) {
+                moved = Some(target);
+            }
         }
-        if ui.action(Command::ListDown) {
-            self.selected = (self.selected + 1).min(last);
-        }
-        if ui.action(Command::ListPageUp) {
-            self.selected = self.selected.saturating_sub(PAGE_ROWS);
-        }
-        if ui.action(Command::ListPageDown) {
-            self.selected = (self.selected + PAGE_ROWS).min(last);
-        }
-        if ui.action(Command::ListHome) {
-            self.selected = 0;
-        }
-        if ui.action(Command::ListEnd) {
-            self.selected = last;
-        }
-        self.selected = self.selected.min(last);
-        if self.selected != before {
-            self.scroll_target = Some(self.selected);
+        // The table scrolls a changed selection into view.
+        if let Some(target) = moved {
+            self.selected = Some(target);
         }
         if ui.action(Command::OpenRow) {
             self.open_selected_row(ui);
         }
         if ui.action(Command::CopyRow)
-            && let Some((_, text)) = self.row_at(self.selected)
+            && let Some(row) = self.selected.and_then(|view| self.row_at(view))
         {
-            ui.copy_text(text);
+            ui.copy_text(row.line());
         }
     }
 
-    fn row_at(&self, index: usize) -> Option<(i64, String)> {
-        match &self.source {
-            Source::Placeholder => (index < crate::data::PLACEHOLDER_ROWS)
-                .then(|| (index as i64 + 1, format!("placeholder item {}", index + 1))),
-            Source::Rows(rows) => rows.get(index).map(|row| (row.id, row.text.clone())),
+    /// The row of the data behind row `view` of the sorted view.
+    fn data_index(&self, view: usize) -> usize {
+        match &self.order {
+            Some(order) if order.len() == self.source.len() => {
+                order.get(view).map_or(view, |row| *row as usize)
+            }
+            _ => view,
         }
+    }
+
+    pub fn row_at(&self, view: usize) -> Option<Row> {
+        self.source
+            .row(self.data_index(view))
+            .map(std::borrow::Cow::into_owned)
+    }
+
+    /// Sorts the loaded rows for the header's sort on a thread, or restores the loaded order
+    /// when the sort is cleared. The grid keeps showing the old order until the result arrives.
+    pub fn start_sort(&mut self) {
+        let Some(sort) = self.sort else {
+            self.order = None;
+            self.sort_track = None;
+            return;
+        };
+        let Source::Rows(rows) = &self.source else {
+            return;
+        };
+        let (Some(waker), true) = (self.waker.clone(), !rows.is_empty()) else {
+            return;
+        };
+        self.sort_seq += 1;
+        self.sort_track = Some(SortTrack {
+            seq: self.sort_seq,
+            requested: Instant::now(),
+            column: sort.column,
+            rows: rows.len(),
+            done_at: None,
+            visible: None,
+        });
+        grid::spawn_sort(
+            Arc::clone(rows),
+            sort,
+            self.sort_seq,
+            self.sort_tx.clone(),
+            waker,
+        );
+    }
+
+    fn apply_sorted(&mut self, sorted: grid::Sorted) {
+        let Some(track) = self.sort_track.as_mut().filter(|t| t.seq == sorted.seq) else {
+            return;
+        };
+        track.done_at = Some(sorted.at);
+        self.order = Some(sorted.order);
     }
 
     /// Opens the selected row in the first free child window.
     pub fn open_selected_row(&mut self, host: &mut dyn Host) {
-        let Some(row) = self.row_at(self.selected) else {
+        let Some(row) = self.selected.and_then(|view| self.row_at(view)) else {
             return;
         };
         if let Some(n) = next_free_child(|window| host.is_open(window)) {
-            self.child_rows[n as usize - 1] = Some(row);
+            self.child_rows[n as usize - 1] = Some((row.id, row.line()));
             host.open(child_window(n), child_options(n));
         }
     }
 
-    fn delete_row(&mut self, index: usize) {
+    fn delete_row(&mut self, view: usize) {
         if matches!(self.source, Source::Placeholder) {
             let rows = (0..crate::data::PLACEHOLDER_ROWS)
-                .map(|i| Row {
-                    id: i as i64 + 1,
-                    text: format!("placeholder item {}", i + 1),
-                })
+                .map(crate::data::placeholder_row)
                 .collect();
-            self.source = Source::Rows(rows);
+            self.source = Source::rows(rows);
         }
+        let data = self.data_index(view);
         if let Source::Rows(rows) = &mut self.source
-            && index < rows.len()
+            && data < rows.len()
         {
-            rows.remove(index);
+            Arc::make_mut(rows).remove(data);
+            self.order = None;
             self.source_version += 1;
+            let last = rows.len().saturating_sub(1);
+            self.selected = self.selected.map(|selected| selected.min(last));
+            if self.sort.is_some() {
+                self.start_sort();
+            }
         }
     }
 
@@ -1043,10 +1148,10 @@ impl Bench {
             .count();
         let free_child = next_free_child(|window| ui.is_window_open(window));
         let insets = ui.title_bar_insets();
-        let theme = ui.theme();
         let insert_busy = self.insert_busy();
         let mut row_action: Option<(usize, RowAction)> = None;
-        let mut clicked_row: Option<usize> = None;
+        let mut sort_clicked = false;
+        let mut activated_row: Option<usize> = None;
         ui.column().fill().children(|ui| {
             // Custom title bar: the native one is hidden and its area belongs to the content. The
             // traffic lights sit in the left inset; the bar drags the window and a double click
@@ -1125,67 +1230,84 @@ impl Bench {
                 if let Some(error) = &self.tray_error {
                     ui.text(format_args!("tray unavailable: {error}")).muted();
                 }
-                let selected = self.selected;
-                let list = ui
-                    .list(self.source.len())
-                    .row_height(ROW_HEIGHT)
-                    .fill()
-                    .show(|ui, index| {
-                        let (id, placeholder_text, rows_text) = match &self.source {
-                            Source::Placeholder => (index as i64 + 1, true, ""),
-                            Source::Rows(rows) => (rows[index].id, false, rows[index].text.as_str()),
+                let columns: Vec<TableColumn> = (0..grid::TITLES.len())
+                    .map(|column| {
+                        let base = TableColumn::new(grid::TITLES[column])
+                            .sortable()
+                            .resizable();
+                        let base = match grid::WIDTHS.get(column) {
+                            Some(width) => base.w(*width),
+                            None => base.w_fill(),
                         };
-                        let (_, response) = ui
-                            .row()
-                            .fill()
-                            .px(8)
-                            .gap(12)
-                            .when(index == selected, |row| row.bg(theme.accent.alpha(0.18)))
-                            .children_with_response(|ui| {
-                                ui.text(id).mono().w(80).text_align(Align::End);
-                                if placeholder_text {
-                                    ui.text(format_args!("placeholder item {id}"));
-                                } else {
-                                    ui.text(rows_text);
-                                }
-                            });
-                        if response.clicked() {
-                            clicked_row = Some(index);
-                        }
-                        let name = if placeholder_text {
-                            format!("placeholder item {id}")
+                        // ID and Price are numbers: right-aligned.
+                        if column == 0 || column == grid::PRICE_COLUMN {
+                            base.align(Align::End)
                         } else {
-                            rows_text.split("  ").next().unwrap_or_default().to_string()
+                            base
+                        }
+                    })
+                    .collect();
+                let (source, order) = (&self.source, self.order.as_deref());
+                let len = source.len();
+                let table = ui
+                    .table(&columns, len)
+                    .row_height(ROW_HEIGHT)
+                    .h_fill()
+                    .selected(&mut self.selected)
+                    .sort(&mut self.sort)
+                    .column_widths(&mut self.col_widths)
+                    .show(|cells, view| {
+                        let data = match order {
+                            Some(order) if order.len() == len => order[view] as usize,
+                            _ => view,
                         };
-                        ui.context_menu(&response).children(|ui| {
-                            if ui.menu_item("Copy Name").clicked() {
-                                ui.copy_text(&name);
-                                row_action = Some((index, RowAction::CopyName));
-                            }
-                            if ui.menu_item("Copy as JSON").clicked() {
-                                let json = serde_json::json!({
-                                    "id": id,
-                                    "name": name,
-                                    "text": if placeholder_text { name.as_str() } else { rows_text },
-                                });
-                                ui.copy_text(json.to_string());
-                                row_action = Some((index, RowAction::CopyJson));
-                            }
-                            if ui.menu_item("Delete Row").clicked() {
-                                row_action = Some((index, RowAction::Delete));
-                            }
-                        });
+                        let Some(row) = source.row(data) else { return };
+                        cells.text(row.id).mono();
+                        cells.text(row.name());
+                        cells.text(row.category());
+                        cells.text(format_args!("{:.2}", row.price));
+                        cells.text(grid::format_created(row.created_at()));
                     });
-                if let Some(row) = self.scroll_target.take() {
-                    ui.scroll_to_row(&list, row);
+                if table.sort_changed() {
+                    sort_clicked = true;
                 }
+                if let Some(view) = table.activated() {
+                    activated_row = Some(view);
+                }
+                let selection = self.selected;
+                ui.context_menu(&table.response()).children(|ui| {
+                    if ui.menu_item("Copy Name").clicked() {
+                        row_action = selection.map(|view| (view, RowAction::CopyName));
+                    }
+                    if ui.menu_item("Copy as JSON").clicked() {
+                        row_action = selection.map(|view| (view, RowAction::CopyJson));
+                    }
+                    if ui.menu_item("Delete Row").clicked() {
+                        row_action = selection.map(|view| (view, RowAction::Delete));
+                    }
+                });
             });
         });
-        if let Some(index) = clicked_row {
-            self.selected = index;
+        if sort_clicked {
+            self.start_sort();
         }
-        if let Some((index, RowAction::Delete)) = row_action {
-            self.delete_row(index);
+        if let Some(view) = activated_row {
+            self.selected = Some(view);
+            self.open_selected_row(ui);
+        }
+        match row_action {
+            Some((view, RowAction::CopyName)) => {
+                if let Some(row) = self.row_at(view) {
+                    ui.copy_text(row.name());
+                }
+            }
+            Some((view, RowAction::CopyJson)) => {
+                if let Some(row) = self.row_at(view) {
+                    ui.copy_text(row.json());
+                }
+            }
+            Some((view, RowAction::Delete)) => self.delete_row(view),
+            None => {}
         }
     }
 
@@ -1519,6 +1641,12 @@ impl Bench {
         if let Some(track) = &mut self.http_track
             && track.visible.is_none()
             && track.applied.is_some()
+        {
+            track.visible = Some(now);
+        }
+        if let Some(track) = &mut self.sort_track
+            && track.visible.is_none()
+            && track.done_at.is_some()
         {
             track.visible = Some(now);
         }

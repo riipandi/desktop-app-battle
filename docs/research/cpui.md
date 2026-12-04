@@ -273,6 +273,51 @@ Built in `apps/cpui-bench` (`tray_anim.rs`, `tray.rs`, `work.rs`) on `tray-icon`
   plus the update itself).
 - No flicker seen in the two screenshots; a leak or flicker over a long run was not measured.
 
+### Data grid
+
+**Built in.** cpui ships `Ui::table(&columns, rows)` (`vendor/cpui/crates/cpui/src/ui/table.rs`,
+1,300 lines with docs and tests): a fixed header row, a virtualized body (only visible rows are
+declared), column widths (fixed or `w_fill`), per-column alignment, `sortable()` headers with an
+arrow and keyboard activation, `resizable()` columns (drag the right edge, double click restores
+the declared width, Left/Right on a focused edge), `selected(&mut Option<usize>)` or a multi
+`selection`, Up/Down/PageUp/PageDown/Home/End and Enter, scroll-into-view of a changed
+selection, and accessibility roles (`Table`, `Row`, `ColumnHeader`). What it does **not** do:
+sort (the app sorts and tells the table with `Table::sort(&mut Option<Sort>)`; a click cycles
+ascending, descending, none), column reorder, horizontal scrolling or column virtualization,
+striping (KI-050), and a per-row context menu (the context menu attaches to the whole table; a
+secondary click selects the row first, so the menu acts on the selection).
+
+The app's grid (`src/grid.rs` 130 lines, the table block in `app.rs` about 70 lines, the sort
+plumbing in `app.rs` about 90 lines, `data.rs` 120 lines): five columns (ID in Obel Mono,
+right-aligned, Name, Category, Price right-aligned with two decimals, Created as `Jan 1, 2024,
+02:11`) with the design spec's widths; cells use `TableRow::text` so the grid declares only the
+rows that are on screen.
+
+- **Sorting 100,000 rows off the UI thread**: `Source::Rows` holds `Arc<Vec<Row>>`, so the sort
+  thread (`grid::spawn_sort`) reads the rows without copying them and sends back a `Vec<u32>`
+  order. The table follows `order[view_row]`; the grid keeps showing the old order until the
+  result arrives, so the UI never waits. A new query or a delete clears the order and, with a
+  sort active, starts another. Header clicks arrive as `TableResponse::sort_changed()`; the
+  scenario calls the same `start_sort`. `Row` stores its three text columns in one `String` with
+  two offsets, so loading 100,000 rows still costs one allocation per row.
+- **Resizing**: `Table::column_widths(&mut Vec<f32>)` keeps the widths; the `table-resize`
+  scenario writes the Name width (240 to 480 px, linear, 1 s) into that vector before each frame
+  is built, the same state a drag changes, because a windowed cpui app cannot synthesize a drag.
+- **Scroll scenario**: `Table` does not expose its scroll area, so `scroll` moves the selection
+  (2,000 rows per second, wrapping) and the table scrolls it into view; the old list used
+  `scroll_to_row`. Same row rate, different mechanism.
+- **Start state**: with `--db` the grid loads the first 10,000 rows at start (`LIMIT 10000`);
+  "Load" brings in all rows. Without `--db` it shows 10,000 placeholder rows built while
+  drawing (unit tests, startup and idle runs); with a database every row comes from `items`.
+- Measured, one run each on this laptop (loaded machine, 60 Hz): `table-sort` by price over
+  100,000 rows: sort thread 5.3 ms, new order visible 7.6 ms after the click; `table-resize`:
+  61 frames in the 1 s resize, p50 16.67 ms, p95 17.1 ms, 0 dropped. `scroll` (10,000 rows):
+  600 frames, p50 16.67 ms, p95 18.3 ms. Smoke values, not results.
+- Tests: `grid_shows_the_five_columns_with_formatted_cells`,
+  `clicking_a_header_sorts_off_the_ui_thread_and_again_reverses` (ascending, descending, none),
+  `dragging_state_in_column_widths_resizes_a_column`, plus unit tests for the comparison, the
+  date format and the row layout.
+
 ## Packaging & distribution
 
 Verdict: **external tool, documented, no first-party bundler**.

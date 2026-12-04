@@ -21,7 +21,11 @@ const CHUNK: usize = 5_000;
 pub const INSERT_ROWS: usize = 10_000;
 
 enum Cmd {
-    Query { seq: u64, pattern: Option<String> },
+    Query {
+        seq: u64,
+        pattern: Option<String>,
+        limit: Option<usize>,
+    },
     Insert,
     Shutdown,
 }
@@ -79,11 +83,15 @@ impl DbHandle {
 
     /// Queries all items, or those whose name matches `%pattern%`. Cancels the running query.
     /// Returns the sequence number the results carry.
-    pub fn query(&mut self, pattern: Option<String>) -> u64 {
+    pub fn query(&mut self, pattern: Option<String>, limit: Option<usize>) -> u64 {
         self.next_seq += 1;
         let seq = self.next_seq;
         self.latest.store(seq, Ordering::SeqCst);
-        let _ = self.commands.send(Cmd::Query { seq, pattern });
+        let _ = self.commands.send(Cmd::Query {
+            seq,
+            pattern,
+            limit,
+        });
         seq
     }
 
@@ -133,12 +141,18 @@ fn worker(
             }
         };
         match command {
-            Cmd::Query { seq, pattern } => {
+            Cmd::Query {
+                seq,
+                pattern,
+                limit,
+            } => {
                 // A newer query was queued behind this one: skip it.
                 if latest.load(Ordering::SeqCst) != seq {
                     continue;
                 }
-                if let Err(error) = stream(connection, seq, pattern.as_deref(), &latest, &send) {
+                if let Err(error) =
+                    stream(connection, seq, pattern.as_deref(), limit, &latest, &send)
+                {
                     send(Msg::Failed(error.to_string()));
                 }
             }
@@ -157,23 +171,28 @@ fn stream(
     connection: &Connection,
     seq: u64,
     pattern: Option<&str>,
+    limit: Option<usize>,
     latest: &AtomicU64,
     send: &impl Fn(Msg),
 ) -> rusqlite::Result<()> {
     let started = Instant::now();
-    let sql = if pattern.is_some() {
+    let mut sql = if pattern.is_some() {
         "SELECT id, name, category, price, created_at FROM items WHERE name LIKE ?1 ORDER BY id"
     } else {
         "SELECT id, name, category, price, created_at FROM items ORDER BY id"
-    };
-    let mut statement = connection.prepare(sql)?;
+    }
+    .to_string();
+    if let Some(limit) = limit {
+        sql.push_str(&format!(" LIMIT {limit}"));
+    }
+    let mut statement = connection.prepare(&sql)?;
     let like = pattern.map(|pattern| format!("%{pattern}%"));
     let mut rows = match &like {
         Some(like) => statement.query(params![like])?,
         None => statement.query([])?,
     };
     let mut chunk: Vec<Row> = Vec::with_capacity(FIRST_CHUNK);
-    let mut limit = FIRST_CHUNK;
+    let mut chunk_limit = FIRST_CHUNK;
     let mut first = true;
     let mut total = 0usize;
     while let Some(row) = rows.next()? {
@@ -188,7 +207,7 @@ fn stream(
             &row.get::<_, String>(4)?,
         ));
         total += 1;
-        if chunk.len() >= limit {
+        if chunk.len() >= chunk_limit {
             let full = std::mem::replace(&mut chunk, Vec::with_capacity(CHUNK));
             send(Msg::Rows {
                 seq,
@@ -196,7 +215,7 @@ fn stream(
                 rows: full,
             });
             first = false;
-            limit = CHUNK;
+            chunk_limit = CHUNK;
         }
     }
     if !chunk.is_empty() {

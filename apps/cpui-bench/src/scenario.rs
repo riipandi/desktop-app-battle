@@ -9,12 +9,13 @@
 
 use std::time::{Duration, Instant};
 
-use cpui::Ui;
+use cpui::{Sort, Ui};
 use serde_json::{Map, Value, json};
 
 use crate::app::{Bench, MAX_CHILDREN, child_options, child_window};
 use crate::cli::{Scenario, State};
 use crate::cmd::Cmd;
+use crate::grid;
 use crate::metrics::{self, ms};
 
 /// Time between the first frame and the first scripted action (the schema's settle time).
@@ -31,6 +32,10 @@ pub const SCROLL_ROWS_PER_S: f64 = 2_000.0;
 /// its query at once).
 const KEY_PAUSE: Duration = Duration::from_millis(100);
 const HTTP_CLIENT: &str = "ureq";
+/// `table-resize`: the Name column goes from its declared width to double over one second.
+const RESIZE_SECONDS: f32 = 1.0;
+const RESIZE_FROM_PX: f32 = grid::NAME_WIDTH;
+const RESIZE_TO_PX: f32 = grid::NAME_WIDTH * 2.0;
 
 /// One measured window: from the scenario's trigger to its end.
 struct Window {
@@ -57,6 +62,7 @@ pub struct Run {
     /// Per-item results (child open times, keystroke times).
     list: Vec<Value>,
     keys: Vec<(f64, f64)>,
+    rows: usize,
     window: Option<Window>,
     notes: Vec<String>,
     rss_before: Option<u64>,
@@ -78,6 +84,7 @@ impl Run {
             index: 0,
             list: Vec::new(),
             keys: Vec::new(),
+            rows: 0,
             window: None,
             notes: Vec::new(),
             rss_before: None,
@@ -181,7 +188,7 @@ impl Bench {
                     }
                 }
                 Some(State::Context) => {
-                    self.selected = 2;
+                    self.selected = Some(2);
                     goto(self, 3);
                 }
                 _ => goto(self, 3),
@@ -260,7 +267,11 @@ impl Bench {
         };
         let needs_db = matches!(
             kind,
-            Scenario::DbLoad | Scenario::DbSearch | Scenario::DbWrite
+            Scenario::DbLoad
+                | Scenario::DbSearch
+                | Scenario::DbWrite
+                | Scenario::TableSort
+                | Scenario::TableResize
         );
         if needs_db && self.cfg.db.is_none() {
             fail("--scenario needs --db=<path>");
@@ -482,7 +493,8 @@ impl Bench {
                 let started = self.run().mark.unwrap_or(now);
                 let elapsed = now.duration_since(started).as_secs_f64();
                 let rows = crate::data::PLACEHOLDER_ROWS;
-                self.scroll_target = Some((elapsed * SCROLL_ROWS_PER_S) as usize % rows);
+                // The table scrolls a changed selection into view: that is the programmatic scroll.
+                self.selected = Some((elapsed * SCROLL_ROWS_PER_S) as usize % rows);
                 if elapsed >= self.cfg.duration {
                     let mut extra = Map::new();
                     extra.insert("rows".into(), json!(rows));
@@ -640,6 +652,78 @@ impl Bench {
                         "no debounce (the app has none); each keystroke waits for its result to be \
                          presented, then 100 ms, before the next; key_to_visible is to the first \
                          presented frame with rows"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
+            // table-sort and table-resize: load all 100,000 rows, settle, then act on the grid.
+            (Scenario::TableSort | Scenario::TableResize, 0) if settled => {
+                self.start_query(None);
+                self.run().goto(1);
+            }
+            (Scenario::TableSort | Scenario::TableResize, 1) => {
+                if let Some(times) = self.query_times() {
+                    self.run().rows = times.rows;
+                    self.run().goto(2);
+                }
+            }
+            // Click the Price header: the same call the header click makes.
+            (Scenario::TableSort, 2) if settled => {
+                self.begin_window();
+                self.sort = Some(Sort::ascending(grid::PRICE_COLUMN));
+                self.start_sort();
+                self.run().goto(3);
+            }
+            (Scenario::TableSort, 3) => {
+                if let Some(track) = &self.sort_track
+                    && let (Some(done_at), Some(visible)) = (track.done_at, track.visible)
+                {
+                    let mut extra = Map::new();
+                    extra.insert("rows".into(), json!(track.rows));
+                    extra.insert("column".into(), json!(grid::column_key(track.column)));
+                    extra.insert(
+                        "sort_done_ms".into(),
+                        json!(ms(done_at.saturating_duration_since(track.requested))),
+                    );
+                    extra.insert(
+                        "rows_visible_ms".into(),
+                        json!(ms(visible.saturating_duration_since(track.requested))),
+                    );
+                    self.run().notes.push(
+                        "sort_done_ms is the sort thread finishing (a stable sort of 100,000 \
+                         rows by price, ascending); rows_visible_ms is the first presented \
+                         frame after the new order was applied"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+            // Drag the Name column border from its declared width to twice that over 1 s.
+            (Scenario::TableResize, 2) if settled => {
+                self.begin_window();
+                let run = self.run();
+                run.mark = Some(now);
+                run.goto(3);
+            }
+            (Scenario::TableResize, 3) => {
+                let started = self.run().mark.unwrap_or(now);
+                let progress =
+                    (now.duration_since(started).as_secs_f32() / RESIZE_SECONDS).min(1.0);
+                let width = RESIZE_FROM_PX + (RESIZE_TO_PX - RESIZE_FROM_PX) * progress;
+                if let Some(slot) = self.col_widths.get_mut(grid::NAME_COLUMN) {
+                    *slot = width;
+                }
+                if progress >= 1.0 {
+                    let mut extra = Map::new();
+                    extra.insert("column".into(), json!(grid::column_key(grid::NAME_COLUMN)));
+                    extra.insert("from_px".into(), json!(RESIZE_FROM_PX));
+                    extra.insert("to_px".into(), json!(RESIZE_TO_PX));
+                    extra.insert("rows".into(), json!(self.run().rows));
+                    self.run().notes.push(
+                        "the Name column width is set linearly for 1 s before each frame is \
+                         built, through Table::column_widths (the same state a drag changes)"
                             .into(),
                     );
                     self.finish(Some(ui), extra);
