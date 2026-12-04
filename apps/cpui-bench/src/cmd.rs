@@ -29,6 +29,10 @@ pub enum Cmd {
     ZoomOut,
     ZoomReset,
     Docs,
+    /// Open the custom About window.
+    About,
+    /// Open the standard macOS About panel (Opt+click on the About item).
+    AboutPanel,
     /// "Hide from Dock": switch between a regular app and a tray-only (accessory) app.
     ToggleDock,
     /// The n-th entry of the File > Recent submenu.
@@ -55,6 +59,7 @@ impl Cmd {
             "zoom_reset" => Cmd::ZoomReset,
             "docs" => Cmd::Docs,
             "hide_dock" => Cmd::ToggleDock,
+            "about" => Cmd::About,
             other => Cmd::Recent(other.strip_prefix("recent")?.parse().ok()?),
         })
     }
@@ -74,6 +79,8 @@ cpui::actions! {
         OpenRow = "open_row",
         CopyRow = "copy_row",
         CloseChild = "close_child",
+        /// Close the focused window (the About window; the menu item does it elsewhere).
+        CloseWindow = "close_window",
         NewChild = "new_child",
         LoadDb = "load_db",
         FetchHttp = "fetch_http",
@@ -102,6 +109,7 @@ pub fn default_keymap() -> Keymap {
         .bind("enter", Command::OpenRow)
         .bind("mod-c", Command::CopyRow)
         .bind("escape", Command::CloseChild)
+        .bind("mod-w", Command::CloseWindow)
         .bind("mod-n", Command::NewChild)
         .bind("mod-o", Command::LoadDb)
         .bind("mod-shift-o", Command::FetchHttp)
@@ -190,6 +198,13 @@ pub fn install(waker: Waker) -> (Sender<Cmd>, Receiver<Cmd>) {
     let sender = commands.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         if let Some(command) = Cmd::from_id(event.id.0.as_str()) {
+            // Opt+click on "About" opens the standard panel instead of the custom window. The
+            // handler runs inside the menu action, so the modifier is still held.
+            let command = if command == Cmd::About && crate::platform::option_key_down() {
+                Cmd::AboutPanel
+            } else {
+                command
+            };
             let _ = sender.send(command);
             waker.wake();
         }

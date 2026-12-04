@@ -169,6 +169,15 @@ impl Bench {
                         goto(self, 3);
                     }
                 }
+                Some(State::About) => {
+                    if !self.about_seen {
+                        if age >= Duration::from_millis(50) {
+                            self.apply_cmd(Cmd::About, ui);
+                        }
+                    } else {
+                        goto(self, 3);
+                    }
+                }
                 Some(State::Context) => {
                     self.selected = 2;
                     goto(self, 3);

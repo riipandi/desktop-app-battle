@@ -63,6 +63,7 @@ pub enum State {
     MenuFile,
     Tray,
     TrayOnly,
+    About,
     Context,
 }
 
@@ -77,6 +78,7 @@ impl State {
             "menu-file" => State::MenuFile,
             "tray" => State::Tray,
             "tray-only" => State::TrayOnly,
+            "about" => State::About,
             "context" => State::Context,
             _ => return None,
         })

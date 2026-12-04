@@ -1,5 +1,6 @@
 //! cpui-bench: the desktop-app-battle test app, built with CPUI.
 
+mod about;
 mod app;
 mod cli;
 mod cmd;

@@ -33,8 +33,7 @@ mod mac {
     use cpui::Keymap;
     use tray_icon::menu::accelerator::Accelerator;
     use tray_icon::menu::{
-        AboutMetadata, CheckMenuItem, IsMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem,
-        Submenu,
+        CheckMenuItem, IsMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu,
     };
 
     use super::MenuState;
@@ -63,16 +62,9 @@ mod mac {
     impl AppMenu {
         /// Builds the menu and makes it the application menu. Main thread, event loop running.
         pub fn install(keymap: &Keymap) -> Result<AppMenu, String> {
-            let name = "cpui-bench";
-            let about = PredefinedMenuItem::about(
-                None,
-                Some(AboutMetadata {
-                    name: Some(name.into()),
-                    version: Some(env!("CARGO_PKG_VERSION").into()),
-                    copyright: Some("desktop-app-battle".into()),
-                    ..AboutMetadata::default()
-                }),
-            );
+            let name = crate::about::APP_NAME;
+            // Opens the custom About window; Opt+click opens the standard panel (see `cmd`).
+            let about = item("about", &format!("About {name}"), keymap, None);
             let check = item("update", "Check for Updates\u{2026}", keymap, None);
             let settings = item(
                 "settings",
@@ -92,11 +84,11 @@ mod mac {
                     &separator(),
                     &PredefinedMenuItem::services(None),
                     &separator(),
-                    &PredefinedMenuItem::hide(None),
+                    &PredefinedMenuItem::hide(Some(&format!("Hide {name}"))),
                     &PredefinedMenuItem::hide_others(None),
                     &PredefinedMenuItem::show_all(None),
                     &separator(),
-                    &PredefinedMenuItem::quit(None),
+                    &PredefinedMenuItem::quit(Some(&format!("Quit {name}"))),
                 ],
             )?;
 

@@ -278,6 +278,47 @@ fn hide_from_dock_toggles_and_tray_only_starts_hidden() {
 }
 
 #[test]
+fn about_content_names_the_pinned_framework_and_the_fonts() {
+    use crate::about;
+    let credits = about::credits();
+    assert!(credits.contains("SIL OPEN FONT LICENSE"));
+    assert!(credits.contains("Allo") && credits.contains("Obel Mono"));
+    assert_eq!(about::cpui_rev().len(), 40, "the full rev from Cargo.toml");
+    assert!(include_str!("../Cargo.toml").contains(about::cpui_rev()));
+    let text = about::version_text();
+    assert!(text.contains(about::version()) && text.contains(about::cpui_rev()));
+    assert!(about::icon().is_some(), "the 256 px app icon decodes");
+}
+
+#[test]
+fn about_window_copies_version_info_and_closes() {
+    use crate::app::about_window;
+    let mut harness = Harness::new(bench(None));
+    harness
+        .ctx
+        .set_windows(about_window(), &[Window::MAIN, about_window()]);
+    harness.frame();
+    assert!(harness.has_label("Battle CPUI"));
+    let copied = harness.click(Role::Button, "Copy version info");
+    assert_eq!(copied.clipboard, Some(crate::about::version_text()));
+    let closed = harness.click(Role::Button, "Close");
+    assert!(closed.close_window);
+}
+
+#[test]
+fn about_command_opens_one_window_and_the_standard_panel_is_separate() {
+    use crate::app::about_window;
+    let mut app = bench(None);
+    let waker = Waker::new(|| {});
+    app.cmd_tx.send(Cmd::About).unwrap();
+    let outcome = app.update_core(&[Window::MAIN], &waker, false);
+    assert_eq!(outcome.open.len(), 1);
+    assert_eq!(outcome.open[0].0, about_window());
+    assert_eq!(Cmd::from_id("about"), Some(Cmd::About));
+    assert_ne!(Cmd::About, Cmd::AboutPanel);
+}
+
+#[test]
 fn commands_open_at_most_five_children_and_track_recent_actions() {
     let mut app = bench(None);
     let waker = Waker::new(|| {});

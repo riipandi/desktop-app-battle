@@ -8,6 +8,7 @@ use cpui::{
     TextScale, Ui, Waker, Window,
 };
 
+use crate::about;
 use crate::cli::Config;
 use crate::cmd::{self, Cmd, Command};
 use crate::data::{Row, Source};
@@ -50,6 +51,16 @@ pub fn next_free_child(is_open: impl Fn(Window) -> bool) -> Option<u32> {
 }
 
 pub const MAIN_TITLE: &str = "CPUI Bench";
+
+pub fn about_window() -> Window {
+    Window::named("about")
+}
+
+pub fn about_options() -> Options {
+    Options::new(about::WINDOW_TITLE)
+        .size(440, 580)
+        .resizable(false)
+}
 
 pub fn settings_window() -> Window {
     Window::named("settings")
@@ -236,6 +247,8 @@ pub struct Bench {
     pub vibrancy: [bool; MAX_CHILDREN as usize],
     announced: Vec<Window>,
     pub fonts_seen: bool,
+    pub about_seen: bool,
+    about_icon: Option<cpui::Bitmap>,
     pub state_run: Option<crate::scenario::StateRun>,
     pub tray_error: Option<String>,
     pub tray_clicks: u32,
@@ -309,6 +322,8 @@ impl Bench {
             vibrancy: [false; MAX_CHILDREN as usize],
             announced: Vec::new(),
             fonts_seen: false,
+            about_seen: false,
+            about_icon: None,
             state_run: None,
             tray_error: None,
             tray_clicks: 0,
@@ -519,6 +534,14 @@ impl Bench {
                 self.pending_appearance = Some(wanted);
             }
             Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
+            // Opening an open window raises it, so a second click focuses the first.
+            Cmd::About => host.open(about_window(), about_options()),
+            Cmd::AboutPanel => platform::show_standard_about(
+                about::APP_NAME,
+                about::version(),
+                &about::build(),
+                about::COPYRIGHT,
+            ),
             Cmd::ToggleDock => self.dock_hidden = !self.dock_hidden,
             Cmd::ZoomIn => self.zoom = (self.zoom + 0.1).min(2.0),
             Cmd::ZoomOut => self.zoom = (self.zoom - 0.1).max(0.6),
@@ -1212,6 +1235,78 @@ impl Bench {
         });
     }
 
+    fn about_ui(&mut self, ui: &mut Ui<'_>) {
+        if ui.action(Command::CloseChild) || ui.action(Command::CloseWindow) {
+            ui.close_window();
+        }
+        let icon = self.about_icon.get_or_insert_with(|| {
+            about::icon().unwrap_or_else(|| {
+                cpui::Bitmap::from_rgba(1, 1, vec![0, 0, 0, 0]).expect("a 1x1 bitmap")
+            })
+        });
+        let icon = icon.clone();
+        let mut open: Option<&'static str> = None;
+        let mut copy = false;
+        ui.column().fill().p(20).gap(12).children(|ui| {
+            ui.row().w_fill().gap(16).items_center().children(|ui| {
+                ui.image(&icon).size(72, 72).alt("Battle CPUI app icon");
+                ui.column().gap(2).children(|ui| {
+                    ui.heading(about::APP_NAME);
+                    ui.text(format_args!("Version {}", about::version()));
+                    ui.text(format_args!("Build {}", about::build())).muted();
+                });
+            });
+            ui.text(format_args!(
+                "Built with {} (git {})",
+                about::FRAMEWORK,
+                &about::cpui_rev()[..about::cpui_rev().len().min(9)]
+            ));
+            ui.text(format_args!("Pinned revision {}", about::cpui_rev()))
+                .muted()
+                .mono()
+                .text_size(11);
+            let clicked = ui
+                .rich_text(|t| {
+                    t.link("CPUI on GitHub", about::FRAMEWORK_URL);
+                    t.text("   ");
+                    t.link("CPUI documentation", about::DOCS_URL);
+                    t.text("   ");
+                    t.link("This project", about::PROJECT_URL);
+                })
+                .clicked_key();
+            if let Some(url) = clicked {
+                open = Some(url);
+            }
+            ui.text("Credits and licenses").font_medium();
+            let credits = about::credits();
+            let border = ui.theme().border;
+            ui.scroll()
+                .w_fill()
+                .h_fill()
+                .p(10)
+                .border(1, border)
+                .rounded(6)
+                .children(|ui| {
+                    ui.text(&credits).mono().text_size(11);
+                });
+            ui.row().w_fill().gap(8).children(|ui| {
+                if ui.button("Copy version info").primary().clicked() {
+                    copy = true;
+                }
+                ui.spacer();
+                if ui.button("Close").clicked() {
+                    ui.close_window();
+                }
+            });
+        });
+        if let Some(url) = open {
+            let _ = std::process::Command::new("open").arg(url).spawn();
+        }
+        if copy {
+            ui.copy_text(about::version_text());
+        }
+    }
+
     fn fonts_ui(&mut self, ui: &mut Ui<'_>) {
         let embedded = !self.cfg.no_embedded_fonts;
         let families = [
@@ -1330,6 +1425,9 @@ impl Bench {
             self.fonts_ui(ui);
         } else if window == settings_window() {
             self.settings_ui(ui);
+        } else if window == about_window() {
+            self.about_seen = true;
+            self.about_ui(ui);
         } else if let Some(n) = child_number(window) {
             self.child_ui(ui, n);
         }
@@ -1347,6 +1445,8 @@ impl Bench {
             ("Fonts".to_string(), "fonts".to_string())
         } else if window == settings_window() {
             ("Settings".to_string(), "settings".to_string())
+        } else if window == about_window() {
+            (about::WINDOW_TITLE.to_string(), "about".to_string())
         } else if let Some(n) = child_number(window) {
             (format!("Child {n}"), format!("child-{n}"))
         } else {

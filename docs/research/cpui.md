@@ -211,6 +211,38 @@ Built in `apps/cpui-bench` (macOS), checked on the running app with System Event
   `show_from_the_tray_reopens_main_without_quitting`; this was never exercised before because
   tray clicks had not been tried.
 
+### About window
+
+Built in `apps/cpui-bench` (`src/about.rs`, `App::about_ui`), checked on the running app.
+
+- **Custom window** (menu "About Battle CPUI", `--state=about`): the app icon (`assets/icon`
+  256 px PNG decoded with the `png` crate into a `cpui::Bitmap`, drawn with `ui.image`), name,
+  version, build (`git` short hash and profile, from a small `build.rs`), the framework name and
+  the pinned cpui revision (`build.rs` reads the `rev` from `Cargo.toml`, so the text cannot drift
+  from the pin), three links (`ui.rich_text` with `link`; click runs `open <url>`), a scrollable
+  credits and licenses area (`ui.scroll()`, libraries with their licenses, and the full OFL 1.1
+  text of Allo and Obel Mono from `assets/fonts`), "Copy version info" (`ui.copy_text`) and Close.
+- **Single instance**: `Ui::open_window` with the same `Window::named("about")` raises the open
+  window, so a second click focuses it. Checked: the window count stayed at 2.
+- **Not resizable**: `Options::resizable(false)`; System Events reports the zoom button disabled.
+- **Esc and Cmd+W**: Esc is the `close_child` action, Cmd+W is a `close_window` action plus the
+  File > Close Window item. Checked through System Events: Esc closed the About window and left
+  the main window; Cmd+W (key) and File > Close Window (menu) did too.
+- **Standard panel**: `orderFrontStandardAboutPanelWithOptions:` with name, version, build and
+  copyright (`platform::show_standard_about`). Opt+click on the menu item opens it instead of
+  the custom window: the menu handler reads `[NSEvent modifierFlags]` while it runs. Checked with
+  `key down option` plus a menu click: an untitled `AXDialog` appeared and the custom window did
+  not. The panel shows a generic folder icon because the binary is not in a bundle.
+- **App menu names**: the items read "About Battle CPUI", "Hide Battle CPUI" and "Quit Battle
+  CPUI" (muda's predefined Hide and Quit take a label). The bold name in the menu bar still reads
+  `cpui-bench`: AppKit takes it from the process or bundle name, not from the submenu title. It
+  should read "Battle CPUI" in the packaged `.app`; not checked yet.
+- **Windows and Linux**: the menu is macOS only (KI-011), so the About window opens only from
+  the `--state=about` flag there. A Help menu entry would need the in-window `Ui::menu_bar`.
+- Tests: `about_content_names_the_pinned_framework_and_the_fonts`,
+  `about_window_copies_version_info_and_closes` (clicks the buttons headlessly and reads
+  `FrameOutput::clipboard` and `close_window`), `about_command_opens_one_window_...`.
+
 ## Packaging & distribution
 
 Verdict: **external tool, documented, no first-party bundler**.

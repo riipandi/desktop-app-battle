@@ -250,6 +250,40 @@ mod mac {
         }
     }
 
+    /// Whether the Option key is held right now (`[NSEvent modifierFlags]`).
+    pub fn option_key_down() -> bool {
+        // SAFETY: a class method that reads the current modifier state.
+        unsafe {
+            let flags: usize = msg_send![class!(NSEvent), modifierFlags];
+            flags & (1 << 19) != 0
+        }
+    }
+
+    /// `orderFrontStandardAboutPanelWithOptions:` with the name, version, build and copyright.
+    pub fn show_standard_about(name: &str, version: &str, build: &str, copyright: &str) {
+        use std::ffi::CString;
+        // SAFETY: documented AppKit and Foundation calls on the main thread; every string is
+        // copied by `stringWithUTF8String:` and the dictionary is autoreleased.
+        unsafe {
+            let string = |text: &str| -> *mut AnyObject {
+                let text = CString::new(text.replace('\0', "")).unwrap_or_default();
+                msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()]
+            };
+            let options: *mut AnyObject = msg_send![class!(NSMutableDictionary), dictionary];
+            for (key, value) in [
+                ("ApplicationName", name),
+                ("ApplicationVersion", version),
+                ("Version", build),
+                ("Copyright", copyright),
+            ] {
+                let _: () = msg_send![options, setObject: string(value), forKey: string(key)];
+            }
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+            let _: () = msg_send![app, orderFrontStandardAboutPanelWithOptions: options];
+        }
+    }
+
     pub fn window_number(title: &str) -> Option<i64> {
         // SAFETY: as above.
         unsafe {
@@ -348,6 +382,23 @@ pub fn set_dock_hidden(hidden: bool) -> bool {
         let _ = hidden;
         false
     }
+}
+
+/// Whether the Option key is held (macOS; false elsewhere).
+pub fn option_key_down() -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::option_key_down();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Opens the standard macOS About panel (`orderFrontStandardAboutPanelWithOptions:`); a no-op
+/// elsewhere.
+pub fn show_standard_about(name: &str, version: &str, build: &str, copyright: &str) {
+    #[cfg(target_os = "macos")]
+    mac::show_standard_about(name, version, build, copyright);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (name, version, build, copyright);
 }
 
 /// Brings the app to the front (macOS).
