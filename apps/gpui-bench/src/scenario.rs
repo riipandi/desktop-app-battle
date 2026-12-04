@@ -12,6 +12,7 @@ use crate::grid::Column;
 use crate::net;
 use crate::ops::{OpReport, elapsed_ms};
 use crate::platform;
+use crate::router::Route;
 use crate::tray;
 use crate::ui::{MAX_CHILDREN, MainView, RecordMode, SCROLL_ROWS_PER_SECOND, measure_refresh};
 
@@ -21,6 +22,8 @@ const IDLE_SETTLE_SECONDS: f64 = 5.0;
 const SETTLE_SECONDS: f64 = 1.0;
 /// Seconds the `table-resize` column resize lasts.
 const RESIZE_SECONDS: f64 = 1.0;
+/// Passes over all routes in `routes` (the first one is the cold pass).
+const ROUTE_PASSES: usize = 100;
 /// Text typed one character at a time by `db-search`.
 const SEARCH_TEXT: &str = "delta-05";
 
@@ -39,6 +42,7 @@ pub enum Scenario {
     HttpSlow,
     UpdateCheck,
     TrayAnim,
+    Routes,
 }
 
 impl Scenario {
@@ -57,6 +61,7 @@ impl Scenario {
             "http-slow" => Self::HttpSlow,
             "update-check" => Self::UpdateCheck,
             "tray-anim" => Self::TrayAnim,
+            "routes" => Self::Routes,
             _ => return None,
         })
     }
@@ -76,6 +81,7 @@ impl Scenario {
             Self::HttpSlow => "http-slow",
             Self::UpdateCheck => "update-check",
             Self::TrayAnim => "tray-anim",
+            Self::Routes => "routes",
         }
     }
 
@@ -98,6 +104,7 @@ impl Scenario {
                 | Self::DbWrite
                 | Self::TableSort
                 | Self::TableResize
+                | Self::Routes
         )
     }
 }
@@ -530,6 +537,67 @@ pub async fn run(
             );
             measured
         }
+        Scenario::Routes => {
+            // Start route is Home. A pass visits the routes in this order, ending on Home.
+            let tour = [
+                Route::Data,
+                Route::Files,
+                Route::Editor,
+                Route::Settings,
+                Route::About,
+                Route::Item(1),
+                Route::Home,
+            ];
+            let rss_start = rss_bytes();
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let mut cold = Vec::new();
+            let mut warm = Vec::new();
+            for pass in 0..ROUTE_PASSES {
+                for route in tour {
+                    let ms = navigate_visible(&this, cx, route).await?;
+                    if pass == 0 && route != Route::Home {
+                        cold.push(r2(ms));
+                    } else {
+                        warm.push(ms);
+                    }
+                }
+            }
+            let measured = probe.end(&this, cx)?;
+            extra.insert("routes".into(), json!(tour.len()));
+            extra.insert(
+                "route_order".into(),
+                json!(tour.iter().map(|route| route.path()).collect::<Vec<_>>()),
+            );
+            extra.insert("passes".into(), json!(ROUTE_PASSES));
+            extra.insert(
+                "cold_visible_ms_max".into(),
+                json!(r2(cold.iter().copied().fold(0.0, f64::max))),
+            );
+            extra.insert("cold_visible_ms_each".into(), json!(cold));
+            for (name, percent) in [("p50", 50.0), ("p95", 95.0), ("max", 100.0)] {
+                extra.insert(
+                    format!("warm_visible_ms_{name}"),
+                    json!(r2(percentile(&warm, percent))),
+                );
+            }
+            extra.insert("rss_start_bytes".into(), json!(rss_start));
+            extra.insert("rss_after_bytes".into(), json!(measured.rss));
+            extra.insert(
+                "rss_growth_bytes".into(),
+                json!(match (rss_start, measured.rss) {
+                    (Some(start), Some(end)) => Some(end as i64 - start as i64),
+                    _ => None,
+                }),
+            );
+            notes.push(
+                "each navigation calls the code a sidebar click runs and is timed to the first \
+                 presented frame of the new route (two next-frame callbacks, so up to one refresh \
+                 interval late); Home is the start route and is left out of the cold list; the \
+                 Editor and Files routes are placeholders until their content exists"
+                    .into(),
+            );
+            measured
+        }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
@@ -555,6 +623,21 @@ pub async fn run(
         extra,
         notes,
     ))
+}
+
+/// Navigates to `route` and returns the milliseconds until its first presented frame.
+async fn navigate_visible(
+    this: &WeakEntity<MainView>,
+    cx: &mut AsyncWindowContext,
+    route: Route,
+) -> Result<f64> {
+    let (start, presented) = this.update_in(cx, |view, window, cx| {
+        let start = Instant::now();
+        view.navigate(route, window, cx);
+        (start, crate::ui::frame_presented(window))
+    })?;
+    let at = presented.recv().await.context("no frame was presented")?;
+    Ok(elapsed_ms(start, at))
 }
 
 /// Trigger to the first presented frame that shows rows (the whole result when it has none).

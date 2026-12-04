@@ -60,6 +60,8 @@ actions!(
         CloseChild,
         FocusNext,
         FocusPrev,
+        NavBack,
+        NavForward,
     ]
 );
 
@@ -128,6 +130,8 @@ fn table() -> Vec<Entry> {
         entry!("quit", "cmd-q", None, Quit),
         entry!("undo", "cmd-z", None, Undo),
         entry!("redo", "shift-cmd-z", None, Redo),
+        entry!("nav_back", "cmd-[", None, NavBack),
+        entry!("nav_forward", "cmd-]", None, NavForward),
         entry!("focus_next", "tab", None, FocusNext),
         entry!("focus_prev", "shift-tab", None, FocusPrev),
         entry!("select_next", "down", Some(LIST_CONTEXT), SelectNext),
@@ -415,9 +419,17 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
             cx.notify();
         });
     });
+    cx.on_action(move |_: &NavBack, cx| {
+        on_main(cx, main, |view, window, cx| view.go_back(window, cx));
+    });
+    cx.on_action(move |_: &NavForward, cx| {
+        on_main(cx, main, |view, window, cx| view.go_forward(window, cx));
+    });
     cx.on_action(move |_: &Find, cx| {
         cx.activate(true);
         on_main(cx, main, |view, window, cx| {
+            // The search box filters the Home list, so Find shows Home first.
+            view.navigate(crate::router::Route::Home, window, cx);
             window.activate_window();
             let handle = view.search.read(cx).focus_handle_ref().clone();
             window.focus(&handle);
@@ -464,9 +476,13 @@ pub fn set_hide_from_dock(cx: &mut App, hide: bool) {
 }
 
 fn change_zoom(cx: &mut App, change: impl FnOnce(i32) -> i32) {
-    cx.update_global::<UiState, _>(|state, _| {
-        state.zoom_steps = change(state.zoom_steps).clamp(-4, 8);
-    });
+    let steps = change(cx.global::<UiState>().zoom_steps);
+    set_zoom(cx, steps);
+}
+
+/// Sets the text size (steps of 10 %, clamped) and redraws every window.
+pub fn set_zoom(cx: &mut App, steps: i32) {
+    cx.update_global::<UiState, _>(|state, _| state.zoom_steps = steps.clamp(-4, 8));
     cx.refresh_windows();
 }
 

@@ -19,6 +19,8 @@ use crate::db::Row;
 use crate::fonts::Fonts;
 use crate::ops::{CancelGuard, OpReport};
 use crate::platform;
+use crate::router::{Route, Router};
+use crate::routes::ItemPage;
 use crate::text_input::{TextInput, TextInputEvent};
 
 pub const MAX_CHILDREN: usize = 5;
@@ -39,6 +41,8 @@ pub mod layout {
     use gpui::{Pixels, Point, point, px};
 
     pub const WINDOW_WIDTH: f32 = 1024.0;
+    #[cfg(test)]
+    pub const SIDEBAR: f32 = crate::routes::SIDEBAR_WIDTH;
     pub const WINDOW_HEIGHT: f32 = 768.0;
     pub const MIN_WIDTH: f32 = 800.0;
     pub const MIN_HEIGHT: f32 = 560.0;
@@ -67,29 +71,37 @@ pub mod layout {
         point(px(WINDOW_WIDTH / 2.0), px(TITLEBAR / 2.0))
     }
 
-    /// Center of "Open Window" in the toolbar (third group).
+    /// Center of the sidebar entry `ix` (30 px high, 2 px apart, 8 px padding).
     #[cfg(test)]
-    pub fn open_child() -> Point<Pixels> {
-        let x = PAD
-            + LOAD_WIDTH
-            + GAP
-            + INSERT_WIDTH
-            + GROUP_GAP
-            + FETCH_WIDTH
-            + GAP
-            + FETCH_MANY_WIDTH
-            + GROUP_GAP;
-        point(px(x + OPEN_WIDTH / 2.0), px(TITLEBAR + TOOLBAR / 2.0))
+    pub fn sidebar_item(ix: usize) -> Point<Pixels> {
+        point(
+            px(SIDEBAR / 2.0),
+            px(TITLEBAR + 8.0 + ix as f32 * 32.0 + 15.0),
+        )
     }
 
-    /// Left edge of the grid (it has no horizontal padding).
+    /// Height of the toolbar at the default window size: next to the sidebar the content is
+    /// 824 px wide, so the third group wraps onto a second row (8 + 28 + 8 + 28 + 8).
     #[cfg(test)]
-    pub const PAD_GRID: f32 = 0.0;
+    pub const TOOLBAR_WRAPPED: f32 = 80.0;
+
+    /// Center of "Open Window", the first button of the second toolbar row.
+    #[cfg(test)]
+    pub fn open_child() -> Point<Pixels> {
+        point(
+            px(SIDEBAR + PAD + OPEN_WIDTH / 2.0),
+            px(TITLEBAR + 8.0 + BUTTON_HEIGHT + 8.0 + BUTTON_HEIGHT / 2.0),
+        )
+    }
+
+    /// Left edge of the grid: the sidebar's right edge (the grid has no horizontal padding).
+    #[cfg(test)]
+    pub const PAD_GRID: f32 = SIDEBAR;
 
     /// Vertical middle of the grid header.
     #[cfg(test)]
     pub fn header_y() -> f32 {
-        TITLEBAR + TOOLBAR + crate::grid::HEADER_HEIGHT / 2.0
+        TITLEBAR + TOOLBAR_WRAPPED + crate::grid::HEADER_HEIGHT / 2.0
     }
 
     #[cfg(test)]
@@ -120,6 +132,8 @@ pub struct Endpoints {
     pub update_pubkey: String,
     /// Standard window titlebar instead of the custom one (`--native-titlebar`).
     pub native_titlebar: bool,
+    /// Route shown at start (`--route=<path>`).
+    pub start_route: Route,
 }
 
 /// Error banner under the toolbar (docs/design.md "Labels").
@@ -235,6 +249,11 @@ pub struct MainView {
     pub(crate) scroll_started: Option<Instant>,
     pub(crate) resize_anim: Option<ResizeAnim>,
     pub(crate) startup_task: Option<Task<()>>,
+    pub(crate) router: Router,
+    pub(crate) about_page: Option<Entity<crate::about::AboutView>>,
+    pub(crate) settings_page: Option<Entity<crate::routes::SettingsView>>,
+    pub(crate) item: Option<ItemPage>,
+    pub(crate) item_task: Option<Task<()>>,
     pub(crate) selected: Option<usize>,
     pub(crate) context_menu: Option<(usize, Point<Pixels>)>,
     root_focus: FocusHandle,
@@ -249,6 +268,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let start_route = endpoints.start_route;
         let search = cx.new(|cx| TextInput::new("Search items", cx));
         let subscriptions = vec![
             cx.observe(&shared, |_, _, cx| cx.notify()),
@@ -292,6 +312,11 @@ impl MainView {
             scroll_started: None,
             resize_anim: None,
             startup_task: None,
+            router: Router::new(start_route),
+            about_page: None,
+            settings_page: None,
+            item: None,
+            item_task: None,
             selected: None,
             context_menu: None,
             root_focus: cx.focus_handle(),
@@ -301,6 +326,9 @@ impl MainView {
         // The grid starts with the first rows of the database, loaded off the UI thread.
         if view.endpoints.db.is_some() {
             view.start_load_limit(INITIAL_ROWS, window, cx);
+        }
+        if start_route != Route::Home {
+            view.enter_route(window, cx);
         }
         view
     }
@@ -465,7 +493,7 @@ impl MainView {
             },
             |window, cx| {
                 platform::announce_window(window, "about");
-                cx.new(|cx| crate::about::AboutView::new(window, cx))
+                cx.new(|cx| crate::about::AboutView::new(window, cx, false))
             },
         );
         if let Ok(handle) = handle {
@@ -690,7 +718,7 @@ pub fn button(
 }
 
 /// Dims a button and ignores its clicks while its work runs.
-fn enabled_when(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
+pub(crate) fn enabled_when(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
     if enabled {
         button
     } else {
@@ -1035,7 +1063,7 @@ impl MainView {
             .into_any_element()
     }
 
-    fn render_status_bar(&self, theme: Theme, zoom: f32) -> AnyElement {
+    pub(crate) fn render_status_bar(&self, theme: Theme, zoom: f32) -> AnyElement {
         div()
             .flex()
             .flex_none()
@@ -1054,58 +1082,29 @@ impl MainView {
             .into_any_element()
     }
 
-    fn render_main(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::current(cx);
+    /// Home: toolbar, banner, grid, and status bar.
+    pub(crate) fn render_home(
+        &mut self,
+        theme: Theme,
+        query: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let zoom = cx.global::<UiState>().zoom();
         let writing = cx.global::<UiState>().writing;
         let fonts = cx.global::<Fonts>().clone();
         let row_count = self.row_count();
         let mono = fonts.mono.clone();
-        let query = self.search.read(cx).content().trim().to_string();
-
-        let titlebar = self.render_titlebar(theme, zoom);
         let toolbar = self.render_toolbar(theme, writing, cx);
         let banner = self.render_banner(theme, cx);
         let header = self.render_header(theme, zoom, cx);
         let status_bar = self.render_status_bar(theme, zoom);
         let empty_state =
-            (row_count == 0 && !self.busy).then(|| self.render_empty_state(theme, &query, cx));
-        let context_menu = self.render_context_menu(theme, cx);
+            (row_count == 0 && !self.busy).then(|| self.render_empty_state(theme, query, cx));
         div()
-            .id("main-root")
-            .track_focus(&self.root_focus)
-            .when(!writing, |root| {
-                root.on_action(cx.listener(|this, _: &actions::InsertRows, window, cx| {
-                    this.start_insert(window, cx)
-                }))
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.context_menu.take().is_some() {
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_move(
-                cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-                    if this.drag_resize(event, zoom) {
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.resizing = None),
-            )
             .flex()
             .flex_col()
-            .size_full()
-            .bg(theme.background)
-            .text_color(theme.text)
-            .font_family(fonts.sans)
-            .text_size(px(theme.font_md * zoom))
-            .child(titlebar)
+            .flex_1()
+            .min_w_0()
             .child(toolbar)
             .children(banner)
             .child(
@@ -1172,6 +1171,62 @@ impl MainView {
                     }),
             )
             .child(status_bar)
+            .into_any_element()
+    }
+
+    fn render_main(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let zoom = cx.global::<UiState>().zoom();
+        let writing = cx.global::<UiState>().writing;
+        let fonts = cx.global::<Fonts>().clone();
+        let query = self.search.read(cx).content().trim().to_string();
+
+        let titlebar = self.render_titlebar(theme, zoom);
+        let sidebar = self.render_sidebar(theme, cx);
+        let content = self.render_route(theme, &query, cx);
+        let context_menu = self.render_context_menu(theme, cx);
+        crate::routes::on_navigation_buttons(div().id("main-root"), cx)
+            .track_focus(&self.root_focus)
+            .when(!writing, |root| {
+                root.on_action(cx.listener(|this, _: &actions::InsertRows, window, cx| {
+                    this.start_insert(window, cx)
+                }))
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.context_menu.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                    if this.drag_resize(event, zoom) {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.resizing = None),
+            )
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.text)
+            .font_family(fonts.sans)
+            .text_size(px(theme.font_md * zoom))
+            .child(titlebar)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(sidebar)
+                    .child(content),
+            )
             .children(context_menu)
     }
 }

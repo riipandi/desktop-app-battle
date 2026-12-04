@@ -943,6 +943,42 @@ Light and dark screenshots of the empty, loading, loaded and error states were t
   image from window", most likely because of the blurred floating panel); the `children` state needs
   a region capture.
 
+## Screen and page routing
+
+Verdict: **no router in GPUI 0.2.2; hand-built (`router.rs` 140 lines with tests, `routes.rs` about
+430 lines for the sidebar, pages and navigation)**. Verified by unit and UI tests and by running the
+`routes` scenario; a real trackpad swipe was not made (KI-058).
+
+- Model: `Route` enum (Home, Data, Files, Editor, Settings, About, `Item(id)`) with `parse`/`path`,
+  and `Router` (a history `Vec` plus an index; a new visit drops the forward entries). `MainView`
+  owns the router; the root renders the 40 px titlebar, then a row of the 200 px sidebar and the
+  page of the current route. `--route=<path>` sets the start route (an unknown path exits with
+  status 2).
+- Back and forward: `cmd-[` and `cmd-]` are key bindings (`nav_back`, `nav_forward`, rebindable with
+  `--keymap`). The trackpad swipe needs no platform code: GPUI 0.2.2 maps `swipeWithEvent:` to a
+  `MouseButton::Navigate(Back | Forward)` press (`platform/mac/events.rs:188`, the same event a
+  mouse back button sends), and the root div handles it with `on_mouse_down`. A test sends that
+  press. No menu item was added: AGENTS.md lists none.
+- Per-route state: Home is the grid, the scroll handle and the search box, all owned by `MainView`,
+  so they survive a visit elsewhere (test: scroll offset and the text `delta` are the same after
+  Settings or About). Settings is a view entity built on entering and dropped on leaving (test
+  counts builds; an unapplied text-size choice is gone on return). About is built on the first visit
+  and kept (the same `AboutView` as the About window, with an `embedded` flag so Esc and Cmd+W do
+  not close the main window). The item page is built from the loaded row, or from one query on the
+  background pool when the row is not loaded (`db::item_by_id`). Double-clicking a grid row opens
+  it; Enter still opens the child window. Cmd+F shows Home first, because the search box filters
+  Home's list.
+- Files and Editor are placeholders (empty states) until items 16 and 1 give them content; the
+  Files button is disabled instead of faking a file dialog.
+- Side effect: next to the sidebar the content is 824 px wide at the default size, so the toolbar
+  wraps onto a second row (80 px instead of 44). Test coordinates in `ui::layout` follow it.
+- `routes` scenario: Home is the start route. One pass visits Data, Files, Editor, Settings, About,
+  `/item/1`, Home; 100 passes. Each navigation calls `MainView::navigate` (what a sidebar click
+  calls) and is timed to the first presented frame (the two-callback `frame_presented`, so a value
+  is 1 to 2 refresh intervals). Single run on the dev machine (60 Hz, busy machine): cold 22 to
+  33 ms, warm p50 31.4 ms, p95 33.2 ms, RSS 110.6 MB to 115.9 MB over 700 navigations. These are
+  not benchmark results.
+
 ## Hot reload
 
 Verdict: no working hot reload (see the result at the end of this section). GPUI 0.2.2 has no hot
@@ -986,6 +1022,7 @@ stopwatch was used.
 | Scenario schema                                                        | `Window::on_next_frame` is the only frame hook, so "presented frames" are draw requests; idle needed a passive mode (count `render` calls) so idle CPU is not inflated by forced redraws.                                                                                                     | Two recording modes plus a note in the JSON. About 1 hour.                                                                                                                                                    |
 | `update-check`                                                         | `Updater::check()` verifies nothing (KI-032); the signature check only runs inside `Update::download`.                                                                                                                                                                                        | `verify_ms` is download plus verify.                                                                                                                                                                          |
 | Build time                                                             | Dropping `runtime_shaders` made the `gpui` build script run `metal`: clean build of the app crate went from a few seconds (cached deps) to 1 min 2 s once.                                                                                                                                    | None needed.                                                                                                                                                                                                  |
+| Routing                                                                | No router; nothing to copy from `examples/`. Looked for a swipe event and found `swipeWithEvent:` mapped to `MouseButton::Navigate` in `events.rs`, which made the gesture free.                                                                                                              | Hand-built router and sidebar, about 570 lines with tests. About 1.5 hours including the toolbar wrap and the test coordinates it broke.                                                                      |
 
 Scores and proxies (to be finalized with the other apps):
 

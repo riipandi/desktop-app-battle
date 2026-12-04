@@ -297,6 +297,7 @@ impl MainView {
             return div().h(height).into_any_element();
         };
         let selected = self.selected == Some(ix);
+        let item_id = row.id;
         let id = row.id.to_string();
         let price = row.price_text();
         let created = crate::format::created(&row.created_at);
@@ -313,12 +314,18 @@ impl MainView {
             } else {
                 theme.surface
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.selected = Some(ix);
-                this.context_menu = None;
-                window.focus(&this.list_focus);
-                cx.notify();
-            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.selected = Some(ix);
+                    this.context_menu = None;
+                    window.focus(&this.list_focus);
+                    cx.notify();
+                    // Double click opens the item page.
+                    if event.click_count() == 2 {
+                        this.navigate(crate::router::Route::Item(item_id), window, cx);
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

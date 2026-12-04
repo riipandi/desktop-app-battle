@@ -79,6 +79,30 @@ pub fn format_row(id: i64, name: &str, category: &str, price: f64, created_at: &
     }
 }
 
+/// One row of `items` by id (the `/item/<id>` page when the grid does not hold it).
+pub fn item_by_id(path: &Path, id: i64) -> Option<Row> {
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    connection
+        .query_row(
+            "SELECT id, name, category, price, created_at FROM items WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(format_row(
+                    row.get::<_, i64>(0)?,
+                    &row.get::<_, String>(1)?,
+                    &row.get::<_, String>(2)?,
+                    row.get::<_, f64>(3)?,
+                    &row.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .ok()
+}
+
 /// Streams `SELECT ... FROM items [WHERE name LIKE ?] ORDER BY id [LIMIT n]` to `sender` in
 /// chunks. `pattern` is the full LIKE pattern (for example `%alpha%`).
 pub fn stream_items(

@@ -97,6 +97,7 @@ fn open_main(
         update_url: "http://127.0.0.1:1/update/latest.json".into(),
         update_pubkey: String::new(),
         native_titlebar: false,
+        start_route: crate::router::Route::Home,
     };
     let main = cx.update(|cx| {
         let shared = cx.new(|_| Shared::default());
@@ -480,4 +481,136 @@ fn ui_menu_action_reaches_the_main_view_while_its_window_is_active(cx: &mut Test
         visual.run_until_parked();
     }
     panic!("File > Fetch from HTTP did nothing");
+}
+
+#[gpui::test]
+fn ui_sidebar_and_navigation_keys_walk_the_history(cx: &mut TestAppContext) {
+    use crate::router::Route;
+    let (main, visual) = open_main(cx, None);
+    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    let route = |visual: &mut VisualTestContext| {
+        visual.run_until_parked();
+        main.read_with(visual, |view, _| view.route())
+            .expect("read")
+    };
+    assert_eq!(route(visual), Route::Home);
+    visual.simulate_click(layout::sidebar_item(1), Modifiers::none());
+    assert_eq!(route(visual), Route::Data);
+    visual.simulate_click(layout::sidebar_item(4), Modifiers::none());
+    assert_eq!(route(visual), Route::Settings);
+    visual.simulate_keystrokes("cmd-[");
+    assert_eq!(route(visual), Route::Data);
+    visual.simulate_keystrokes("cmd-]");
+    assert_eq!(route(visual), Route::Settings);
+    // A trackpad swipe reaches the app as the same press as a mouse back button.
+    visual.simulate_mouse_down(
+        point(px(500.0), px(300.0)),
+        gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
+        Modifiers::none(),
+    );
+    assert_eq!(route(visual), Route::Data);
+    visual.simulate_mouse_down(
+        point(px(500.0), px(300.0)),
+        gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+        Modifiers::none(),
+    );
+    assert_eq!(route(visual), Route::Settings);
+}
+
+#[gpui::test]
+fn ui_home_keeps_its_search_text_and_scroll_position(cx: &mut TestAppContext) {
+    use crate::router::Route;
+    let (main, visual) = open_main_with_rows(cx, "keep", 10_000);
+    visual.simulate_event(ScrollWheelEvent {
+        position: layout::list(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-5_000.0))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+    });
+    visual.run_until_parked();
+    let before = main
+        .read_with(visual, |view, _| view.last_visible.start)
+        .expect("read");
+    assert!(
+        before > 100,
+        "the list scrolled (first visible row {before})"
+    );
+    for route in [Route::Settings, Route::Home] {
+        main.update(visual, |view, window, cx| view.navigate(route, window, cx))
+            .expect("navigate");
+        visual.run_until_parked();
+    }
+    let after = main
+        .read_with(visual, |view, _| view.last_visible.start)
+        .expect("read");
+    assert_eq!(after, before, "Home keeps its scroll position");
+
+    visual.simulate_click(layout::search(), Modifiers::none());
+    visual.simulate_input("delta");
+    visual.run_until_parked();
+    for route in [Route::About, Route::Home] {
+        main.update(visual, |view, window, cx| view.navigate(route, window, cx))
+            .expect("navigate");
+        visual.run_until_parked();
+    }
+    let (text, rows) = main
+        .read_with(visual, |view, cx| {
+            (view.search.read(cx).content().to_string(), view.rows.len())
+        })
+        .expect("read");
+    assert_eq!((text.as_str(), rows), ("delta", 2_000));
+}
+
+#[gpui::test]
+fn ui_settings_is_rebuilt_on_every_visit(cx: &mut TestAppContext) {
+    use crate::router::Route;
+    use std::sync::atomic::Ordering;
+    let (main, visual) = open_main(cx, None);
+    let built = || crate::routes::SETTINGS_BUILT.load(Ordering::Relaxed);
+    let start = built();
+    for _ in 0..2 {
+        main.update(visual, |view, window, cx| {
+            view.navigate(Route::Settings, window, cx);
+            assert!(view.settings_page.is_some());
+            view.navigate(Route::Home, window, cx);
+            assert!(view.settings_page.is_none(), "leaving drops the page");
+        })
+        .expect("navigate");
+        visual.run_until_parked();
+    }
+    // Other tests may build Settings too (the counter is process wide): at least two here.
+    assert!(built() >= start + 2);
+}
+
+#[gpui::test]
+fn ui_item_route_shows_a_loaded_row_and_looks_up_a_missing_one(cx: &mut TestAppContext) {
+    use crate::router::Route;
+    use crate::routes::ItemState;
+    let (main, visual) = open_main_with_rows(cx, "item", 100);
+    let state = |visual: &mut VisualTestContext| {
+        visual.run_until_parked();
+        main.read_with(visual, |view, _| {
+            view.item.as_ref().map(|page| match &page.state {
+                ItemState::Loading => "loading".to_string(),
+                ItemState::Found(row) => format!("found {}", row.name),
+                ItemState::Missing => "missing".to_string(),
+            })
+        })
+        .expect("read")
+    };
+    main.update(visual, |view, window, cx| {
+        view.navigate(Route::Item(5), window, cx)
+    })
+    .expect("navigate");
+    assert!(state(visual).is_some_and(|text| text.starts_with("found ")));
+    main.update(visual, |view, window, cx| {
+        view.navigate(Route::Item(999_999), window, cx)
+    })
+    .expect("navigate");
+    assert_eq!(state(visual).as_deref(), Some("missing"));
+    main.update(visual, |view, window, cx| {
+        view.navigate(Route::Home, window, cx)
+    })
+    .expect("navigate");
+    assert_eq!(state(visual), None, "the item page is dropped on leaving");
 }

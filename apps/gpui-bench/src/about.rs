@@ -63,17 +63,22 @@ pub struct AboutView {
     focus: FocusHandle,
     icon: Arc<Image>,
     copied: bool,
+    /// Shown inside the main window (About route): no focus grab, Esc and Cmd+W do not close it.
+    embedded: bool,
     _appearance: gpui::Subscription,
 }
 
 impl AboutView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, embedded: bool) -> Self {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        if !embedded {
+            window.focus(&focus);
+        }
         Self {
             focus,
             icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON_PNG.to_vec())),
             copied: false,
+            embedded,
             _appearance: cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
         }
     }
@@ -108,14 +113,24 @@ impl Render for AboutView {
             a: 0.7,
             ..theme.text
         };
+        let embedded = self.embedded;
         div()
             .id("about-root")
             .track_focus(&self.focus)
             // Escape closes the window through the same action as the child windows.
-            .key_context(CHILD_CONTEXT)
-            .on_action(cx.listener(|_, _: &actions::CloseChild, window, _| window.remove_window()))
-            // Cmd+W: handled here so it closes this window whichever window GPUI thinks is active.
-            .on_action(cx.listener(|_, _: &actions::CloseWindow, window, _| window.remove_window()))
+            .when(!embedded, |root| {
+                root.key_context(CHILD_CONTEXT)
+                    .on_action(
+                        cx.listener(|_, _: &actions::CloseChild, window, _| window.remove_window()),
+                    )
+                    // Cmd+W: handled here so it closes this window whichever window GPUI thinks
+                    // is active.
+                    .on_action(
+                        cx.listener(|_, _: &actions::CloseWindow, window, _| {
+                            window.remove_window()
+                        }),
+                    )
+            })
             .flex()
             .flex_col()
             .items_center()

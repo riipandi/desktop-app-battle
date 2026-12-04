@@ -11,6 +11,8 @@ mod grid;
 mod net;
 mod ops;
 mod platform;
+mod router;
+mod routes;
 mod scenario;
 mod text_input;
 mod theme;
@@ -28,15 +30,16 @@ use gpui::{App, AppContext as _, Application, BorrowAppContext as _, WindowHandl
 use crate::bench::{ms, since_process_start_ms};
 use crate::fonts::Fonts;
 use crate::net::Fetcher;
+use crate::router::Route;
 use crate::scenario::{FirstFrame, Scenario};
 use crate::tray::TrayCommand;
 use crate::ui::{Endpoints, MainView, Shared, frame_presented, open_main_window};
 
 const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
-[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim>] \
+[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim|routes>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
-[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=light|dark]";
+[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=light|dark]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClientKind {
@@ -57,6 +60,7 @@ struct Cli {
     native_titlebar: bool,
     tray_only: bool,
     keymap: Option<PathBuf>,
+    route: Route,
     state: Option<String>,
     dark: Option<bool>,
 }
@@ -75,6 +79,7 @@ fn parse_cli() -> Result<Cli, String> {
         native_titlebar: false,
         tray_only: false,
         keymap: None,
+        route: Route::Home,
         state: None,
         dark: None,
     };
@@ -105,6 +110,9 @@ fn parse_cli() -> Result<Cli, String> {
             Some(("--update-url", url)) => cli.update_url = Some(url.to_string()),
             Some(("--update-pubkey", key)) => cli.update_pubkey = Some(key.to_string()),
             Some(("--keymap", path)) => cli.keymap = Some(PathBuf::from(path)),
+            Some(("--route", path)) => {
+                cli.route = Route::parse(path).ok_or_else(|| format!("unknown route '{path}'"))?
+            }
             Some(("--state", name)) if scenario::STATES.contains(&name) => {
                 cli.state = Some(name.to_string())
             }
@@ -208,6 +216,7 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
             .update_pubkey
             .unwrap_or_else(|| net::UPDATE_PUBKEY.trim().to_string()),
         native_titlebar: cli.native_titlebar,
+        start_route: cli.route,
     };
 
     let shared = cx.new(|_| Shared::default());
