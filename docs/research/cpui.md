@@ -729,8 +729,11 @@ Definitions that differ from the first version of this app (the cause of KI-002)
 - Parent-relative "always on top" and modal children: no API; children are normal windows.
 - Native menu bar on Windows and Linux: `muda` needs an `HWND` or GTK window and cpui exposes no
   window handle. The in-window `Ui::menu_bar` would be the fallback; it is not implemented here.
-- Edit menu items reaching the search box: see "Application menu".
-- Global hotkey, tray menu clicks and menu key equivalents: wired, not exercised.
+- Edit menu items reaching the search box: Cut, Copy, Paste and Select All work (KI-012); Undo
+  and Redo do nothing because `TextInput` has no undo.
+- Global hotkey: wired, never pressed (another process held it). Tray menu clicks and menu key
+  equivalents: exercised through System Events.
+- Alternating row backgrounds, a 2 px focus ring, a wrapping toolbar: see KI-050 to KI-052.
 - Linux and Windows code paths: written to compile, never built or run.
 
 ### KI-001: crash at exit in `multiwindow`
@@ -1074,3 +1077,32 @@ Friction log, in the order it happened. Times are rough.
     matters.
 13. **Debugging tools**: `CPUI_TRACE=1` prints window, first frame and per-frame lines; there is no
     inspector or layout overlay that I found.
+14. **Crash at exit** (about 3 h, no root cause). One run in about 500 died inside AppKit's frame
+    view dealloc with nothing of ours on the stack. Reproduction attempts (zombies, `libgmalloc`,
+    scribble, window churn, load) found nothing; the exit path was bypassed with `process::exit`.
+    Debugging aids available for cpui: `CPUI_TRACE=1` only. No inspector.
+15. **Show quit the app** (20 min, found by accident while reproducing item 14). `update` gets the
+    window list from before its own commands, so the quit test saw "no main window, not hidden".
+    A cpui doc example (`if app.windows().is_empty() { app.quit() }`) has the same shape, so the
+    trap is easy to fall into. Never seen before because tray clicks had not been tried.
+16. **Native pieces behind cpui** (Edit actions 1.5 h, tray-only 1 h, About 1.5 h, tray animation
+    2 h): cpui exposes no `NSWindow`, activation policy, responder hooks or tray, so each of
+    these is `objc2` or `tray-icon` code written by hand (about 400 lines of `platform.rs`,
+    `tray.rs`, `tray_anim.rs`). `class_addMethod` on winit's view class (the trick cpui itself
+    uses) fixed the Edit menu; a synthesized `NSEvent` delivered with `keyDown:` reuses cpui's
+    own key handling. `objc2` calls compile without checking selectors or argument types in a
+    release build: a wrong `msg_send!` fails at run time.
+17. **Wakes redraw everything**: every `Waker::wake()` (tray ticks, worker results) runs `update`
+    and then redraws every window. Fine for a few wakes, but the 10 fps tray animation costs
+    7 % of a core. There is no "update without redraw".
+18. **Data grid** (2 h including the sort thread): `Ui::table` gave sorting headers, resizing,
+    selection and keyboard navigation in about 30 lines. It does not sort, stripe rows, expose its
+    scroll area or attach a context menu to a row; each of those cost a workaround or a gap.
+19. **Design spec pass** (3 h): fixed 12 px row gaps, a private 3 px focus ring and one
+    `Theme` struct with public fields made the spec easy to follow where it matched cpui's own
+    shapes and impossible to follow where it did not. Public `Theme` fields and `ui.empty`,
+    `ui.alert`, `ui.progress` meant no custom widget was needed.
+20. **AI-assistant fit**: wrong guesses this round: `Element<Text>::small()` (it is `text_sm()`),
+    `Table` zebra stripes, a `scroll_to_row` for tables, an `Instant` field on cpui's
+    `Report` types, and `muda` check items toggling themselves (they do; the app's own state must
+    then be pushed back). The docs' doctests corrected most of them within one compile.
