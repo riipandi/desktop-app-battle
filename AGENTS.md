@@ -60,6 +60,7 @@ Use the `Key` column everywhere: folder names, file names, CSV columns.
 | Route switch          | Time from navigation (click or shortcut) to the new screen's first frame, cold (first visit) and warm (revisit); memory after visiting all routes 100 times (`--scenario=routes`)                                             |
 | Theme switch          | Time from a theme change to the repainted frame in all open windows (main + 5 children), and the cost of loading a theme file (`--scenario=theme-switch`)                                                                     |
 | Web view load         | Open the web view on `https://browserleaks.com/webgl`: time to the page `load` event, RSS and process count added (WebKit helper processes included), frame time of the native UI while the page loads (`--scenario=webview`) |
+| Tray animation        | CPU % and RSS growth while the tray icon animates at 10 fps for 60 s (`--scenario=tray-anim`)                                                                                                                                 |
 | Packaging time        | Time to produce `.app` and `.dmg` from a release build (`scripts/package-macos.sh`)                                                                                                                                           |
 
 HTTP rules: requests go only to the local fixture server
@@ -96,6 +97,10 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
 - **System tray**: tray icon, tray menu, click events, dynamic icon/menu update,
   show/hide the window from the tray. Note whether it is built in or needs an
   external crate (for example `tray-icon`).
+- **Dynamic tray icon**: change the icon at runtime (idle → busy badge), play an animation from a
+  frame sequence, show text next to the icon (macOS tray title, e.g. a progress percentage),
+  update the tooltip and tray menu items live, and keep the template flag after each change.
+  Measure the cost: CPU while animating at 10 fps, and whether updates flicker or leak memory.
 - **Hidden from Dock and app switcher (tray-only mode)**: on macOS, run as an agent app with no
   Dock icon and no entry in Cmd+Tab, either from the bundle (`LSUIElement`) or at runtime
   (`NSApplication` activation policy Accessory vs Regular), and switch between the two while
@@ -300,12 +305,14 @@ Every `apps/<key>-bench` implements the same behavior:
 3. Tray icon with a menu: Show, Hide, Open child, Quit. The icon comes from `assets/tray/` (see its
    README): on macOS the 18/36 px template image marked as a template so the system tints it;
    `tray.ico` on Windows; the color PNGs on Linux. Never use the app icon or an ad-hoc image in the
-   tray. The icon switches to the `busy` variant while a DB write or HTTP fetch runs. A "Hide
-   from Dock" checkbox (tray menu and View menu) switches the app between a regular app and a
-   tray-only app at runtime (no Dock icon, not in Cmd+Tab); `--tray-only` starts in that mode, and
-   windows stay reachable from the tray and the global hotkey. Application
-   menu bar, same structure everywhere (shortcuts shown for macOS; use Ctrl instead of Cmd on
-   Windows/Linux):
+   tray. The icon switches to the `busy` variant while a DB write or HTTP fetch runs. A "Hide from
+   Dock" checkbox (tray menu and View menu) switches the app between a regular app and a tray-only
+   app at runtime (no Dock icon, not in Cmd+Tab); `--tray-only` starts in that mode, and windows
+   stay reachable from the tray and the global hotkey. While a DB write, HTTP fetch, or file load
+   runs, the tray plays the animation from `assets/tray/*/anim/` at 10 fps and shows the progress as
+   tray title text on macOS (e.g. `42%`) and in the tooltip; it ends on the busy badge for 2 s, then
+   idle. Application menu bar, same structure everywhere (shortcuts shown for macOS; use Ctrl
+   instead of Cmd on Windows/Linux):
    - **App menu (macOS only, titled with the app name)**: About <App> (opens the custom About
      window; Opt+click opens the standard macOS About panel), Check for Updates…, Settings… (Cmd+,),
      Services submenu (system-provided), Hide <App> (Cmd+H), Hide Others (Opt+Cmd+H), Show All, Quit
