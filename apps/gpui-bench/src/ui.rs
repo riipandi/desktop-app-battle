@@ -1863,6 +1863,17 @@ fn control_button(id: &'static str, label: &'static str, theme: Theme) -> Statef
         .child(label)
 }
 
+/// The content of a window that just opened: fades in and slides up (docs/design.md "Motion").
+/// The animation belongs to the element, so it runs once when the window opens; a later render
+/// does not restart it.
+fn animated_content(theme: Theme, content: Div) -> impl IntoElement {
+    let motion = crate::motion::Motion::normal(&theme);
+    let slide = if motion.reduced { 0.0 } else { 12.0 };
+    content.with_animation("child-open", motion.animation(&theme), move |element, t| {
+        element.opacity(t).mt(px((1.0 - t) * slide))
+    })
+}
+
 impl Render for ChildView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
@@ -1911,57 +1922,63 @@ impl Render for ChildView {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme.spacing_sm))
-                    .p(px(theme.spacing_lg))
-                    .child(
-                        div()
-                            .text_size(px(theme.font_lg))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("Window {} of {MAX_CHILDREN}", self.index + 1)),
-                    )
-                    .child(
-                        div()
-                            .text_color(theme.text_muted)
-                            .text_size(px(theme.font_sm))
-                            .child(match self.opened_ms {
-                                Some(ms) => format!("Opened in {}", crate::format::duration(ms)),
-                                None => "Opening\u{2026}".to_string(),
-                            }),
-                    )
-                    .children(
-                        self.detail
-                            .clone()
-                            .map(|detail| div().truncate().child(detail)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(theme.spacing_sm))
-                            .child(
-                                button("increment", "Add to Counter", 130.0, 1, theme).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.shared.update(cx, |shared, cx| {
-                                            shared.counter += 1;
-                                            cx.notify();
-                                        });
-                                    }),
+                // The content fades in and slides up 12 px when the window opens (the title bar
+                // stays put); with Reduce Motion it only fades, over the fast duration.
+                animated_content(
+                    theme,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme.spacing_sm))
+                        .p(px(theme.spacing_lg))
+                        .child(
+                            div()
+                                .text_size(px(theme.font_lg))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format!("Window {} of {MAX_CHILDREN}", self.index + 1)),
+                        )
+                        .child(
+                            div()
+                                .text_color(theme.text_muted)
+                                .text_size(px(theme.font_sm))
+                                .child(match self.opened_ms {
+                                    Some(ms) => {
+                                        format!("Opened in {}", crate::format::duration(ms))
+                                    }
+                                    None => "Opening\u{2026}".to_string(),
+                                }),
+                        )
+                        .children(
+                            self.detail
+                                .clone()
+                                .map(|detail| div().truncate().child(detail)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(theme.spacing_sm))
+                                .child(
+                                    button("increment", "Add to Counter", 130.0, 1, theme)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.shared.update(cx, |shared, cx| {
+                                                shared.counter += 1;
+                                                cx.notify();
+                                            });
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(theme.text_muted)
+                                        .text_size(px(theme.font_sm))
+                                        .child(format!("Shared counter: {counter}")),
                                 ),
-                            )
-                            .child(
-                                div()
-                                    .text_color(theme.text_muted)
-                                    .text_size(px(theme.font_sm))
-                                    .child(format!("Shared counter: {counter}")),
-                            ),
-                    )
-                    .child(
-                        button("close-window", "Close", 80.0, 2, theme)
-                            .on_click(|_, window, _| window.remove_window()),
-                    ),
+                        )
+                        .child(
+                            button("close-window", "Close", 80.0, 2, theme)
+                                .on_click(|_, window, _| window.remove_window()),
+                        ),
+                ),
             )
     }
 }

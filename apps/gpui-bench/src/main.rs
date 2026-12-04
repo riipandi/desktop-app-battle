@@ -19,6 +19,7 @@ mod images;
 mod integration;
 mod layout_demo;
 mod markdown;
+mod motion;
 mod net;
 mod notify;
 mod ops;

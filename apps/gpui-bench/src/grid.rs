@@ -10,8 +10,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Div, FontFeatures, FontWeight, MouseButton, MouseDownEvent,
-    MouseMoveEvent, SharedString, Window, div, prelude::*, px,
+    AnimationExt as _, AnyElement, Context, Div, FontFeatures, FontWeight, MouseButton,
+    MouseDownEvent, MouseMoveEvent, SharedString, Window, div, prelude::*, px,
 };
 
 use crate::db::Row;
@@ -315,15 +315,18 @@ impl MainView {
         let created = crate::format::created(&row.created_at);
         let spark = self.metrics.clone();
         let spark_color = theme.accent;
-        div()
+        let base = if ix.is_multiple_of(2) {
+            theme.background
+        } else {
+            theme.surface
+        };
+        let row = div()
             .id(ix)
             .h(height)
             .w_full()
             .flex()
             .items_center()
-            .bg(if selected {
-                theme.selection
-            } else if ix.is_multiple_of(2) {
+            .bg(if ix.is_multiple_of(2) {
                 theme.background
             } else {
                 theme.surface
@@ -395,8 +398,21 @@ impl MainView {
                         .w_full()
                         .h(px(16.0 * zoom)),
                     ),
-            )
-            .into_any_element()
+            );
+        if !selected {
+            return row.into_any_element();
+        }
+        // The selection highlight fades in over the fast duration (it starts when this row
+        // becomes the selected one, so it follows the keyboard selection).
+        let motion = crate::motion::Motion::fast(&theme);
+        row.with_animation(("selected", ix), motion.animation(&theme), move |row, t| {
+            row.bg(crate::motion::mix(
+                base,
+                crate::motion::over(base, theme.selection),
+                t,
+            ))
+        })
+        .into_any_element()
     }
 }
 

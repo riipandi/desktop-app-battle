@@ -1531,6 +1531,41 @@ run once by hand; it did not prompt). Not verified: the Dock badge and Dock menu
 cannot read the Dock), a URL opened from Finder or Safari (needs the bundle), and the login item at
 a real login.
 
+## Animation
+
+Item 12 and docs/design.md "Motion". `motion.rs` holds the easing (`cubic-bezier(0.2, 0, 0, 1)`
+solved by bisection), the duration tokens (the theme files' `motion` group is now parsed into
+`Theme::motion_fast_ms` and `motion_normal_ms`, with the spec's 120 and 200 ms when a theme file
+has none) and color blending.
+
+What GPUI 0.2.2 provides: `Animation::new(duration).with_easing(f)` and
+`AnimationExt::with_animation(id, animation, |element, t| ..)` (the closure gets the eased
+progress and returns the changed element; the animation belongs to the element's id and runs
+again only when that element is created again, so a changed id restarts it and an unchanged one
+does not; `repeat()` and `bounce` exist). Animations are interruptible only in the sense that
+changing the id starts a new one from zero; there is no "continue from the current value".
+Missing: transforms on elements (scale, rotate: `Transformation` exists only for SVGs), transitions
+on state change (hover, focus, enabled), springs, a Reduce Motion setting (read through `objc2`
+at the moment an animation starts; no change notification), and animation of layout size other than
+by hand-computing it in `render` (the sidebar does).
+
+Built:
+
+| Spec row                                                                                     | Status                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Child window open                                                                            | Done: the content fades in and slides up 12 px over `normal_ms`; with Reduce Motion it fades over `fast_ms` and does not move. Scaling from 96% is not possible (no transform), so the slide stands in |
+| Grid row selection                                                                           | Done: the selected row's highlight fades in over `fast_ms` and starts when a row becomes selected, so it follows the keyboard selection (the row that loses it drops it at once)                       |
+| Sidebar collapse                                                                             | Done earlier (`sidebar.rs`, 200 ms, none with Reduce Motion)                                                                                                                                           |
+| Button hover and press scale, enable fade, focus ring growth, toggles                        | Not built: hover and focus are instant `hover()` and `focus()` style refinements; a fade or a scale needs per-element state and a transform                                                            |
+| Sort arrow rotation                                                                          | Not built (no rotation of text)                                                                                                                                                                        |
+| Sidebar selection slide, tooltip delay, banner slide, progress easing, spinner, rows fade in | Not built                                                                                                                                                                                              |
+
+Measured: `multiwindow` (five children opening one after another, each with the content animation)
+over three runs: open total 289 to 298 ms, frame p99 24 to 31 ms (one frame a little over a refresh
+interval while a window is created), 0 dropped frames by the schema's definition, CPU 43 to 46%.
+There is no run without the animation to compare against, so this is the cost with it, not the cost
+of it. Not verified: Reduce Motion switched on in System Settings while the app runs.
+
 ## Next steps
 
 Batch B is done for gpui 0.2.2: images, accessibility (a recorded gap), IME and i18n, clipboard and
@@ -1607,6 +1642,7 @@ stopwatch was used.
 | Terminal                                                               | The sketch in `terminal-engine.md` failed to compile (`dyn StdError cannot be sent between threads safely` from `Machine::new`'s error); a non-exhaustive `match` on `Wide` (`LeadingSpacer` missing from the note). Key input: the global Tab binding swallows Tab before `on_key_down`.                                                                                                                | `error.to_string()`, a `LeadingSpacer` arm, a `Terminal` key context with Tab bindings. About 3 hours for the window, the engine wrapper and three scenarios.                                                        |
 | Web view                                                               | `WebViewBuilder::build_as_child` needs the window at build time, and a `Window` is only available inside a view's callbacks: the web view is created in a `canvas` prepaint. The JS `load` message arrived before wry's `Finished` callback, so the first scenario run counted `js_to_rust_ok: false` while the toolbar already showed the renderer.                                                     | Created in prepaint; both loops of the scenario record both messages. About 1.5 hours including the 3-minute wry build.                                                                                              |
 | Single instance, Dock, Keychain                                        | `Application::on_open_urls` is on `Application`, not `App`, and must be called before `run`. `NSString` needs a C string and `objc2` has no safe wrapper here.                                                                                                                                                                                                                                           | Channel handed into `launch`; `stringWithUTF8String:`. About 1.5 hours.                                                                                                                                              |
+| Animation                                                              | `with_animation` is a trait method (`AnimationExt`) that must be imported (`no method named with_animation found for struct Stateful<E>`); a Div or Stateful element changes type when wrapped, so conditionally animated rows need two return paths. No transform API: the spec's scale and rotate rows cannot be done.                                                                                 | Imported the trait, returned `AnyElement` from both paths; slide replaces scale. About 1 hour.                                                                                                                       |
 
 Scores and proxies (to be finalized with the other apps):
 

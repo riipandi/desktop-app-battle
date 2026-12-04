@@ -80,6 +80,9 @@ pub struct Theme {
     pub spacing_lg: f32,
     pub radius_md: f32,
     pub radius_window: f32,
+    /// `motion` tokens: durations in ms (docs/design.md "Motion").
+    pub motion_fast_ms: f32,
+    pub motion_normal_ms: f32,
 }
 
 fn hex(text: &str) -> Rgba {
@@ -148,6 +151,13 @@ pub fn parse(json: &str) -> Result<Theme, String> {
         spacing_lg: number("spacing", "lg"),
         radius_md: number("radius", "md"),
         radius_window: number("radius", "window"),
+        // A theme file without a `motion` group keeps the design spec's durations.
+        motion_fast_ms: Some(number("motion", "fast_ms"))
+            .filter(|ms| *ms > 0.0)
+            .unwrap_or(120.0),
+        motion_normal_ms: Some(number("motion", "normal_ms"))
+            .filter(|ms| *ms > 0.0)
+            .unwrap_or(200.0),
     })
 }
 
