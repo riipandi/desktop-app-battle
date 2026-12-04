@@ -18,7 +18,7 @@ Run apps/<key>-bench/target/release/<key>-bench --scenario=<scenario> N times.
 Scenarios: ${SCENARIOS// /, }
 
 Each run is wrapped with /usr/bin/time -l (macOS) to capture peak RSS. For
-db-* and table-* scenarios every run (including warm-up) gets a fresh copy of the seed
+every scenario, every run (including warm-up) gets a fresh copy of the seed
 database via --db=<copy>; the copy is deleted afterwards.
 
 http-* and update-check start scripts/http-server.py on a free port for the
@@ -92,12 +92,11 @@ esac
 require_app_bin "$KEY"
 
 BIN="$(app_bin "$KEY")"
-USE_DB=0
-if [[ "$SCENARIO" == db-* || "$SCENARIO" == table-* ]]; then
-  USE_DB=1
-  require_sqlite3
-  ensure_seed_db
-fi
+# Every scenario gets a fresh copy of the seed database: the data grid, sparklines, and charts
+# all read from it, and db-write modifies it.
+USE_DB=1
+require_sqlite3
+ensure_seed_db
 
 ensure_results_dir
 OUT="$RESULTS_DIR/$KEY-$SCENARIO.jsonl"
