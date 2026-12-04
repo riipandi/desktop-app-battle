@@ -465,6 +465,30 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
+    /// The native folder picker; the choice becomes the Export dialog's starting folder.
+    fn choose_export_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let Some(folder) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |_, cx| {
+                cx.update_global::<UiState, _>(|state, _| state.export_dir = Some(folder));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn new(cx: &mut Context<Self>) -> Self {
         SETTINGS_BUILT.fetch_add(1, Ordering::Relaxed);
         Self {
@@ -479,6 +503,7 @@ impl Render for SettingsView {
         let applied = cx.global::<UiState>().zoom_steps;
         let percent = (1.1f32.powi(self.pending_zoom.clamp(-4, 8)) * 100.0).round() as i32;
         let changed = self.pending_zoom != applied;
+        let export_dir = cx.global::<UiState>().export_dir.clone();
         div()
             .flex()
             .flex_col()
@@ -539,6 +564,39 @@ impl Render for SettingsView {
                                         actions::set_zoom(cx, steps);
                                     },
                                 )),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.spacing_sm))
+                    .child(div().font_weight(FontWeight::MEDIUM).child("Export Folder"))
+                    .child(div().text_color(theme.text_muted).child(
+                        "Where the Export dialog starts. Without a folder it starts in Documents.",
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(layout::GAP))
+                            .mt(px(theme.spacing_sm))
+                            .child(
+                                button("export-folder", "Choose Folder\u{2026}", 148.0, 4, theme)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.choose_export_folder(window, cx)
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_color(theme.text_muted)
+                                    .child(export_dir.map_or_else(
+                                        || SharedString::from("No folder chosen"),
+                                        |dir| dir.display().to_string().into(),
+                                    )),
                             ),
                     ),
             )

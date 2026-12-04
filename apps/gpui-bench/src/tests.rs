@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use gpui::{
-    AppContext as _, Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
-    VisualTestContext, WindowHandle, point, px,
+    AppContext as _, BorrowAppContext as _, Modifiers, ScrollDelta, ScrollWheelEvent,
+    TestAppContext, TouchPhase, VisualTestContext, WindowHandle, point, px,
 };
 
 use crate::actions::{self, UiState};
@@ -1071,4 +1071,96 @@ fn ui_editor_shows_a_pasted_image_and_still_pastes_text(cx: &mut TestAppContext)
             .read_with(visual, |view, _| view.pasted_image().is_none())
             .expect("read")
     );
+}
+
+/// Delete Row asks first. Cancel (the default button) keeps the row; Delete removes it from the
+/// list only.
+#[gpui::test]
+fn ui_delete_row_asks_for_confirmation(cx: &mut TestAppContext) {
+    let (main, visual) = open_main_with_rows(cx, "delete", 10);
+    visual.simulate_click(layout::grid_row(3), Modifiers::none());
+    let count = |visual: &mut VisualTestContext| {
+        main.read_with(visual, |view, _| view.row_count())
+            .expect("read")
+    };
+    main.update(visual, |view, window, cx| {
+        view.confirm_delete_row(window, cx)
+    })
+    .expect("ask");
+    visual.run_until_parked();
+    assert!(visual.has_pending_prompt(), "a confirmation is shown");
+    let (message, detail) = visual.pending_prompt().expect("prompt");
+    assert!(message.starts_with("Delete \u{201c}"), "{message}");
+    assert!(detail.contains("database is not changed"), "{detail}");
+    visual.simulate_prompt_answer("Cancel");
+    visual.run_until_parked();
+    assert_eq!(count(visual), 10);
+    main.update(visual, |view, window, cx| {
+        view.confirm_delete_row(window, cx)
+    })
+    .expect("ask again");
+    visual.run_until_parked();
+    visual.simulate_prompt_answer("Delete");
+    visual.run_until_parked();
+    assert_eq!(count(visual), 9);
+}
+
+/// File > Export: the save panel starts in the Settings folder and the rows are written as JSON
+/// in display order; cancelling writes nothing.
+#[gpui::test]
+fn ui_export_writes_the_rows_to_the_chosen_file(cx: &mut TestAppContext) {
+    let (main, visual) = open_main_with_rows(cx, "export", 12);
+    let dir = std::env::temp_dir().join(format!("gpui-bench-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    visual.update(|_, cx| {
+        cx.update_global::<UiState, _>(|state, _| state.export_dir = Some(dir.clone()))
+    });
+    // Cancel first.
+    main.update(visual, |view, window, cx| view.choose_export(window, cx))
+        .expect("export");
+    visual.run_until_parked();
+    visual.simulate_new_path_selection(|_| None);
+    visual.run_until_parked();
+    assert!(!dir.join("out.json").exists());
+    main.update(visual, |view, window, cx| view.choose_export(window, cx))
+        .expect("export");
+    visual.run_until_parked();
+    let target = dir.join("out.json");
+    let wanted = target.clone();
+    visual.simulate_new_path_selection(move |start| {
+        assert_eq!(
+            start,
+            wanted.parent().unwrap(),
+            "starts in the Settings folder"
+        );
+        Some(wanted.clone())
+    });
+    visual.run_until_parked();
+    for _ in 0..50 {
+        if target.exists() {
+            break;
+        }
+        visual.background_executor.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        visual.run_until_parked();
+    }
+    let rows =
+        db::rows_from_json(&std::fs::read_to_string(&target).expect("written")).expect("json");
+    assert_eq!(rows.len(), 12);
+    assert_eq!(rows[0].id, 1);
+    let status = main
+        .read_with(visual, |view, _| view.status.to_string())
+        .expect("read");
+    assert!(status.starts_with("12 rows exported to"), "{status}");
+}
+
+/// The open panel (File > Import) and the folder picker (Settings) cannot run headless: the test
+/// platform's `prompt_for_paths` is `unimplemented!()` in GPUI 0.2.2.
+#[gpui::test]
+#[ignore = "GPUI 0.2.2 test platform: prompt_for_paths is unimplemented!(), so the open panel and the folder picker cannot be simulated"]
+fn ui_import_dialog_imports_the_chosen_file(cx: &mut TestAppContext) {
+    let (main, visual) = open_main_with_rows(cx, "import-dialog", 5);
+    main.update(visual, |view, window, cx| view.choose_import(window, cx))
+        .expect("import");
+    visual.run_until_parked();
 }

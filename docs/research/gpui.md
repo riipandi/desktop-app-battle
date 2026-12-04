@@ -1224,6 +1224,37 @@ Verdict: **text, images and file drops are built in; dragging a file out needs p
   imported the dragged row's file (`1 rows imported from “charlie-000002.json”`), so both
   directions work end to end. Dropping on Finder or the Desktop was not tried.
 
+## Dialogs
+
+Verdict: **native panels and alerts work through the app context; options are thin (KI-082)**.
+Verified by 2 headless tests, 1 ignored test, and the running app (a real click on Delete Row, and
+File > Export through System Events).
+
+- Confirm before Delete Row: `window.prompt(PromptLevel::Warning, ..)` shows a native sheet,
+  `Delete “echo-000004”?`, with `The row is removed from the list. The database is not changed.`
+  and two buttons, `Cancel` (the default, answers Escape) and `Delete` (`PromptButton::Cancel` and
+  `Ok`). Only `Delete` removes the row, and only the row that was asked about. Test:
+  `ui_delete_row_asks_for_confirmation` (`simulate_prompt_answer`). Seen on screen, Cancel kept the
+  row.
+- File > Export…: `cx.prompt_for_new_path(dir, Some("items.json"))` opens the native save panel in
+  the Settings export folder (Documents by default); the loaded rows in display order are
+  serialized and written on the background executor, and the status bar says `12 rows exported to
+  “out.json” in 4 ms`. Test: `ui_export_writes_the_rows_to_the_chosen_file` (cancel writes
+  nothing). The real panel opened from the menu and Cancel left no file.
+- File > Import…: `cx.prompt_for_paths` (files, one) then the same `import_file` as the drop. The
+  panel has no file-type filter in 0.2.2, so a non-JSON file is refused afterwards with a status
+  message. Not exercised: the test platform's `prompt_for_paths` is `unimplemented!()`, so
+  `ui_import_dialog_imports_the_chosen_file` is `#[ignore]`d with that reason; the real open panel
+  was not opened.
+- Settings > Export Folder: `Choose Folder…` opens the native picker (`prompt_for_paths` with
+  `directories: true`) and the path is shown and used by Export. It is kept for the session only.
+  Same test limit; not opened by hand.
+- Gaps: no color or font picker API, no custom icon or checkbox in alerts, no message or title on
+  the panels (only a button label).
+- One bug found while writing the tests: clearing the field that holds a task from inside that task
+  drops it, which cancels the rest of it (the export stopped before the write); the field is cleared
+  at the end now.
+
 ## Next steps (batch B, not done)
 
 Items 5 (images window and the `images` scenario), 6 (accessibility, IME gaps beyond the editor
@@ -1284,6 +1315,7 @@ stopwatch was used.
 | Images window and `images` scenario                                    | `Image::to_image_data` needs an `SvgRenderer`, a type 0.2.2 does not export, so a helper with that parameter does not compile; `on_next_frame` callbacks never run in the test platform, so a test that waited for a presented frame hung at `Decoding`.                                                                                 | A closure captures the renderer; the done state no longer waits for a frame. About 1.5 hours including the screenshots.                                                                                              |
 | Accessibility, IME, Fonts mixed-script line                            | The AX tree was empty to every query (only the traffic lights and an empty group), so there was nothing to label; `simulate_keystrokes("tab")` did nothing in a test because `cx.active_window()` is `None` in the headless app, so the global Tab handler never ran.                                                                    | Recorded the gap; the test calls `focus_next` directly. About 1 hour.                                                                                                                                                |
 | Clipboard, drag and drop                                               | Wrote `add_method` with a typed `fn` pointer for the drag source: `implementation of `MethodImplementation` is not general enough`; `fn(_, _, _, _) -> _` casts fixed it. `ExternalPaths` cannot be constructed, so no test can drop a file.                                                                                             | Real drag with a Swift `CGEvent` tool instead. About 2 hours.                                                                                                                                                        |
+| Dialogs                                                                | A task stored in `dialog_task` cancelled itself when its own update set the field to `None`; the export never wrote its file and no error appeared. The test platform panics on `prompt_for_paths` (`not implemented`).                                                                                                                  | Cleared at the end of the task; the open panel test is ignored. About 1 hour.                                                                                                                                        |
 
 Scores and proxies (to be finalized with the other apps):
 

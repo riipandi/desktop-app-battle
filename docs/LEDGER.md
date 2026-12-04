@@ -45,7 +45,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 4   | Accessibility                         | todo           | partial KI-070 | gap KI-053     |
 | 5   | IME and i18n                          | todo           | partial KI-071 | partial KI-072 |
 | 6   | Clipboard and drag and drop           | todo           | partial KI-075 | partial KI-077 |
-| 7   | Dialogs                               | todo           | partial KI-078 | todo           |
+| 7   | Dialogs                               | todo           | partial KI-078 | partial KI-082 |
 | 8   | Notifications                         | todo           | partial KI-080 | todo           |
 | 9   | Single instance and deep link         | todo           | todo           | todo           |
 | 10  | Dock and autostart                    | todo           | todo           | todo           |

@@ -290,6 +290,8 @@ pub struct MainView {
     pub(crate) item: Option<ItemPage>,
     pub(crate) item_task: Option<Task<()>>,
     pub(crate) import_task: Option<Task<()>>,
+    /// A dialog is open (confirm, save or open panel): another one must not start.
+    pub(crate) dialog_task: Option<Task<()>>,
     /// Row and position of the last left press on a grid row (a drag out starts from it).
     pub(crate) drag_from: Option<(usize, Point<Pixels>)>,
     /// The 5,000-node tree shown instead of the page (`layout-stress`).
@@ -379,6 +381,7 @@ impl MainView {
             item: None,
             item_task: None,
             import_task: None,
+            dialog_task: None,
             drag_from: None,
             stress: None,
             crash: None,
@@ -909,9 +912,9 @@ impl MainView {
             ))
             .child(item("ctx-delete", "Delete Row").on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     this.context_menu = None;
-                    this.delete_row(cx);
+                    this.confirm_delete_row(window, cx);
                 }),
             ));
         // GPUI 0.2.2 has no context-menu widget: `deferred` + `anchored` place this div on top

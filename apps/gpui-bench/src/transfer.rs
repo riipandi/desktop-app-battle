@@ -3,8 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{Context, MouseMoveEvent, Pixels, Point, Window};
+use gpui::{
+    Context, MouseMoveEvent, PathPromptOptions, Pixels, Point, PromptButton, PromptLevel, Window,
+};
 
+use crate::actions::UiState;
 use crate::db::{self, Row};
 use crate::format;
 use crate::ui::MainView;
@@ -80,6 +83,136 @@ impl MainView {
                     }
                 }
                 cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Rows in the order the grid shows them (a sort permutes the display).
+    pub(crate) fn rows_in_display_order(&self) -> Vec<Row> {
+        (0..self.row_count())
+            .filter_map(|ix| self.row_at(ix).cloned())
+            .collect()
+    }
+
+    /// File > Import: the native open panel, then `import_file`. The panel cannot filter by
+    /// type in GPUI 0.2.2, so another file type is refused after it is chosen.
+    pub fn choose_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog_task.is_some() {
+            return;
+        }
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        self.dialog_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let picked = chosen.await;
+            this.update_in(cx, |view, window, cx| {
+                view.dialog_task = None;
+                if let Ok(Ok(Some(paths))) = picked
+                    && let Some(path) = paths.into_iter().next()
+                {
+                    view.import_file(path, window, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// File > Export: the native save panel (starting in the Settings export folder), then the
+    /// rows as a JSON array, serialized and written on the background executor.
+    pub fn choose_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog_task.is_some() {
+            return;
+        }
+        let start = cx
+            .global::<UiState>()
+            .export_dir
+            .clone()
+            .unwrap_or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|home| PathBuf::from(home).join("Documents"))
+                    .unwrap_or_else(std::env::temp_dir)
+            });
+        let chosen = cx.prompt_for_new_path(&start, Some("items.json"));
+        self.dialog_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let picked = chosen.await;
+            let Ok(Ok(Some(path))) = picked else {
+                this.update(cx, |view, _| view.dialog_task = None).ok();
+                return;
+            };
+            let name = file_name(&path);
+            // `dialog_task` stays set until the write ends: clearing it here would drop this task.
+            let Ok(rows) = this.update(cx, |view, cx| {
+                view.status = format!("Exporting to \u{201c}{name}\u{201d}\u{2026}").into();
+                cx.notify();
+                view.rows_in_display_order()
+            }) else {
+                return;
+            };
+            let count = rows.len();
+            let written = cx
+                .background_executor()
+                .spawn(async move {
+                    let started = std::time::Instant::now();
+                    std::fs::write(&path, db::rows_to_json(rows.iter()))
+                        .map(|()| crate::bench::ms(started.elapsed()))
+                        .map_err(|error| error.to_string())
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.dialog_task = None;
+                view.status = match written {
+                    Ok(ms) => format!(
+                        "{} rows exported to \u{201c}{name}\u{201d} in {}",
+                        format::count(count),
+                        format::duration(ms)
+                    ),
+                    Err(error) => {
+                        format!("Could not export to \u{201c}{name}\u{201d}: {error}.")
+                    }
+                }
+                .into();
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Context menu > Delete Row: a native confirmation first (Cancel is the default button and
+    /// answers Escape); the row leaves the list only, the database is not changed.
+    pub fn confirm_delete_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.selected.filter(|ix| *ix < self.row_count()) else {
+            return;
+        };
+        if self.dialog_task.is_some() {
+            return;
+        }
+        let Some(row) = self.row_at(ix) else { return };
+        let (id, name) = (row.id, row.name.clone());
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Delete \u{201c}{name}\u{201d}?"),
+            Some("The row is removed from the list. The database is not changed."),
+            &[
+                PromptButton::Cancel("Cancel".into()),
+                PromptButton::Ok("Delete".into()),
+            ],
+            cx,
+        );
+        self.dialog_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |view, cx| {
+                view.dialog_task = None;
+                // Only the row that was asked about, and only on "Delete".
+                if answer == Ok(1)
+                    && view.selected == Some(ix)
+                    && view.row_at(ix).map(|r| r.id) == Some(id)
+                {
+                    view.delete_row(cx);
+                }
             })
             .ok();
         }));

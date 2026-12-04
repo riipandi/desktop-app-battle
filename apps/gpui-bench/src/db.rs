@@ -45,7 +45,7 @@ impl Row {
         )
     }
 
-    pub fn json(&self) -> String {
+    pub fn value(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,
             "name": self.name.as_ref(),
@@ -53,7 +53,10 @@ impl Row {
             "price": self.price,
             "created_at": self.created_at.as_ref(),
         })
-        .to_string()
+    }
+
+    pub fn json(&self) -> String {
+        self.value().to_string()
     }
 }
 
@@ -91,9 +94,7 @@ pub fn rows_from_json(text: &str) -> Result<Vec<Row>, String> {
 
 /// The Export format: a pretty-printed JSON array of `Row::json` objects.
 pub fn rows_to_json<'a>(rows: impl Iterator<Item = &'a Row>) -> String {
-    let items: Vec<serde_json::Value> = rows
-        .map(|row| serde_json::from_str(&row.json()).unwrap_or_default())
-        .collect();
+    let items: Vec<serde_json::Value> = rows.map(Row::value).collect();
     serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".into())
 }
 

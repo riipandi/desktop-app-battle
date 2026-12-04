@@ -70,6 +70,8 @@ actions!(
         OpenEditor,
         ShowLayout,
         ShowImages,
+        ImportFile,
+        ExportFile,
     ]
 );
 
@@ -88,6 +90,8 @@ pub struct UiState {
     /// Last actions, newest first (File > Recent).
     pub recent: Vec<String>,
     pub writing: bool,
+    /// Settings > Export Folder: where the Export dialog starts (not kept between launches).
+    pub export_dir: Option<std::path::PathBuf>,
     pub system_dark: bool,
     /// Tray-only mode: Accessory activation policy, no Dock icon, not in Cmd+Tab.
     pub hide_from_dock: bool,
@@ -141,6 +145,8 @@ fn table() -> Vec<Entry> {
         entry!("show_fonts", "", None, ShowFonts),
         entry!("show_layout", "", None, ShowLayout),
         entry!("show_images", "", None, ShowImages),
+        entry!("import", "", None, ImportFile),
+        entry!("export", "", None, ExportFile),
         entry!("theme_system", "", None, ThemeSystem),
         entry!("theme_light", "", None, ThemeLight),
         entry!("theme_dark", "", None, ThemeDark),
@@ -242,6 +248,8 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         // Enabled only while the main window handles `InsertRows`, which it stops doing
         // during a write: GPUI derives menu enablement from action availability.
         menu_item("Insert 10k rows", InsertRows),
+        menu_item("Import\u{2026}", ImportFile),
+        menu_item("Export\u{2026}", ExportFile),
         MenuItem::separator(),
         MenuItem::submenu(Menu {
             name: "Recent".into(),
@@ -464,6 +472,14 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     });
     cx.on_action(move |_: &ShowLayout, cx| {
         on_main(cx, main, |view, _, cx| view.open_layout_window(cx));
+    });
+    cx.on_action(move |_: &ImportFile, cx| {
+        on_main(cx, main, |view, window, cx| view.choose_import(window, cx));
+        note_recent(cx, "Import");
+    });
+    cx.on_action(move |_: &ExportFile, cx| {
+        on_main(cx, main, |view, window, cx| view.choose_export(window, cx));
+        note_recent(cx, "Export");
     });
     cx.on_action(move |_: &ShowImages, cx| {
         on_main(cx, main, |view, _, cx| view.open_images_window(cx));
