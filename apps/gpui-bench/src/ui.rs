@@ -133,6 +133,7 @@ pub struct Shared {
     pub images_window: Option<WindowId>,
     pub charts_window: Option<WindowId>,
     pub terminal_window: Option<WindowId>,
+    pub webview_window: Option<WindowId>,
     pub next_child: usize,
     pub tray_clicks: u32,
 }
@@ -295,6 +296,8 @@ pub struct MainView {
     pub(crate) charts: Option<Entity<crate::charts::ChartsView>>,
     /// The terminal shown instead of the page (`term-*`).
     pub(crate) terminal: Option<Entity<crate::terminal::TerminalView>>,
+    /// The web view shown instead of the page (`webview`).
+    pub(crate) webview: Option<Entity<crate::webview::WebViewPanel>>,
     pub(crate) charts_mode: Option<(RecordMode, Instant)>,
     /// Rows of `metrics` for the sparkline column, once read.
     pub(crate) metrics: Option<std::sync::Arc<crate::charts::Metrics>>,
@@ -396,6 +399,7 @@ impl MainView {
             images: None,
             charts: None,
             terminal: None,
+            webview: None,
             charts_mode: None,
             metrics: None,
             metrics_task: None,
@@ -648,6 +652,47 @@ impl MainView {
         if let Ok(handle) = handle {
             self.shared.update(cx, |shared, _| {
                 shared.charts_window = Some(handle.window_id());
+            });
+        }
+    }
+
+    /// View > Web View (one instance): `browserleaks.com/webgl` in an embedded web view under a
+    /// toolbar with Back, Forward, Reload and the address.
+    pub fn open_webview_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.shared.read(cx).webview_window
+            && let Some(existing) = cx.windows().into_iter().find(|w| w.window_id() == id)
+        {
+            existing
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+            return;
+        }
+        let (width, height) = crate::webview::WINDOW_SIZE;
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+        let handle = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Web View".into()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(px(480.), px(360.))),
+                ..Default::default()
+            },
+            |window, cx| {
+                platform::announce_window(window, "webview");
+                cx.new(|cx| {
+                    cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                        .detach();
+                    let mut view = crate::webview::WebViewPanel::new(crate::webview::URL);
+                    view.start(window, cx);
+                    view
+                })
+            },
+        );
+        if let Ok(handle) = handle {
+            self.shared.update(cx, |shared, _| {
+                shared.webview_window = Some(handle.window_id());
             });
         }
     }
@@ -1645,6 +1690,8 @@ impl MainView {
             charts.clone().into_any_element()
         } else if let Some(terminal) = &self.terminal {
             terminal.clone().into_any_element()
+        } else if let Some(webview) = &self.webview {
+            webview.clone().into_any_element()
         } else {
             self.render_route(theme, &query, cx)
         };
@@ -2006,6 +2053,9 @@ pub fn open_main_window(
             }
             if shared.editor_window.is_some_and(|id| !open.contains(&id)) {
                 shared.editor_window = None;
+            }
+            if shared.webview_window.is_some_and(|id| !open.contains(&id)) {
+                shared.webview_window = None;
             }
             if shared.terminal_window.is_some_and(|id| !open.contains(&id)) {
                 shared.terminal_window = None;

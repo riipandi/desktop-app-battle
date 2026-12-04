@@ -44,6 +44,8 @@ const SIDEBAR_TOGGLES: usize = 10;
 const THEME_SWITCHES: usize = 20;
 /// Column `csv-sort` sorts (a number: the keys compare as numbers).
 const SORT_COLUMN: &str = "score";
+/// Seconds the web view waits for the page `load` event.
+const WEBVIEW_TIMEOUT_S: u64 = 45;
 /// Keystrokes of `term-echo`, and the lines `term-resize` puts in the scrollback.
 const ECHO_KEYS: usize = 100;
 const RESIZE_LINES: usize = 10_000;
@@ -92,6 +94,7 @@ pub enum Scenario {
     TermFlood,
     TermEcho,
     TermResize,
+    WebView,
 }
 
 impl Scenario {
@@ -132,6 +135,7 @@ impl Scenario {
             "term-flood" => Self::TermFlood,
             "term-echo" => Self::TermEcho,
             "term-resize" => Self::TermResize,
+            "webview" => Self::WebView,
             _ => return None,
         })
     }
@@ -173,6 +177,7 @@ impl Scenario {
             Self::TermFlood => "term-flood",
             Self::TermEcho => "term-echo",
             Self::TermResize => "term-resize",
+            Self::WebView => "webview",
         }
     }
 
@@ -1576,6 +1581,103 @@ pub async fn run(
             );
             probe.end(&this, cx)?
         }
+        Scenario::WebView => {
+            use crate::webview::Event as WebEvent;
+            let rss_before = rss_bytes();
+            let (processes_before, _) = webkit_processes();
+            let (sender, events) = async_channel::unbounded();
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let started = Instant::now();
+            let panel = this.update_in(cx, |view, window, cx| {
+                let panel = cx.new(|cx| {
+                    let mut panel = crate::webview::WebViewPanel::new(crate::webview::URL);
+                    panel.opened = started;
+                    panel.report_tx = Some(sender);
+                    panel.start(window, cx);
+                    panel
+                });
+                view.webview = Some(panel.clone());
+                cx.notify();
+                panel
+            })?;
+            // The page `load` event ends the window: the frames cover the native UI while the
+            // page loads.
+            let mut loaded = None;
+            let mut error = None;
+            // The page can send its message before wry reports the load (the page's own `load`
+            // event comes first), so both loops record both messages.
+            let (mut js_to_rust, mut rust_to_js) = (false, false);
+            let deadline = Instant::now() + Duration::from_secs(WEBVIEW_TIMEOUT_S);
+            while loaded.is_none() {
+                let left = deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f64();
+                if left <= 0.0 {
+                    error = Some(format!(
+                        "no load event after {WEBVIEW_TIMEOUT_S} s (the page needs the internet)"
+                    ));
+                    break;
+                }
+                match recv_within(cx, &events, left, "web view").await {
+                    Ok(WebEvent::Page(wry::PageLoadEvent::Finished, _, at)) => loaded = Some(at),
+                    Ok(WebEvent::Message(_)) => js_to_rust = true,
+                    Ok(WebEvent::BannerShown(ok)) => rust_to_js = ok,
+                    Ok(_) => {}
+                    Err(_) => {
+                        error = Some(format!(
+                            "no load event after {WEBVIEW_TIMEOUT_S} s (the page needs the internet)"
+                        ));
+                        break;
+                    }
+                }
+            }
+            let measured = probe.end(&this, cx)?;
+            if let Some(embed_error) =
+                panel.read_with(cx, |panel, _| panel.error().map(str::to_string))?
+            {
+                error = Some(embed_error);
+            }
+            // The two messages: from the page (after `load`) and the banner script's answer.
+            let wait = Instant::now() + Duration::from_secs(6);
+            while loaded.is_some() && !(js_to_rust && rust_to_js) && Instant::now() < wait {
+                match recv_within(cx, &events, 6.0, "web view message").await {
+                    Ok(WebEvent::Message(_)) => js_to_rust = true,
+                    Ok(WebEvent::BannerShown(ok)) => rust_to_js = ok,
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            sleep(cx, SETTLE_SECONDS).await;
+            let (processes_after, helpers_rss) = webkit_processes();
+            let renderer = panel.read_with(cx, |panel, _| panel.renderer().map(str::to_string))?;
+            extra.insert("url".into(), json!(crate::webview::URL));
+            extra.insert("embedded".into(), json!(true));
+            extra.insert(
+                "load_ms".into(),
+                json!(loaded.map(|at| r2(elapsed_ms(started, at)))),
+            );
+            extra.insert("rss_before_bytes".into(), json!(rss_before));
+            extra.insert("rss_after_bytes".into(), json!(rss_bytes()));
+            extra.insert("processes_before".into(), json!(processes_before + 1));
+            extra.insert("processes_after".into(), json!(processes_after + 1));
+            extra.insert("js_to_rust_ok".into(), json!(js_to_rust));
+            extra.insert("rust_to_js_ok".into(), json!(rust_to_js));
+            extra.insert("helpers_rss_bytes".into(), json!(helpers_rss));
+            extra.insert("webgl_renderer".into(), json!(renderer));
+            if let Some(error) = error {
+                notes.push(error);
+            }
+            notes.push(
+                "wry 0.58 WKWebView added as a child of the main window under the placeholder; \
+                 load_ms runs from the open request to wry's page-load Finished callback; \
+                 processes are the app plus every process with com.apple.WebKit in its command \
+                 (WebKit helpers are launchd services, so all WebKit processes of the machine are \
+                 counted: close other WebKit apps for a clean number); rss_after_bytes is the app \
+                 alone and helpers_rss_bytes the WebKit helpers"
+                    .into(),
+            );
+            measured
+        }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
@@ -1739,6 +1841,32 @@ async fn presented_after(
     presented.recv().await.context("no frame was presented")
 }
 
+/// `(count, resident bytes)` of the processes whose command has `com.apple.WebKit` in it.
+fn webkit_processes() -> (usize, u64) {
+    let Ok(output) = std::process::Command::new("ps")
+        .args(["-axo", "rss=,command="])
+        .output()
+    else {
+        return (0, 0);
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut count = 0;
+    let mut bytes = 0;
+    for line in text
+        .lines()
+        .filter(|line| line.contains("com.apple.WebKit"))
+    {
+        count += 1;
+        bytes += line
+            .split_whitespace()
+            .next()
+            .and_then(|rss| rss.parse::<u64>().ok())
+            .unwrap_or(0)
+            * 1024;
+    }
+    (count, bytes)
+}
+
 /// A small CSV with `rows` data rows (the file `file-watch` rewrites).
 fn watch_csv(rows: usize) -> String {
     let mut text = String::from("id,name,balance\n");
@@ -1881,8 +2009,9 @@ fn visible_ms(report: &OpReport) -> f64 {
     elapsed_ms(report.started, report.done_visible)
 }
 
-pub const STATES: [&str; 16] = [
+pub const STATES: [&str; 17] = [
     "editor",
+    "webview",
     "terminal",
     "charts",
     "files-csv",
@@ -1985,6 +2114,11 @@ pub async fn prepare_state(
                 })?;
                 recv_within(cx, &receiver, 60.0, "the sort did not finish").await?;
             }
+        }
+        "webview" => {
+            this.update(cx, |view, cx| view.open_webview_window(cx))?;
+            // The page loads from the internet: give it time (the state needs a network).
+            sleep(cx, 8.0).await;
         }
         "terminal" => {
             let script = "CLICOLOR_FORCE=1 ls -laG /usr; \

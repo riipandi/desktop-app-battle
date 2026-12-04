@@ -1465,6 +1465,44 @@ The engine sketch in `terminal-engine.md` did not compile as written: `Machine::
 (`dyn StdError cannot be sent between threads safely`); `error.to_string()` fixes it. `Wide` also
 has a `LeadingSpacer` variant the note does not list.
 
+## Web view embedding
+
+Item 13. View > Web View (Cmd+Shift+W) opens a window with a toolbar (Back, Forward, Reload, the
+address, the WebGL renderer the page reported) over `https://browserleaks.com/webgl`.
+**Embedded in the native layout**, not a separate window. GPUI 0.2.2 has no web view; the app uses
+`wry` 0.58 (`webview.rs`). `WebViewBuilder::build_as_child(&window)` takes any `HasWindowHandle`,
+and GPUI's `Window` is one, so the `WKWebView` becomes a child view of the window's content view.
+
+| Part                  | How                                                                                                                                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Embedding             | The placeholder under the toolbar is a `canvas`; its `prepaint` creates the web view on the first frame (it needs the `Window` and the final bounds) and calls `set_bounds` whenever the bounds change, so resizing the window or the toolbar moves the page |
+| Rust to JS            | After the page-load `Finished` callback, `evaluate_script_with_callback` appends a banner to the page ("Battle GPUI: hello from Rust"); the callback result is the acknowledgement                                                                           |
+| JS to Rust            | An initialization script posts `{userAgent, renderer}` through `window.ipc.postMessage` after the page's `load`; the toolbar shows the WebGL renderer (`Apple GPU` here; WebGL 2 is available)                                                               |
+| Navigation events     | `with_on_page_load_handler` (Started, Finished) updates the address and status; `with_navigation_handler` is available to veto navigations (not used)                                                                                                        |
+| Back, Forward, Reload | `history.back()`, `history.forward()` through `evaluate_script`, `WebView::reload`                                                                                                                                                                           |
+| Threading             | The handlers run on the main thread and only push to an `async_channel`; a foreground task applies them                                                                                                                                                      |
+
+Local run (`webview` scenario, macOS arm64, internet available, one run): page `load` after
+1.1 to 2.2 s, frames of the native UI p99 18.7 ms with one dropped frame (75 ms, the web view
+being created) while it loaded, the app's RSS +20 MB and the WebKit helper processes about 137 MB
+more; processes 2 to 5 (the app plus the WebKit services). WebKit helpers are launchd services,
+not children of the app, so the count is every `com.apple.WebKit` process on the machine, not only
+ours (documented in the scenario notes).
+
+Limits and gaps:
+
+- The child view sits above the GPUI content: menus or tooltips of the GPUI layer that overlap
+  the page are hidden behind it, and GPUI's mouse events do not reach the area (the web view takes
+  them). The toolbar and the page therefore do not overlap.
+- Keyboard focus: clicks inside the page focus the web view; GPUI's key bindings (Cmd+W and the
+  rest) reach the app only while the toolbar has focus. Not tested with Tab or the menu bar open.
+- Cookies and storage: the default `WKWebsiteDataStore` is shared across wry web views in the
+  app; no isolation is configured.
+- The headless test platform has no native window handle, so the embedding test is `#[ignore]`d;
+  the script constants and the bounds conversion are unit-tested.
+- Not tried: a transparent or vibrant GPUI window behind the page, dragging the window by the
+  toolbar (the toolbar is not a titlebar here), DevTools, downloads, `wry` on Windows or Linux.
+
 ## Next steps
 
 Batch B is done for gpui 0.2.2: images, accessibility (a recorded gap), IME and i18n, clipboard and
@@ -1539,6 +1577,7 @@ stopwatch was used.
 | File processing                                                        | `list` has no way to scroll by pixels over items it has not measured (`scroll_by` seeks by measured height); my first `md-scroll` scrolled by block index, then by frame-time pixel deltas. `s.index()` slip of mine cost a duplicated function when scripting an edit. A `scroll_to` before the first paint of the state was ignored until the view was notified (the screenshot state showed the top). | Per-frame `scroll_by` with the time since the last frame; `cx.notify()` after `scroll_to`. About 2.5 hours for the whole Files page.                                                                                 |
 | Charts                                                                 | Scatter of 100,000 `paint_quad` calls took 540 ms a frame; no hint in the docs why. A stroked 10,000-point series needs pieces under 65,535 vertices; `PathBuilder::build` errors otherwise. Test database built row by row without a transaction made the chart tests take 34 s.                                                                                                                        | Timed the paint closure, read `Scene::insert_primitive`, used `paint_layer`: 540 ms to under 16 ms. About 3 hours for the Charts window.                                                                             |
 | Terminal                                                               | The sketch in `terminal-engine.md` failed to compile (`dyn StdError cannot be sent between threads safely` from `Machine::new`'s error); a non-exhaustive `match` on `Wide` (`LeadingSpacer` missing from the note). Key input: the global Tab binding swallows Tab before `on_key_down`.                                                                                                                | `error.to_string()`, a `LeadingSpacer` arm, a `Terminal` key context with Tab bindings. About 3 hours for the window, the engine wrapper and three scenarios.                                                        |
+| Web view                                                               | `WebViewBuilder::build_as_child` needs the window at build time, and a `Window` is only available inside a view's callbacks: the web view is created in a `canvas` prepaint. The JS `load` message arrived before wry's `Finished` callback, so the first scenario run counted `js_to_rust_ok: false` while the toolbar already showed the renderer.                                                     | Created in prepaint; both loops of the scenario record both messages. About 1.5 hours including the 3-minute wry build.                                                                                              |
 
 Scores and proxies (to be finalized with the other apps):
 

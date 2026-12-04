@@ -72,6 +72,7 @@ actions!(
         ShowImages,
         ShowCharts,
         ShowTerminal,
+        ShowWebView,
         ImportFile,
         ExportFile,
         OpenFile,
@@ -153,6 +154,7 @@ fn table() -> Vec<Entry> {
         entry!("show_images", "", None, ShowImages),
         entry!("show_charts", "", None, ShowCharts),
         entry!("show_terminal", "ctrl-`", None, ShowTerminal),
+        entry!("show_web_view", "shift-cmd-w", None, ShowWebView),
         entry!("toggle_sidebar", "ctrl-cmd-s", None, ToggleSidebar),
         entry!("open_file", "alt-cmd-o", None, OpenFile),
         entry!("import", "", None, ImportFile),
@@ -368,6 +370,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
                 menu_item("Images", ShowImages),
                 menu_item("Charts", ShowCharts),
                 menu_item("Terminal", ShowTerminal),
+                menu_item("Web View", ShowWebView),
                 MenuItem::separator(),
                 menu_item("Zoom In", ZoomIn),
                 menu_item("Zoom Out", ZoomOut),
@@ -515,6 +518,9 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     });
     cx.on_action(move |_: &ShowImages, cx| {
         on_main(cx, main, |view, _, cx| view.open_images_window(cx));
+    });
+    cx.on_action(move |_: &ShowWebView, cx| {
+        on_main(cx, main, |view, _, cx| view.open_webview_window(cx));
     });
     cx.on_action(move |_: &ShowTerminal, cx| {
         on_main(cx, main, |view, _, cx| view.open_terminal_window(None, cx));
