@@ -106,7 +106,7 @@ pub(crate) fn button(
 }
 
 /// A button with its press handler (only when enabled).
-fn action(
+pub(crate) fn action(
     t: &Tokens,
     accent: Color,
     z: f32,
@@ -592,6 +592,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             rune::PointerButton::Forward => s.nav_forward(tx),
             _ => false,
         })
+        // A CSV or Markdown file dropped on the window opens on the Files page.
+        .on_drop_files(|s: &mut State, files, tx| {
+            s.open_dropped(files, tx);
+        })
+        .accepts_extensions(&["csv", "md", "markdown"])
 }
 
 /// Horizontal trackpad scroll past `SWIPE_PX` navigates (right goes back, left forward). One
@@ -667,14 +672,7 @@ fn page(s: &State, t: &Tokens, accent: Color, z: f32, win_h: f32) -> El {
     match s.route() {
         Route::Home => home_page(s, t, accent, z),
         Route::Data => data_page(s, t, accent, z),
-        Route::Files => placeholder(
-            t,
-            accent,
-            z,
-            "Files",
-            "No file open",
-            "Open a CSV or Markdown file to see it here.",
-        ),
+        Route::Files => crate::files::page(s, t, accent, z),
         Route::Editor => crate::editor::content(
             s,
             t,
@@ -705,7 +703,7 @@ fn home_page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     root.child(content).child(status_bar(s, t, accent, z))
 }
 
-fn page_frame(t: &Tokens, z: f32, name: &str) -> El {
+pub(crate) fn page_frame(t: &Tokens, z: f32, name: &str) -> El {
     col()
         .key(format!("page-{}", name.to_lowercase()))
         .grow(1.0)
@@ -714,20 +712,6 @@ fn page_frame(t: &Tokens, z: f32, name: &str) -> El {
         .padding(t.space_lg)
         .gap(t.space_md)
         .child(title(t, z, name))
-}
-
-/// A page whose content arrives with a later item: its title, one line, and a disabled action.
-fn placeholder(t: &Tokens, accent: Color, z: f32, name: &str, head: &str, line: &str) -> El {
-    let action = action(t, accent, z, "placeholder-open", "Open…", false, |_, _| {});
-    page_frame(t, z, name).child(
-        col()
-            .grow(1.0)
-            .center()
-            .gap(t.space_sm)
-            .child(title(t, z, head))
-            .child(muted(t, z, line))
-            .child(action),
-    )
 }
 
 /// Data: SQLite and HTTP actions with their last results.

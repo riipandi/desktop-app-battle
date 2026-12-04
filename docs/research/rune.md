@@ -1339,6 +1339,59 @@ token model, the file loader and the watcher are app code. Rune ships no theme s
   `routes` run noted under Routing: `fail()` printed its JSON to stdout and exited 1 with nothing on
   stderr. `fail` now also writes the message to stderr (KI-074).
 
+## File processing
+
+The Files page (`files.rs`, `bench_files.rs`) is the sidebar's Files route; File > Open File…
+(Opt+Cmd+O) shows a dialog, and a `.csv`, `.md` or `.markdown` file dropped anywhere on the main
+window opens too (`El::on_drop_files` on the root, `accepts_extensions`).
+
+- **CSV: Rune-kit `Table`**, 12 columns from the file's header, 100,000 rows, virtualized rows,
+  sticky header, sort arrows, resizable columns, `scroll_wide` with bars on both axes. The app wrote
+  the parsing (`csv` 1, RFC 4180 with quotes, doubled quotes and embedded newlines), the column
+  widths and alignment (from the first 200 rows; a column of numbers is right-aligned) and the sort.
+- **Parsing off the UI thread, with progress and Cancel.** `rune::task::spawn` reads the file and
+  parses it in chunks of 4,096 rows; each chunk goes back with `AppHandle::update` and is appended
+  to the table (the first rows are on screen while the rest still parse). The progress bar is the
+  byte position of the reader. Cancel sets an `AtomicBool` the worker checks per row and bumps a
+  sequence number, so a late answer is dropped. A new load (or a watcher reload) cancels the old one
+  the same way.
+- **Sort.** A header click runs `State::files_sort`: a task thread parses the key column to `f64`
+  (numeric columns) or compares strings and returns an index order; the table maps row `i` to the
+  file row through it, as the Home grid does.
+- **Encoding.** A UTF-8 BOM is stripped before the CSV reader sees it; invalid bytes become U+FFFD
+  per field (`String::from_utf8_lossy`) and the status line says "Invalid bytes replaced".
+- **Markdown: Rune-kit `Markdown`** (feature `markdown`, pulldown-cmark 0.13 inside): headings,
+  nested and task lists, GFM tables, fenced code highlighted by Rune's own lexers (`syntax`), links
+  (`on_link_tx` opens the browser), emphasis, strikethrough, quotes and local images. No second
+  Markdown crate and no syntect. Images are `ImageCache::file` handles created when the file is
+  opened (the cache holds weak handles, so the state keeps them alive) and given to the widget with
+  `Markdown::images`.
+- **What Rune-kit's Markdown cannot do.** It parses on the UI thread: its parse cache is thread
+  local (`Rc`), so there is no way to hand it a document parsed elsewhere. The task thread parses
+  once itself with `rune_kit::markdown::parse` for the block count and the image list, then the
+  widget parses again at the first build. It also builds the whole document as one element tree
+  (nothing is virtualized), see KI-111.
+- **Watch** (`notify` 9, FSEvents): the switch watches the file's folder (not the file, an editor
+  that saves by renaming a new file over the old one replaces the inode) and filters events by file
+  name; each event restarts a full read and parse (older reads still running are dropped), no
+  debounce. A half-written file that fails to parse shows the error state until the next event.
+- **Scenarios** (single runs on the dev machine, 60 Hz, not benchmark results): `csv-load` parse
+  done 55.7 ms, first rows visible 65.6 ms, all rows visible 115.6 ms, RSS 108 to 214 MB; `csv-sort`
+  (score, 100,000 rows) sort done 12.3 ms, visible 72.9 ms; `md-load` (1 MB, 6,430 blocks, 173
+  images) parse done 34 ms but first visible 656 ms (the widget parse and the tree build) and RSS
+  108 to 789 MB; `md-scroll` at 2,000 px/s over an 815,317 px tall tree: frame p50 117 ms, 43 of 44
+  frames dropped (about 9 frames per second); `file-watch` 20 atomic rewrites: write to watcher
+  event 12.2 ms p50, to parsed 12.5 ms, to the presented frame 56 ms p50 (57.7 ms max; the same Rune
+  presentation latency as KI-004).
+- `md-scroll` does not use the heartbeat (the view is not rebuilt per frame; the driver asks for
+  each frame itself): with the heartbeat the numbers were the same (p50 117 ms), so the cost is
+  layout and paint of the big tree, not rebuilding the widget.
+- Tests: 9 in `files.rs` (quoted CSV, BOM, invalid bytes, sort order, Markdown counts, refused type,
+  cancel, reload on change, the fixtures) and 3 headless UI tests (open and sort, drop on the
+  window, empty and error states). The watcher itself needs `AppHandle::update`, which the headless
+  runtime does not drain (KI-021), so the reload is tested through `files_changed`.
+- Screenshots: `--state=files-csv` (sorted by `score`) and `--state=files-md`, light and dark.
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1579,6 +1632,18 @@ history; the other agents were compiling at the same time on this machine.
   - Build (about 1 h): five one-line additions and the sidebar and layout wrappers. The bar's thumb
     is not in the accessibility tree, so the tests check the `-scroll-area` wrappers instead.
   - AI-assistant fit: 0 invented APIs; 1 visual regression found only by a screenshot.
+- **Files page (item 16).**
+  - Checking rune-kit first (about 10 min): `Table`, `Markdown` and `Switch` exist, so the page is
+    layout around them. `Markdown` needs the `markdown` feature (pulldown-cmark comes with it).
+  - Build (about 1.5 h): the first CSV screenshot showed the id column cut to "325..." because the
+    width came from the first 200 rows, where ids have 3 digits (fixed with a floor for numeric
+    columns); `scenario_json` and the schema check passed the first time.
+  - Found by reading source: `Markdown`'s parse cache is thread local, so "parse off the UI thread"
+    is not possible with the widget (KI-111); `ImageCache` keeps weak handles, so images vanish
+    unless the state holds them.
+  - Mistake of mine: `file-watch` waited for `writes + 1` rows instead of `writes + 2`, so the first
+    run timed out at 90 s with a clear message (the `fail()` path from KI-074 works).
+  - AI-assistant fit: 0 invented APIs; 1 off-by-one in my own scenario.
 
 ## Next steps
 

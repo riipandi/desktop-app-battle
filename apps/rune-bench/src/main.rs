@@ -5,11 +5,13 @@ mod about;
 mod app;
 mod bench;
 mod bench_editor;
+mod bench_files;
 mod bench_images;
 mod bench_layout;
 mod crash;
 mod db;
 mod editor;
+mod files;
 mod http;
 mod images;
 mod interop;
@@ -129,7 +131,8 @@ fn parse_cli() -> Result<Cli, String> {
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
                          db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
                          textarea-type, editor-open, editor-type, editor-scroll, input-latency, \
-                         layout-stress, resize, images, panic-bg, sidebar-toggle)"
+                         layout-stress, resize, images, panic-bg, sidebar-toggle, csv-load, csv-sort, \
+                         md-load, md-scroll, file-watch)"
                     )
                 })?);
             }

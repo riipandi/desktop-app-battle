@@ -30,6 +30,7 @@ use serde_json::{Map, Value, json};
 
 use crate::app::{MAX_CHILDREN, ROW_H, State};
 use crate::bench_editor::{self, EditorRun};
+use crate::bench_files::{self, FilesRun};
 use crate::bench_images::{self, ImagesRun};
 use crate::bench_layout::{self, LayoutRun};
 use crate::crash;
@@ -67,10 +68,15 @@ pub enum Scenario {
     Images,
     PanicBg,
     SidebarToggle,
+    CsvLoad,
+    CsvSort,
+    MdLoad,
+    MdScroll,
+    FileWatch,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 25] = [
+    pub const ALL: [Scenario; 30] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -96,6 +102,11 @@ impl Scenario {
         Scenario::Images,
         Scenario::PanicBg,
         Scenario::SidebarToggle,
+        Scenario::CsvLoad,
+        Scenario::CsvSort,
+        Scenario::MdLoad,
+        Scenario::MdScroll,
+        Scenario::FileWatch,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -129,6 +140,11 @@ impl Scenario {
             Scenario::Images => "images",
             Scenario::PanicBg => "panic-bg",
             Scenario::SidebarToggle => "sidebar-toggle",
+            Scenario::CsvLoad => "csv-load",
+            Scenario::CsvSort => "csv-sort",
+            Scenario::MdLoad => "md-load",
+            Scenario::MdScroll => "md-scroll",
+            Scenario::FileWatch => "file-watch",
         }
     }
 
@@ -148,6 +164,8 @@ impl Scenario {
                 | Scenario::InputLatency
                 | Scenario::LayoutStress
                 | Scenario::PanicBg
+                | Scenario::FileWatch
+                | Scenario::MdScroll
         )
     }
 
@@ -286,6 +304,45 @@ impl Scenario {
                  800x600 to 1600x1000 and 60 back, the normal UI on screen; the display may \
                  clamp the largest size (see largest_size_reached); artifacts are not counted \
                  by the app"
+            }
+            Scenario::CsvLoad => {
+                "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); the open \
+                 handler (Open File…) reads data.csv and parses it with the csv crate on a task \
+                 thread in chunks of 4,096 rows that each reach the Rune-kit Table as they are \
+                 ready; parse_done_ms is the trigger to the last row parsed, first_visible_ms \
+                 the first presented frame with rows, rows_visible_ms the frame after the last \
+                 chunk; the whole file is read into memory first"
+            }
+            Scenario::CsvSort => {
+                "per-frame heartbeat (adds about one frame to rows_visible_ms, KI-004); the file \
+                 is opened and settled for 0.5 s, then the header-click handler runs on score \
+                 (ascending): the keys are parsed and the row order built on a task thread over \
+                 the shared rows, and rows_visible_ms ends at the first presented frame after \
+                 the new order was applied"
+            }
+            Scenario::MdLoad => {
+                "per-frame heartbeat (adds about one frame to first_visible_ms, KI-004); a task \
+                 thread reads doc.md and parses it once for the block and image counts \
+                 (parse_done_ms), then Rune-kit's Markdown parses it again on the UI thread \
+                 (its cache is thread local) and builds the whole document as one element tree \
+                 before the first frame; first_visible_ms ends at the first presented frame \
+                 with the document; images are decoded by Rune's decoder threads, rss_after_bytes \
+                 is read 1 s later"
+            }
+            Scenario::MdScroll => {
+                "per-frame heartbeat; the 1 MB document is one Rune-kit Markdown element tree in \
+                 a scroll container (nothing is virtualized), scrolled with Tx::scroll_to_y along \
+                 a triangle wave at px_per_s over the height read from the layout; the view is \
+                 rebuilt each frame by the heartbeat, which hashes the 1 MB source for Rune's \
+                 parse cache"
+            }
+            Scenario::FileWatch => {
+                "event driven, so frame_ms_* are null; 20 atomic rewrites (side file renamed over \
+                 a small CSV, 250 ms apart) of a file opened on the Files page with Watch on; \
+                 the notify 9 watcher watches the folder, each event restarts a full read and \
+                 parse on a task thread, no debounce; write_to_visible_ms ends at the first \
+                 presented frame whose table holds the new row count, write_to_reload_done_ms \
+                 at the end of the parse and write_to_event_ms at the watcher event"
             }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
@@ -481,7 +538,7 @@ pub(crate) fn reset_mark() {
     MARK.with(|m| *m.borrow_mut() = Mark::default());
 }
 
-fn take_visible() -> Option<Instant> {
+pub(crate) fn take_visible() -> Option<Instant> {
     MARK.with(|m| {
         let mut m = m.borrow_mut();
         let at = m.visible_at;
@@ -680,6 +737,7 @@ pub struct Run {
     ed: EditorRun,
     layout: LayoutRun,
     img: ImagesRun,
+    files: FilesRun,
     // panic-bg
     panic_at: Option<Instant>,
     error_ms: Option<f64>,
@@ -733,6 +791,14 @@ impl Run {
     pub fn img_mut(&mut self) -> &mut ImagesRun {
         &mut self.img
     }
+    pub fn files_mut(&mut self) -> &mut FilesRun {
+        &mut self.files
+    }
+    /// Starts the scenario's clock again (the trigger moved after a settle).
+    pub fn restart_clock(&mut self) {
+        self.started = Instant::now();
+        self.first_visible = None;
+    }
     /// Trigger to the first presented frame the scenario waited for (`first_visible`), in ms.
     pub fn first_visible_ms(&self) -> Value {
         since(self, self.first_visible)
@@ -782,6 +848,7 @@ impl Run {
             ed: EditorRun::new(),
             layout: LayoutRun::new(),
             img: ImagesRun::new(),
+            files: FilesRun::new(),
             panic_at: None,
             error_ms: None,
             alive_from: 0,
@@ -862,6 +929,11 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         | Scenario::SidebarToggle => bench_editor::start(s, tx, run),
         Scenario::LayoutStress | Scenario::Resize => bench_layout::start(s, tx, run),
         Scenario::Images => bench_images::start(s, tx, run),
+        Scenario::CsvLoad
+        | Scenario::CsvSort
+        | Scenario::MdLoad
+        | Scenario::MdScroll
+        | Scenario::FileWatch => bench_files::start(s, tx, run),
         Scenario::PanicBg => {
             rec_start(false);
             reset_mark();
@@ -1012,6 +1084,11 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         | Scenario::SidebarToggle => bench_editor::step(s, tx, run),
         Scenario::LayoutStress | Scenario::Resize => bench_layout::step(s, tx, run),
         Scenario::Images => bench_images::step(s, tx, run),
+        Scenario::CsvLoad
+        | Scenario::CsvSort
+        | Scenario::MdLoad
+        | Scenario::MdScroll
+        | Scenario::FileWatch => bench_files::step(s, tx, run),
         Scenario::PanicBg => panic_step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
@@ -1718,6 +1795,8 @@ pub const STATES: &[&str] = &[
     "layout-rtl",
     "images",
     "crash",
+    "files-csv",
+    "files-md",
 ];
 
 pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
@@ -1738,6 +1817,15 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
             s.open_layout(tx);
         }
         "images" => s.open_images(tx),
+        "files-csv" | "files-md" => {
+            let csv = name == "files-csv";
+            let file = if csv { "data.csv" } else { "doc.md" };
+            let dir = crate::editor::fixture_dir(s.cfg.fixtures.as_deref(), "files", file);
+            s.files.then_sort = csv.then_some("score");
+            if let Some(path) = dir.map(|d| d.join(file)) {
+                s.open_path(path, tx);
+            }
+        }
         "crash" => crash::panic_in_background(),
         "editor" => {
             s.editor.tab = crate::editor::Tab::Code;
@@ -1760,7 +1848,8 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
 pub fn state_step(s: &mut State, tx: &mut Tx) -> bool {
     let loading = s.loading
         || s.editor.load == crate::editor::Load::Loading
-        || s.images.load == crate::images::Load::Decoding;
+        || s.images.load == crate::images::Load::Decoding
+        || s.files.load == crate::files::Load::Loading;
     let Some(run) = s.state_run.as_mut() else {
         return false;
     };

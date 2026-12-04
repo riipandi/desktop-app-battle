@@ -184,6 +184,8 @@ pub struct State {
     pub layout_rtl: bool,
     pub layout_window: Option<WindowHandle>,
     pub images: crate::images::Images,
+    /// The Files page: the open CSV or Markdown file.
+    pub files: crate::files::Files,
     /// The sidebar's open state and width (kept across routes and windows).
     pub sidebar: crate::sidebar::Pane,
     /// Reduce Motion as the main view last saw it (a handler cannot ask).
@@ -284,6 +286,7 @@ impl State {
             layout_rtl: false,
             layout_window: None,
             images: crate::images::Images::new(),
+            files: crate::files::Files::new(),
             crash: None,
             sidebar: crate::sidebar::Pane::new(!cfg_collapsed),
             reduced_motion: Cell::new(false),
@@ -1032,6 +1035,7 @@ impl State {
             "toggle_dark" => self.toggle_dark(tx),
             "show_fonts" => self.open_fonts(tx),
             "open_editor" => self.open_editor(tx),
+            "open_file" => self.open_file_dialog(tx),
             "export" => self.export_items(tx),
             "import" => self.import_items_dialog(tx),
             "show_layout" => self.open_layout(tx),
@@ -1276,6 +1280,7 @@ pub fn menu_items(
         app_menu(menu_action("Settings\u{2026}", "settings"), "File"),
         menu_action("New Window", "open_child").menu("File"),
         menu_action("Open Editor", "open_editor").menu("File"),
+        menu_action("Open File\u{2026}", "open_file").menu("File"),
         menu_action("Export\u{2026}", "export").menu("File"),
         menu_action("Import\u{2026}", "import").menu("File"),
         menu_action("Load from DB", "load").menu("File"),

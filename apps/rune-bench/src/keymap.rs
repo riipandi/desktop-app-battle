@@ -18,6 +18,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("check_updates", ""),
     ("open_child", "mod+n"),
     ("open_editor", "mod+e"),
+    ("open_file", "alt+mod+o"),
     ("export", ""),
     ("import", ""),
     ("load", "mod+o"),

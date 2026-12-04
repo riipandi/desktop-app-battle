@@ -1543,3 +1543,63 @@ fn the_grid_scrolls_sideways_only_when_its_columns_do_not_fit() {
         width_of(&narrow, "header")
     );
 }
+
+// ---- Files page ---------------------------------------------------------------------------
+
+fn temp_text(tag: &str, name: &str, text: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rune-bench-{}-{tag}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join(name);
+    std::fs::write(&path, text).expect("write");
+    path
+}
+
+#[test]
+fn opening_a_csv_shows_it_in_the_files_table_and_a_header_sort_orders_it() {
+    let mut rt = headless(Some(temp_db("files-csv")));
+    let rows: String = (1..=50)
+        .map(|n| format!("{n},name-{n},{}\n", 100 - n))
+        .collect();
+    let path = temp_text("files-csv", "a.csv", &format!("id,name,score\n{rows}"));
+    rt.state.open_path(path, &mut Tx::default());
+    settle(&mut rt);
+    assert_eq!(route_of(&rt), Route::Files);
+    assert!(rt.find("csv-list").is_some(), "the table is on screen");
+    assert_eq!(rt.state.files.row_count(), 50);
+    rt.state.files_sort("score", rune_kit::SortDir::Ascending);
+    assert_eq!(rt.state.files.row_index(0), 49, "lowest score first");
+}
+
+#[test]
+fn dropping_a_markdown_file_on_the_window_opens_it_and_other_types_are_ignored() {
+    let mut rt = headless(Some(temp_db("files-drop")));
+    let md = temp_text("files-drop", "d.md", "# Title\n\nSome *text*.\n");
+    rt.drop_files(vec![md], Some((600.0, 400.0)));
+    settle(&mut rt);
+    assert_eq!(route_of(&rt), Route::Files);
+    assert!(rt.find("md-doc").is_some(), "the document is on screen");
+    let other = temp_text("files-drop", "x.txt", "x");
+    rt.state.navigate(Route::Home, &mut Tx::default());
+    rt.drop_files(vec![other], Some((600.0, 400.0)));
+    settle(&mut rt);
+    assert_eq!(route_of(&rt), Route::Home, "a .txt drop opens nothing");
+}
+
+#[test]
+fn the_files_page_has_an_empty_state_and_an_error_state() {
+    let mut rt = headless(Some(temp_db("files-empty")));
+    rt.state.navigate(Route::Files, &mut Tx::default());
+    settle(&mut rt);
+    assert!(
+        rt.find("files-empty-open").is_some(),
+        "Open File… in the empty state"
+    );
+    rt.state
+        .open_path(PathBuf::from("/nonexistent/none.csv"), &mut Tx::default());
+    settle(&mut rt);
+    assert!(matches!(rt.state.files.load, crate::files::Load::Failed(_)));
+    assert!(
+        rt.find("files-empty-open").is_some(),
+        "the error state offers Open File… too"
+    );
+}
