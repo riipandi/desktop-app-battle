@@ -1221,6 +1221,41 @@ passes).
   presented afterwards (a heartbeat drives them; they arrived at 16.67 ms each); `error_shown` is
   the banner being in the state the frame was built from.
 
+## Collapsible sidebar
+
+Verdict: **done; Rune-kit has the widget but it did not fit, so the pane is hand-built from
+Rune's layout.** Checked by unit tests (`Pane`), headless UI tests (button and name, collapsed
+width 0, route and selection kept, drag to resize and below 120 px to collapse, start collapsed),
+light and dark screenshots, and the `sidebar-toggle` scenario through `scripts/bench-scenario.sh`.
+
+- Rune-kit's `SplitView` is "a resizable, collapsible sidebar" with a `SidebarToggle`, grips that
+  collapse below half the minimum width, `PaneState` and `PaneMotion` springs, and Reduce Motion
+  snapping. It also brings a 48 px title band and a rounded card around the main pane, so the 40 px
+  titlebar with the search box that the spec asks for would have been rebuilt around it. The app
+  keeps its own titlebar and uses the same ideas with `sidebar.rs` (about 150 lines with tests).
+- Toggle: a 28 px button right of the traffic lights (the glyph is drawn from two rectangles;
+  Rune-kit's icon set was not used), named and with a tooltip `Hide Sidebar` or `Show Sidebar`
+  through `El::help`; View > Hide Sidebar / Show Sidebar (Ctrl+Cmd+S, rebindable as
+  `toggle_sidebar` in `--keymap`), rebuilt with the state like the other dynamic menu items.
+- Divider: a 9 px grip (`El::on_drag`, `Cursor::ResizeColumn`) over the 1 px line; the width
+  follows the pointer with no animation, is at most 360 px, and a drag below 120 px collapses the
+  pane (the width is kept for the next open). Collapsed, the grip stays at the window's left edge
+  so the pane can be dragged open again.
+- Width and animation: `w(shown)` on a clipped wrapper around a fixed-width inner column (the rows
+  slide instead of squashing). Rune animates a layout change on the curve a handler names, so the
+  toggle calls `Tx::motion_curve(Curve::tween(0.2, Easing::cubic(0.2, 0.0, 0.0, 1.0)))`, the
+  `normal_ms` and easing of the theme's motion tokens (the numbers are constants in `sidebar.rs`,
+  the theme files' `motion` keys are not read yet). Under Reduce Motion (`Cx::is_reduced_motion`,
+  stored by the view for the handler) it calls `Tx::instant()` instead.
+- State: `State::sidebar` (open, width) lives next to the router, so routes and child windows do
+  not touch it; the selected row is the route, so it stays selected. `--sidebar=collapsed` starts
+  collapsed.
+- `sidebar-toggle`: ten toggles through `State::toggle_sidebar`, each timed to the first presented
+  frame whose sidebar width (read from the pane's `on_layout` hook when the frame was built)
+  differs from the width before, then waited out until a frame shows the final width, 150 ms
+  apart. Heartbeat on (adds up to a frame, KI-004). One run on a 60 Hz display: p50 56.3 ms,
+  frame p50 16.67 ms, p99 16.67 ms, no dropped frames. Not a benchmark result.
+
 ## Themes
 
 Verdict: **partial.** Runtime-swappable tokens, View > Theme, a theme file with reload, the system
@@ -1493,6 +1528,13 @@ history; the other agents were compiling at the same time on this machine.
     panicking task is silent, so the app hooks the panic instead of wrapping each task.
   - Build (about 40 min): the hook and the banner compiled and worked at once; the scenario's
     "banner on screen" mark reuses the rows-landed mark.
+  - AI-assistant fit: 0 invented APIs.
+- **Collapsible sidebar (item 15b).**
+  - Checking rune-kit first (about 10 min): `SplitView` does it all, but around its own title
+    band, so the pane is hand-built (see Collapsible sidebar). `Tx::motion_curve` made the 200 ms
+    tween one line; layout animates by default.
+  - Build (about 1 h): the first screenshot was right. Tab order gained the toggle button as the
+    first stop (the accessibility test changed with it).
   - AI-assistant fit: 0 invented APIs.
 
 ## Next steps

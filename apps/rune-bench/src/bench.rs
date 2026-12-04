@@ -66,10 +66,11 @@ pub enum Scenario {
     Resize,
     Images,
     PanicBg,
+    SidebarToggle,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 24] = [
+    pub const ALL: [Scenario; 25] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -94,6 +95,7 @@ impl Scenario {
         Scenario::Resize,
         Scenario::Images,
         Scenario::PanicBg,
+        Scenario::SidebarToggle,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -126,6 +128,7 @@ impl Scenario {
             Scenario::Resize => "resize",
             Scenario::Images => "images",
             Scenario::PanicBg => "panic-bg",
+            Scenario::SidebarToggle => "sidebar-toggle",
         }
     }
 
@@ -252,6 +255,14 @@ impl Scenario {
                  *_visible_ms ends at its presented timestamp. first: the tree appears; resize: \
                  the window goes from its size to 1200x800 (resize_window_instant); leaf: the \
                  text of one leaf changes"
+            }
+            Scenario::SidebarToggle => {
+                "per-frame heartbeat (adds up to one frame to *_visible_ms, KI-004); ten toggles \
+                 through State::toggle_sidebar (what the button, the menu item and Ctrl+Cmd+S \
+                 run) with a 200 ms Tx::motion_curve; each is timed to the first presented frame \
+                 whose sidebar width (read from the pane's layout hook when the frame was built) \
+                 differs from the width before, and waited out until a frame shows the final \
+                 width, then 150 ms apart; the frame fields cover the whole run"
             }
             Scenario::PanicBg => {
                 "event driven until the banner is on screen, so error_visible_ms has no heartbeat \
@@ -847,7 +858,8 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         | Scenario::EditorOpen
         | Scenario::EditorType
         | Scenario::EditorScroll
-        | Scenario::InputLatency => bench_editor::start(s, tx, run),
+        | Scenario::InputLatency
+        | Scenario::SidebarToggle => bench_editor::start(s, tx, run),
         Scenario::LayoutStress | Scenario::Resize => bench_layout::start(s, tx, run),
         Scenario::Images => bench_images::start(s, tx, run),
         Scenario::PanicBg => {
@@ -996,7 +1008,8 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         | Scenario::EditorOpen
         | Scenario::EditorType
         | Scenario::EditorScroll
-        | Scenario::InputLatency => bench_editor::step(s, tx, run),
+        | Scenario::InputLatency
+        | Scenario::SidebarToggle => bench_editor::step(s, tx, run),
         Scenario::LayoutStress | Scenario::Resize => bench_layout::step(s, tx, run),
         Scenario::Images => bench_images::step(s, tx, run),
         Scenario::PanicBg => panic_step(s, tx, run),

@@ -399,10 +399,11 @@ fn menu_reflects_state() {
         true,
         &["Load from DB".into()],
         Some(ThemeChoice::Dark),
+        false,
     );
     assert!(items.len() > 10);
     // Building the menu twice (as the runtime rebuild does) must be valid.
-    let _ = app::menu_items(false, false, false, &[], None);
+    let _ = app::menu_items(false, false, false, &[], None, true);
 }
 
 // ---- themes -------------------------------------------------------------------------------
@@ -947,16 +948,17 @@ fn every_control_of_every_window_has_a_name() {
 }
 
 #[test]
-fn tab_walks_the_search_box_sidebar_toolbar_and_grid_in_that_order() {
+fn tab_walks_the_titlebar_sidebar_toolbar_and_grid_in_that_order() {
     let mut rt = headless(Some(temp_db("a11y-tab")));
     let mut order = Vec::new();
-    for _ in 0..9 {
+    for _ in 0..10 {
         press(&mut rt, Key::Tab, Mods::default());
         order.extend(focused_key(&rt));
     }
     assert_eq!(
         order,
         [
+            "sidebar-toggle",
             "search",
             "route/",
             "db-load",
@@ -1368,4 +1370,105 @@ fn a_panicking_task_does_not_take_its_thread_down() {
     let _ = rune::task::spawn("test-panic", || panic!("on purpose, in a test"));
     let _ = rune::task::spawn("test-after", move || tx.send(42).expect("send"));
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(42));
+}
+
+// ---- collapsible sidebar ------------------------------------------------------------------
+
+fn pane_width(rt: &Runtime<State>) -> f32 {
+    a11y_of(rt)
+        .iter()
+        .find(|n| n["key"] == "sidebar-pane")
+        .and_then(|n| n["bounds"][2].as_f64())
+        .map_or(-1.0, |w| w as f32)
+}
+
+fn settle(rt: &mut Runtime<State>) {
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn the_toggle_button_and_the_shortcut_collapse_and_restore_the_sidebar() {
+    let mut rt = headless(Some(temp_db("sidebar")));
+    assert_eq!(pane_width(&rt), 200.0);
+    // The button is named for what a press does.
+    let name = |rt: &Runtime<State>| {
+        a11y_of(rt)
+            .iter()
+            .find(|n| n["key"] == "sidebar-toggle")
+            .and_then(|n| n["name"].as_str().map(str::to_owned))
+    };
+    assert_eq!(name(&rt).as_deref(), Some("Hide Sidebar"));
+    click(&mut rt, "sidebar-toggle");
+    settle(&mut rt);
+    assert!(!rt.state.sidebar.open);
+    assert_eq!(pane_width(&rt), 0.0, "collapsed width is 0");
+    assert_eq!(name(&rt).as_deref(), Some("Show Sidebar"));
+    // The View menu item and Ctrl+Cmd+S run this action: it opens the pane again.
+    rt.state.run_action("toggle_sidebar", &mut Tx::default());
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(rt.state.sidebar.open);
+    assert_eq!(pane_width(&rt), 200.0);
+}
+
+#[test]
+fn the_route_and_the_selection_survive_a_collapse() {
+    let mut rt = headless(Some(temp_db("sidebar-route")));
+    click(&mut rt, "route/data");
+    assert_eq!(rt.state.route(), crate::router::Route::Data);
+    click(&mut rt, "sidebar-toggle");
+    settle(&mut rt);
+    click(&mut rt, "sidebar-toggle");
+    settle(&mut rt);
+    assert_eq!(rt.state.route(), crate::router::Route::Data);
+    assert_eq!(pane_width(&rt), 200.0);
+    let selected = a11y_of(&rt)
+        .iter()
+        .find(|n| n["key"] == "route/data")
+        .map(|n| n["states"].clone());
+    assert_eq!(selected, Some(serde_json::json!(["selected"])));
+}
+
+#[test]
+fn dragging_the_divider_resizes_and_below_120_collapses() {
+    let mut rt = headless(Some(temp_db("sidebar-drag")));
+    let (x, y) = rt.find("sidebar-grip").expect("the divider's grip");
+    rt.pointer_down(x, y + 100.0);
+    rt.pointer_move(x + 100.0, y + 100.0);
+    rt.frame(DT);
+    rt.pointer_up(x + 100.0, y + 100.0);
+    settle(&mut rt);
+    assert!(rt.state.sidebar.open);
+    assert!(
+        (rt.state.sidebar.width - 300.0).abs() < 2.0,
+        "{}",
+        rt.state.sidebar.width
+    );
+    assert!((pane_width(&rt) - rt.state.sidebar.width).abs() < 1.0);
+    // Drag back past the minimum: it collapses and keeps the 300 px for the next open.
+    let (x, y) = rt.find("sidebar-grip").expect("grip");
+    rt.pointer_down(x, y + 100.0);
+    rt.pointer_move(x - 250.0, y + 100.0);
+    rt.frame(DT);
+    rt.pointer_up(x - 250.0, y + 100.0);
+    settle(&mut rt);
+    assert!(!rt.state.sidebar.open);
+    assert_eq!(pane_width(&rt), 0.0);
+    assert!((rt.state.sidebar.width - 300.0).abs() < 2.0);
+}
+
+#[test]
+fn start_collapsed_and_the_menu_item_is_relabeled() {
+    let rt = headless_with(Config {
+        sidebar_collapsed: true,
+        db: Some(temp_db("sidebar-start")),
+        ..Config::default()
+    });
+    assert!(!rt.state.sidebar.open);
+    assert_eq!(pane_width(&rt), 0.0);
+    // Both labels build into a valid menu.
+    let _ = app::menu_items(false, false, false, &[], None, true);
+    let _ = app::menu_items(false, false, false, &[], None, false);
 }

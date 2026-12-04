@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rune::{Key, KeyEvent, Mods, Tx};
@@ -32,6 +32,12 @@ const POLL: Duration = Duration::from_millis(5);
 
 static VIEW_DOC_LEN: AtomicUsize = AtomicUsize::new(0);
 static VIEW_QUERY_LEN: AtomicUsize = AtomicUsize::new(0);
+static VIEW_SIDEBAR_W: AtomicU32 = AtomicU32::new(0);
+
+/// Called by the sidebar's layout hook: the width layout gave the pane in the frame being built.
+pub fn view_sidebar_width(width: f32) {
+    VIEW_SIDEBAR_W.store(width.to_bits(), Ordering::Relaxed);
+}
 
 /// Called by the editor view each time it builds: the byte length of the text it shows.
 pub fn view_doc_len(len: usize) {
@@ -48,13 +54,15 @@ pub fn view_query_len(len: usize) {
 struct Shown {
     doc: usize,
     query: usize,
+    /// Width of the sidebar pane in that frame (points).
+    side: f32,
     at: Instant,
 }
 
 #[derive(Default)]
 struct Frames {
     /// Encoded, not yet presented: `(seq, doc, query, encoded at)`.
-    pending: VecDeque<(u64, usize, usize, Instant)>,
+    pending: VecDeque<(u64, usize, usize, f32, Instant)>,
     shown: Vec<Shown>,
 }
 
@@ -71,8 +79,9 @@ fn frames<R>(f: impl FnOnce(&mut Frames) -> R) -> R {
 pub fn frame_encoded(seq: u64, at: Instant) {
     let doc = VIEW_DOC_LEN.load(Ordering::Relaxed);
     let query = VIEW_QUERY_LEN.load(Ordering::Relaxed);
+    let side = f32::from_bits(VIEW_SIDEBAR_W.load(Ordering::Relaxed));
     frames(|f| {
-        f.pending.push_back((seq, doc, query, at));
+        f.pending.push_back((seq, doc, query, side, at));
         // Never grows without bound when nothing presents (a covered window).
         while f.pending.len() > 512 {
             f.pending.pop_front();
@@ -85,7 +94,7 @@ pub fn frame_encoded(seq: u64, at: Instant) {
 pub fn frame_presented(seq: u64, at: Option<Instant>) -> bool {
     frames(|f| {
         let mut any = false;
-        while let Some(&(pending_seq, doc, query, encoded)) = f.pending.front() {
+        while let Some(&(pending_seq, doc, query, side, encoded)) = f.pending.front() {
             if pending_seq > seq {
                 break;
             }
@@ -93,6 +102,7 @@ pub fn frame_presented(seq: u64, at: Option<Instant>) -> bool {
             f.shown.push(Shown {
                 doc,
                 query,
+                side,
                 at: at.unwrap_or(encoded),
             });
             any = true;
@@ -135,6 +145,8 @@ pub enum Stage {
     Clicks,
     FocusSearch,
     Keys,
+    /// sidebar-toggle: wait for the pane to settle, then toggle again.
+    SideToggle,
     Done,
 }
 
@@ -153,6 +165,11 @@ pub struct EditorRun {
     bulk_undo_ms: Option<f64>,
     len_before_delete: usize,
     count: usize,
+    /// sidebar-toggle: the pane width before a toggle, the width it goes to, and the first frame
+    /// that differed from the old width.
+    side_from: f32,
+    side_target: f32,
+    side_first: Option<f64>,
 }
 
 impl EditorRun {
@@ -170,6 +187,9 @@ impl EditorRun {
             bulk_undo_ms: None,
             len_before_delete: 0,
             count: 0,
+            side_from: 0.0,
+            side_target: 0.0,
+            side_first: None,
         }
     }
 }
@@ -238,6 +258,10 @@ pub fn start(s: &mut State, tx: &mut Tx, run: &mut Run) {
             ed.stage = Stage::Clicks;
             bench::rec_start(false);
         }
+        Scenario::SidebarToggle => {
+            ed.stage = Stage::SideToggle;
+            bench::rec_start(true);
+        }
         _ => {
             // Typing and scrolling record only after the editor is open and has settled.
             s.editor.tab = tab_of(scenario);
@@ -255,6 +279,7 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
     match scenario {
         Scenario::EditorOpen => open_step(s, tx, run),
         Scenario::InputLatency => latency_step(s, tx, run),
+        Scenario::SidebarToggle => sidebar_step(s, tx, run),
         _ => typing_step(s, tx, run),
     }
 }
@@ -468,6 +493,67 @@ fn finish_typing(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
     }
     bench::emit(scenario, f, tx);
     true
+}
+
+const TOGGLES: usize = 10;
+const SIDEBAR_PAUSE: Duration = Duration::from_millis(150);
+
+/// sidebar-toggle: ten toggles through `State::toggle_sidebar` (what the button, the menu item and
+/// the shortcut run), each timed to the first presented frame whose sidebar width differs from the
+/// width before it, then waited out until a frame shows the final width.
+fn sidebar_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
+    let ed = run.ed_mut();
+    if let Some(until) = ed.until {
+        if Instant::now() < until {
+            return false;
+        }
+        ed.until = None;
+    }
+    match ed.action_at {
+        None => {
+            if ed.count >= TOGGLES {
+                let first = ed.latencies_ms.clone();
+                let mut f = bench::rec_stop();
+                f.insert("toggles".into(), json!(first.len()));
+                f.insert("animation_ms".into(), json!(crate::sidebar::ANIMATION_MS));
+                f.insert(
+                    "toggle_to_visible_ms_p50".into(),
+                    json!(bench::round2(bench::percentile(&first, 50.0))),
+                );
+                f.insert(
+                    "toggle_to_visible_ms_max".into(),
+                    json!(bench::round2(bench::percentile(&first, 100.0))),
+                );
+                bench::emit(run.scenario(), f, tx);
+                return true;
+            }
+            frames_reset();
+            ed.side_from = s.sidebar.shown();
+            ed.side_first = None;
+            ed.action_at = Some(Instant::now());
+            s.toggle_sidebar(tx);
+            ed.side_target = s.sidebar.shown();
+            run.set_dirty();
+        }
+        Some(sent) => {
+            let (from, target) = (ed.side_from, ed.side_target);
+            if ed.side_first.is_none()
+                && let Some(at) = shown_at(sent, |f| (f.side - from).abs() > 0.5)
+            {
+                ed.side_first = Some(ms_between(sent, at));
+            }
+            if ed.side_first.is_some()
+                && shown_at(sent, |f| (f.side - target).abs() < 0.5).is_some()
+            {
+                let first = ed.side_first.take().unwrap_or(0.0);
+                ed.latencies_ms.push(first);
+                ed.count += 1;
+                ed.action_at = None;
+                ed.until = Some(Instant::now() + SIDEBAR_PAUSE);
+            }
+        }
+    }
+    false
 }
 
 /// input-latency: 100 selections of a grid row, then 100 keys into the search box, each timed to

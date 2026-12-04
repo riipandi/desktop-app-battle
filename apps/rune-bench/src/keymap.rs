@@ -27,6 +27,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("toggle_dark", ""),
     ("show_fonts", ""),
     ("show_layout", ""),
+    ("toggle_sidebar", "ctrl+mod+s"),
     ("show_images", ""),
     ("zoom_in", "mod+="),
     ("zoom_out", "mod+-"),

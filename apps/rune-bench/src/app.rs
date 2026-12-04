@@ -44,6 +44,8 @@ pub struct Config {
     pub tray_only: bool,
     /// `--route=<path>`: the route the main window starts on.
     pub route: Route,
+    /// `--sidebar=collapsed`: start with the sidebar collapsed.
+    pub sidebar_collapsed: bool,
 }
 
 /// Height of the custom titlebar of the main window.
@@ -61,6 +63,7 @@ impl Default for Config {
             native_titlebar: false,
             tray_only: false,
             route: Route::Home,
+            sidebar_collapsed: false,
         }
     }
 }
@@ -181,6 +184,10 @@ pub struct State {
     pub layout_rtl: bool,
     pub layout_window: Option<WindowHandle>,
     pub images: crate::images::Images,
+    /// The sidebar's open state and width (kept across routes and windows).
+    pub sidebar: crate::sidebar::Pane,
+    /// Reduce Motion as the main view last saw it (a handler cannot ask).
+    pub reduced_motion: Cell<bool>,
     /// The last panic on a background thread, shown as a banner until dismissed.
     pub crash: Option<crate::crash::Report>,
     /// Where the Export and Import dialogs start (Settings > Choose Folder…).
@@ -213,6 +220,7 @@ impl State {
 
     fn blank(cfg: Arc<Config>, handle: Option<AppHandle<State>>) -> State {
         let hide_dock = cfg.tray_only;
+        let cfg_collapsed = cfg.sidebar_collapsed;
         let router = Router::new(cfg.route);
         State {
             cfg,
@@ -277,6 +285,8 @@ impl State {
             layout_window: None,
             images: crate::images::Images::new(),
             crash: None,
+            sidebar: crate::sidebar::Pane::new(!cfg_collapsed),
+            reduced_motion: Cell::new(false),
             export_dir: None,
             confirm: crate::interop::native_confirm,
             notify_enabled: false,
@@ -1026,6 +1036,7 @@ impl State {
             "import" => self.import_items_dialog(tx),
             "show_layout" => self.open_layout(tx),
             "show_images" => self.open_images(tx),
+            "toggle_sidebar" => self.toggle_sidebar(tx),
             "hide_dock" => self.set_hide_dock(!self.hide_dock),
             "zoom_in" => self.zoom = (self.zoom * 1.1).min(2.0),
             "zoom_out" => self.zoom = (self.zoom / 1.1).max(0.6),
@@ -1184,12 +1195,13 @@ impl State {
 
     fn menu_signature(&self) -> String {
         format!(
-            "{}|{}|{}|{:?}|{:?}",
+            "{}|{}|{}|{:?}|{:?}|{}",
             self.dark_now(),
             self.writing,
             self.hide_dock,
             self.recent,
-            self.menu_theme()
+            self.menu_theme(),
+            self.sidebar.open
         )
     }
 
@@ -1213,6 +1225,7 @@ impl State {
                 self.hide_dock,
                 &self.recent,
                 self.menu_theme(),
+                self.sidebar.open,
             ));
         }
     }
@@ -1250,6 +1263,7 @@ pub fn menu_items(
     hide_dock: bool,
     recent: &[String],
     theme: Option<ThemeChoice>,
+    sidebar_open: bool,
 ) -> Vec<MenuItem<State>> {
     let mac = cfg!(target_os = "macos");
     let app_menu = |item: MenuItem<State>, other: &str| if mac { item } else { item.menu(other) };
@@ -1326,6 +1340,17 @@ pub fn menu_items(
         .checked(theme == Some(choice))
     });
     items.push(MenuItem::submenu("Theme", themes).id("theme").menu("View"));
+    items.push(
+        menu_action(
+            if sidebar_open {
+                "Hide Sidebar"
+            } else {
+                "Show Sidebar"
+            },
+            "toggle_sidebar",
+        )
+        .menu("View"),
+    );
     items.push(menu_action("Show Fonts Window", "show_fonts").menu("View"));
     items.push(menu_action("Layout Demo", "show_layout").menu("View"));
     items.push(menu_action("Images", "show_images").menu("View"));

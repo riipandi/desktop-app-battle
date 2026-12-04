@@ -519,6 +519,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = &*theme;
     let accent = t.accent_or(cx.accent());
     s.win_size.set(cx.window_size());
+    s.reduced_motion.set(cx.is_reduced_motion());
     if let Some(stress) = &s.stress {
         return crate::layout::stress_view(s, stress, t, cx.window_size());
     }
@@ -536,6 +537,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .gap(t.space_md)
         .pl(insets.leading.max(12.0) + 4.0)
         .pr(insets.trailing.max(t.space_lg))
+        .child(crate::sidebar::toggle_button(s, t, accent))
         .child(
             text("Battle Rune")
                 .font(font(t, z, t.font_md, 600.0))
@@ -557,6 +559,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .gap(t.space_md)
                 .px(t.space_lg)
                 .py(t.space_sm)
+                .child(crate::sidebar::toggle_button(s, t, accent))
                 .child(search_box(s, t, accent))
                 .child(el().grow(1.0))
                 .child(muted(t, z, framework_label())),
@@ -571,7 +574,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .child(sidebar(s, t, accent))
-        .child(el().w(1.0).h_full().fill(t.border))
+        .child(crate::sidebar::divider(s, t))
         .child(page(s, t, accent, z, cx.window_size().1));
     root.child(body)
         // A trackpad swipe arrives as horizontal scroll, a mouse back/forward button as a button.
@@ -603,7 +606,7 @@ fn swipe_nav(s: &mut State, e: rune::WheelEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// The 200 px sidebar: Rune-kit's `Sidebar` with one row per route.
+/// The sidebar: Rune-kit's `Sidebar` with one row per route, in the collapsible pane.
 fn sidebar(s: &State, t: &Tokens, accent: Color) -> El {
     let kit = theme::kit(t, accent);
     let mut list = Sidebar::new()
@@ -619,13 +622,7 @@ fn sidebar(s: &State, t: &Tokens, accent: Color) -> El {
                 .key(format!("route{}", route.path())),
         );
     }
-    col()
-        .key("sidebar-pane")
-        .w(200.0)
-        .h_full()
-        .shrink()
-        .fill(t.surface)
-        .child(list.build(&kit))
+    crate::sidebar::pane(s, t, list.build(&kit))
 }
 
 /// The content of the current route.

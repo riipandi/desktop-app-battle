@@ -17,6 +17,7 @@ mod keymap;
 mod layout;
 mod platform;
 mod router;
+mod sidebar;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -101,6 +102,17 @@ fn parse_cli() -> Result<Cli, String> {
                     other => return Err(format!("--theme needs light or dark (got '{other}')")),
                 });
             }
+            "--sidebar" => {
+                cli.config.sidebar_collapsed = match need(value)?.as_str() {
+                    "collapsed" => true,
+                    "expanded" => false,
+                    other => {
+                        return Err(format!(
+                            "--sidebar needs collapsed or expanded (got '{other}')"
+                        ));
+                    }
+                };
+            }
             "--theme-file" => cli.theme_file = Some(PathBuf::from(need(value)?)),
             "--route" => {
                 let path = need(value)?;
@@ -117,7 +129,7 @@ fn parse_cli() -> Result<Cli, String> {
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
                          db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
                          textarea-type, editor-open, editor-type, editor-scroll, input-latency, \
-                         layout-stress, resize, images, panic-bg)"
+                         layout-stress, resize, images, panic-bg, sidebar-toggle)"
                     )
                 })?);
             }
@@ -288,6 +300,7 @@ fn main() -> ExitCode {
         config.tray_only,
         &[],
         Some(theme::ThemeChoice::System),
+        !config.sidebar_collapsed,
     ) {
         application = application.menu_item(item);
     }
