@@ -11,6 +11,46 @@ use crate::actions::UiState;
 
 const LIGHT_JSON: &str = include_str!("../../../assets/themes/light.json");
 const DARK_JSON: &str = include_str!("../../../assets/themes/dark.json");
+pub const HIGH_CONTRAST_JSON: &str = include_str!("../../../assets/themes/high-contrast.json");
+
+/// What View > Theme selects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+    HighContrast,
+}
+
+impl ThemeChoice {
+    pub const ALL: [ThemeChoice; 4] = [
+        ThemeChoice::System,
+        ThemeChoice::Light,
+        ThemeChoice::Dark,
+        ThemeChoice::HighContrast,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeChoice::System => "System",
+            ThemeChoice::Light => "Light",
+            ThemeChoice::Dark => "Dark",
+            ThemeChoice::HighContrast => "High Contrast",
+        }
+    }
+
+    /// Value of `--theme=`.
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "system" => ThemeChoice::System,
+            "light" => ThemeChoice::Light,
+            "dark" => ThemeChoice::Dark,
+            "high-contrast" => ThemeChoice::HighContrast,
+            _ => return None,
+        })
+    }
+}
 
 /// Colors and metrics of the UI. Chosen on every render from the effective appearance, so a
 /// change of the system light/dark setting is picked up live (`observe_window_appearance`
@@ -25,6 +65,8 @@ pub struct Theme {
     pub text_muted: Rgba,
     pub accent: Rgba,
     pub accent_hover: Rgba,
+    /// The file says `"accent": "system"`: the macOS accent color replaces `accent`.
+    pub accent_is_system: bool,
     pub selection: Rgba,
     pub danger: Rgba,
     /// Background of the frameless child windows (the vibrancy shows through).
@@ -50,14 +92,38 @@ fn hex(text: &str) -> Rgba {
 }
 
 fn load(json: &str) -> Theme {
-    let tokens: Value = serde_json::from_str(json).expect("embedded theme is valid JSON");
+    parse(json).expect("embedded theme is valid")
+}
+
+fn accent_hover(accent: Rgba) -> Rgba {
+    Rgba {
+        r: accent.r + (1.0 - accent.r) * 0.2,
+        g: accent.g + (1.0 - accent.g) * 0.2,
+        b: accent.b + (1.0 - accent.b) * 0.2,
+        a: 1.0,
+    }
+}
+
+/// Design tokens from the JSON of `assets/themes/*.json` (also `--theme-file`).
+pub fn parse(json: &str) -> Result<Theme, String> {
+    let tokens: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    for group in ["colors", "font_size", "spacing", "radius"] {
+        if !tokens[group].is_object() {
+            return Err(format!("missing \"{group}\""));
+        }
+    }
     let color = |name: &str| hex(tokens["colors"][name].as_str().unwrap_or("#FF00FF"));
     let number = |group: &str, name: &str| tokens[group][name].as_f64().unwrap_or(0.0) as f32;
-    // `accent: "system"` means the macOS accent color; reading it is part of the theme work
-    // of phase 2, so the fallback color is used for now.
-    let accent = color("accent_fallback");
+    // `accent: "system"` means the macOS accent color (`UiState::accent`); the fallback color
+    // is used until it is known and on platforms without one.
+    let accent_is_system = tokens["colors"]["accent"].as_str() == Some("system");
+    let accent = if accent_is_system {
+        color("accent_fallback")
+    } else {
+        color("accent")
+    };
     let background = color("background");
-    Theme {
+    Ok(Theme {
         background,
         surface: color("surface"),
         surface_alt: color("surface_alt"),
@@ -65,12 +131,8 @@ fn load(json: &str) -> Theme {
         text: color("text"),
         text_muted: color("text_muted"),
         accent,
-        accent_hover: Rgba {
-            r: accent.r + (1.0 - accent.r) * 0.2,
-            g: accent.g + (1.0 - accent.g) * 0.2,
-            b: accent.b + (1.0 - accent.b) * 0.2,
-            a: 1.0,
-        },
+        accent_hover: accent_hover(accent),
+        accent_is_system,
         selection: color("selection"),
         danger: color("danger"),
         translucent_background: Rgba {
@@ -86,13 +148,43 @@ fn load(json: &str) -> Theme {
         spacing_lg: number("spacing", "lg"),
         radius_md: number("radius", "md"),
         radius_window: number("radius", "window"),
-    }
+    })
 }
 
 impl Theme {
-    /// Effective theme: the in-app override (View > Toggle Dark Mode) or the system setting.
+    /// Effective theme of the app (every window reads it on every render).
     pub fn current(cx: &App) -> Self {
-        Self::from_dark(cx.global::<UiState>().is_dark())
+        Self::resolve(cx.global::<UiState>())
+    }
+
+    /// A theme file (`--theme-file`) wins; otherwise the View > Theme choice. "System" follows
+    /// the appearance and "Increase contrast" (high contrast tokens). The macOS accent color
+    /// replaces the accent of the themes that ask for it.
+    pub fn resolve(state: &UiState) -> Self {
+        let theme = state.file_theme.unwrap_or_else(|| match state.theme {
+            ThemeChoice::HighContrast => Self::high_contrast(),
+            ThemeChoice::System if state.increase_contrast => Self::high_contrast(),
+            _ => Self::from_dark(state.is_dark()),
+        });
+        match state.accent {
+            Some(accent) if theme.accent_is_system => Self {
+                accent,
+                accent_hover: accent_hover(accent),
+                ..theme
+            },
+            _ => theme,
+        }
+    }
+
+    pub fn high_contrast() -> Self {
+        static HIGH_CONTRAST: OnceLock<Theme> = OnceLock::new();
+        *HIGH_CONTRAST.get_or_init(|| load(HIGH_CONTRAST_JSON))
+    }
+
+    /// True when the background is darker than the text.
+    pub fn is_dark_theme(&self) -> bool {
+        let luma = |c: Rgba| 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+        luma(self.background) < luma(self.text)
     }
 
     pub fn is_dark_appearance(appearance: WindowAppearance) -> bool {
@@ -128,5 +220,41 @@ mod tests {
         assert_eq!(light.background, hex("#FFFFFF"));
         assert_eq!(dark.background, hex("#111216"));
         assert!(light.selection.a < 0.5, "selection is translucent");
+    }
+
+    #[test]
+    fn choices_resolve_to_their_themes_and_the_accent_follows_the_system() {
+        let mut state = UiState::default();
+        assert_eq!(Theme::resolve(&state).background, hex("#FFFFFF"));
+        state.system_dark = true;
+        assert_eq!(Theme::resolve(&state).background, hex("#111216"));
+        state.theme = ThemeChoice::Light;
+        assert_eq!(Theme::resolve(&state).background, hex("#FFFFFF"));
+        state.theme = ThemeChoice::HighContrast;
+        assert_eq!(Theme::resolve(&state).background, hex("#000000"));
+        state.theme = ThemeChoice::System;
+        state.increase_contrast = true;
+        assert_eq!(Theme::resolve(&state).border, hex("#FFFFFF"));
+        // The system accent replaces "system" accents, not a fixed high-contrast one.
+        let pink = hex("#FF2D92");
+        state.accent = Some(pink);
+        assert_eq!(Theme::resolve(&state).accent, hex("#FFD60A"));
+        state.increase_contrast = false;
+        state.theme = ThemeChoice::Dark;
+        assert_eq!(Theme::resolve(&state).accent, pink);
+        assert!(Theme::resolve(&state).is_dark_theme());
+    }
+
+    #[test]
+    fn a_theme_file_overrides_the_choice_and_bad_files_are_rejected() {
+        let custom = parse(&LIGHT_JSON.replace("#FFFFFF", "#102030")).expect("valid");
+        let state = UiState {
+            file_theme: Some(custom),
+            theme: ThemeChoice::Dark,
+            ..Default::default()
+        };
+        assert_eq!(Theme::resolve(&state).background, hex("#102030"));
+        assert!(parse("{").is_err());
+        assert!(parse("{\"colors\": {}}").is_err(), "groups are required");
     }
 }

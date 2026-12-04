@@ -102,6 +102,48 @@ mod mac {
         flags & (1 << 19) != 0
     }
 
+    #[cfg_attr(test, allow(dead_code))]
+    /// `NSColor.controlAccentColor` converted to sRGB, as `(red, green, blue)` in 0 to 1.
+    pub fn accent() -> Option<(f32, f32, f32)> {
+        let color_class = AnyClass::get(c"NSColor")?;
+        let space_class = AnyClass::get(c"NSColorSpace")?;
+        let (mut red, mut green, mut blue, mut alpha) = (0f64, 0f64, 0f64, 0f64);
+        // SAFETY: class getters and conversions on AppKit objects; the converted color is
+        // checked for null before it is read.
+        unsafe {
+            let color: *mut AnyObject = msg_send![color_class, controlAccentColor];
+            let srgb: *mut AnyObject = msg_send![space_class, sRGBColorSpace];
+            if color.is_null() || srgb.is_null() {
+                return None;
+            }
+            let converted: *mut AnyObject = msg_send![color, colorUsingColorSpace: srgb];
+            if converted.is_null() {
+                return None;
+            }
+            let _: () = msg_send![
+                converted,
+                getRed: &mut red,
+                green: &mut green,
+                blue: &mut blue,
+                alpha: &mut alpha
+            ];
+        }
+        Some((red as f32, green as f32, blue as f32))
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    /// `NSWorkspace.accessibilityDisplayShouldIncreaseContrast`.
+    pub fn increase_contrast() -> bool {
+        let Some(workspace) = AnyClass::get(c"NSWorkspace") else {
+            return false;
+        };
+        // SAFETY: plain getters on the shared workspace.
+        unsafe {
+            let shared: *mut AnyObject = msg_send![workspace, sharedWorkspace];
+            msg_send![shared, accessibilityDisplayShouldIncreaseContrast]
+        }
+    }
+
     pub fn show_about_panel() {
         let Some(application) = AnyClass::get(c"NSApplication") else {
             return;
@@ -302,5 +344,29 @@ pub fn display_refresh_hz(window: &Window) -> Option<f64> {
 pub fn announce_window(window: &Window, name: &str) {
     if let Some(id) = window_number(window) {
         println!("WINDOW_ID={id} NAME={name}");
+    }
+}
+
+/// The macOS accent color (System Settings > Appearance), when it can be read.
+pub fn system_accent() -> Option<gpui::Rgba> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac::accent().map(|(r, g, b)| gpui::Rgba { r, g, b, a: 1.0 })
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        None
+    }
+}
+
+/// The system setting "Increase contrast" (macOS Accessibility > Display).
+pub fn increase_contrast() -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac::increase_contrast()
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        false
     }
 }

@@ -274,7 +274,15 @@ impl MainView {
             cx.observe(&shared, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| {
                 actions::sync_system_appearance(cx, Theme::is_dark_appearance(window.appearance()));
+                actions::refresh_system_settings(cx);
                 cx.notify();
+            }),
+            // The accent color and "Increase contrast" are changed in System Settings, so the
+            // app picks them up when it becomes active again.
+            cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    actions::refresh_system_settings(cx);
+                }
             }),
             cx.subscribe_in(
                 &search,

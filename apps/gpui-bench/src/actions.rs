@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use gpui::{
-    App, BorrowAppContext as _, Global, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType,
+    App, BorrowAppContext as _, Global, KeyBinding, Menu, MenuItem, OsAction, Rgba, SystemMenuType,
     WindowHandle, actions,
 };
 
 use crate::text_input;
+use crate::theme::{Theme, ThemeChoice};
 use crate::ui::MainView;
 
 pub const APP_NAME: &str = "Battle GPUI";
@@ -62,14 +63,24 @@ actions!(
         FocusPrev,
         NavBack,
         NavForward,
+        ThemeSystem,
+        ThemeLight,
+        ThemeDark,
+        ThemeHighContrast,
     ]
 );
 
 /// Mutable UI state read by every window; changing it refreshes all windows and the menus.
 #[derive(Default)]
 pub struct UiState {
-    /// `Some(true)` forces dark, `Some(false)` forces light, `None` follows the system.
-    pub dark_override: Option<bool>,
+    /// View > Theme.
+    pub theme: ThemeChoice,
+    /// Tokens of `--theme-file`, reloaded when the file changes; wins over `theme`.
+    pub file_theme: Option<Theme>,
+    /// The macOS accent color, when it could be read.
+    pub accent: Option<Rgba>,
+    /// System setting "Increase contrast".
+    pub increase_contrast: bool,
     pub zoom_steps: i32,
     /// Last actions, newest first (File > Recent).
     pub recent: Vec<String>,
@@ -88,8 +99,14 @@ impl UiState {
         1.1f32.powi(self.zoom_steps.clamp(-4, 8))
     }
 
+    /// Whether the effective theme is dark (the View > Toggle Dark Mode checkmark).
     pub fn is_dark(&self) -> bool {
-        self.dark_override.unwrap_or(self.system_dark)
+        match (self.file_theme, self.theme) {
+            (Some(theme), _) => theme.is_dark_theme(),
+            (None, ThemeChoice::Dark | ThemeChoice::HighContrast) => true,
+            (None, ThemeChoice::Light) => false,
+            (None, ThemeChoice::System) => self.system_dark || self.increase_contrast,
+        }
     }
 }
 
@@ -118,6 +135,10 @@ fn table() -> Vec<Entry> {
         entry!("find", "cmd-f", None, Find),
         entry!("toggle_dark_mode", "cmd-k cmd-t", None, ToggleDarkMode),
         entry!("show_fonts", "", None, ShowFonts),
+        entry!("theme_system", "", None, ThemeSystem),
+        entry!("theme_light", "", None, ThemeLight),
+        entry!("theme_dark", "", None, ThemeDark),
+        entry!("theme_high_contrast", "", None, ThemeHighContrast),
         entry!("hide_from_dock", "", None, ToggleHideFromDock),
         entry!("zoom_in", "cmd-=", None, ZoomIn),
         entry!("zoom_out", "cmd--", None, ZoomOut),
@@ -239,6 +260,25 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         help.push(menu_item("Check for Updates\u{2026}", CheckUpdates));
         app_menu.clear();
     }
+    let theme_items = ThemeChoice::ALL
+        .into_iter()
+        .map(|choice| {
+            // No radio items in 0.2.2 menus: the chosen entry gets a check prefix. A theme
+            // file leaves all four unchecked.
+            let checked = state.file_theme.is_none() && state.theme == choice;
+            let label = format!(
+                "{}{}",
+                if checked { "\u{2713} " } else { "    " },
+                choice.label()
+            );
+            match choice {
+                ThemeChoice::System => menu_item(label, ThemeSystem),
+                ThemeChoice::Light => menu_item(label, ThemeLight),
+                ThemeChoice::Dark => menu_item(label, ThemeDark),
+                ThemeChoice::HighContrast => menu_item(label, ThemeHighContrast),
+            }
+        })
+        .collect();
     let dark_label = if state.is_dark() {
         "\u{2713} Toggle Dark Mode"
     } else {
@@ -278,6 +318,10 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         Menu {
             name: "View".into(),
             items: vec![
+                MenuItem::submenu(Menu {
+                    name: "Theme".into(),
+                    items: theme_items,
+                }),
                 menu_item(dark_label, ToggleDarkMode),
                 menu_item(dock_label, ToggleHideFromDock),
                 menu_item("Show Fonts Window", ShowFonts),
@@ -334,10 +378,20 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     cx.on_action(|_: &Noop, _| {});
 
     cx.on_action(|_: &ToggleDarkMode, cx| {
-        cx.update_global::<UiState, _>(|state, _| state.dark_override = Some(!state.is_dark()));
-        apply_menus(cx);
-        cx.refresh_windows();
+        let dark = cx.global::<UiState>().is_dark();
+        set_theme(
+            cx,
+            if dark {
+                ThemeChoice::Light
+            } else {
+                ThemeChoice::Dark
+            },
+        );
     });
+    cx.on_action(|_: &ThemeSystem, cx| set_theme(cx, ThemeChoice::System));
+    cx.on_action(|_: &ThemeLight, cx| set_theme(cx, ThemeChoice::Light));
+    cx.on_action(|_: &ThemeDark, cx| set_theme(cx, ThemeChoice::Dark));
+    cx.on_action(|_: &ThemeHighContrast, cx| set_theme(cx, ThemeChoice::HighContrast));
     cx.on_action(|_: &ToggleHideFromDock, cx| toggle_hide_from_dock(cx));
     cx.on_action(|_: &ZoomIn, cx| change_zoom(cx, |steps| steps + 1));
     cx.on_action(|_: &ZoomOut, cx| change_zoom(cx, |steps| steps - 1));
@@ -484,6 +538,35 @@ fn change_zoom(cx: &mut App, change: impl FnOnce(i32) -> i32) {
 pub fn set_zoom(cx: &mut App, steps: i32) {
     cx.update_global::<UiState, _>(|state, _| state.zoom_steps = steps.clamp(-4, 8));
     cx.refresh_windows();
+}
+
+/// Picks a theme from View > Theme: drops a loaded theme file, refreshes the menus (the check
+/// marks) and redraws every window, so they all switch together.
+pub fn set_theme(cx: &mut App, choice: ThemeChoice) {
+    cx.update_global::<UiState, _>(|state, _| {
+        state.theme = choice;
+        state.file_theme = None;
+    });
+    apply_menus(cx);
+    cx.refresh_windows();
+}
+
+/// Re-reads the macOS accent color and the "Increase contrast" setting (there is no change
+/// notification without blocks, so this runs at launch, on appearance changes and when a
+/// window becomes active) and redraws when either changed.
+pub fn refresh_system_settings(cx: &mut App) {
+    let accent = crate::platform::system_accent();
+    let contrast = crate::platform::increase_contrast();
+    let changed = cx.update_global::<UiState, _>(|state, _| {
+        let changed = state.accent != accent || state.increase_contrast != contrast;
+        state.accent = accent;
+        state.increase_contrast = contrast;
+        changed
+    });
+    if changed {
+        apply_menus(cx);
+        cx.refresh_windows();
+    }
 }
 
 /// Keeps `UiState::system_dark` in sync with the window appearance. The `bool` result says

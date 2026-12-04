@@ -7,12 +7,15 @@ use anyhow::{Context as _, Result, anyhow};
 use gpui::{AsyncWindowContext, WeakEntity, Window};
 use serde_json::{Map, Value, json};
 
+use crate::actions::{self, UiState};
 use crate::bench::{FrameStats, cpu_seconds, percentile, r2, rss_bytes};
 use crate::grid::Column;
 use crate::net;
 use crate::ops::{OpReport, elapsed_ms};
 use crate::platform;
 use crate::router::Route;
+use crate::theme::{self, ThemeChoice};
+use crate::theme_file;
 use crate::tray;
 use crate::ui::{MAX_CHILDREN, MainView, RecordMode, SCROLL_ROWS_PER_SECOND, measure_refresh};
 
@@ -24,6 +27,8 @@ const SETTLE_SECONDS: f64 = 1.0;
 const RESIZE_SECONDS: f64 = 1.0;
 /// Passes over all routes in `routes` (the first one is the cold pass).
 const ROUTE_PASSES: usize = 100;
+/// Theme changes in `theme-switch`.
+const THEME_SWITCHES: usize = 20;
 /// Text typed one character at a time by `db-search`.
 const SEARCH_TEXT: &str = "delta-05";
 
@@ -43,6 +48,7 @@ pub enum Scenario {
     UpdateCheck,
     TrayAnim,
     Routes,
+    ThemeSwitch,
 }
 
 impl Scenario {
@@ -62,6 +68,7 @@ impl Scenario {
             "update-check" => Self::UpdateCheck,
             "tray-anim" => Self::TrayAnim,
             "routes" => Self::Routes,
+            "theme-switch" => Self::ThemeSwitch,
             _ => return None,
         })
     }
@@ -82,6 +89,7 @@ impl Scenario {
             Self::UpdateCheck => "update-check",
             Self::TrayAnim => "tray-anim",
             Self::Routes => "routes",
+            Self::ThemeSwitch => "theme-switch",
         }
     }
 
@@ -598,6 +606,85 @@ pub async fn run(
             );
             measured
         }
+        Scenario::ThemeSwitch => {
+            for _ in 0..MAX_CHILDREN {
+                let presented = this
+                    .update_in(cx, |view, _, cx| view.open_child(cx))?
+                    .context("could not open a child window")?;
+                presented.recv().await.context("child never drew")?;
+            }
+            sleep(cx, SETTLE_SECONDS / 2.0).await;
+            let windows = cx.update(|_, cx| cx.windows().len())?;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let mut dark = !cx.update(|_, cx| cx.global::<UiState>().is_dark())?;
+            let mut each = Vec::new();
+            for _ in 0..THEME_SWITCHES {
+                let choice = if dark {
+                    ThemeChoice::Dark
+                } else {
+                    ThemeChoice::Light
+                };
+                let (start, presented) = cx.update(|window, cx| {
+                    let start = Instant::now();
+                    actions::set_theme(cx, choice);
+                    (start, window_frames(window, cx))
+                })?;
+                each.push(elapsed_ms(start, last_frame(presented).await?));
+                dark = !dark;
+            }
+            // The cost of a theme file: read and parse, then a rewrite seen by the watcher.
+            let path =
+                std::env::temp_dir().join(format!("gpui-bench-theme-{}.json", std::process::id()));
+            std::fs::write(&path, theme::HIGH_CONTRAST_JSON)?;
+            let load_start = Instant::now();
+            theme_file::load_file(&path).map_err(|error| anyhow!(error))?;
+            let file_load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
+            let (applied_tx, applied_rx) = async_channel::unbounded();
+            cx.update(|_, cx| theme_file::watch(cx, path.clone(), Some(applied_tx)))??;
+            sleep(cx, 0.2).await;
+            let changed = theme::HIGH_CONTRAST_JSON.replace("#FFD60A", "#00C8FF");
+            let expected = theme::parse(&changed)
+                .map_err(|error| anyhow!(error))?
+                .accent;
+            let write_start = Instant::now();
+            std::fs::write(&path, &changed)?;
+            loop {
+                applied_rx
+                    .recv()
+                    .await
+                    .context("the theme file watcher stopped")?;
+                let seen = cx.update(|_, cx| {
+                    cx.global::<UiState>().file_theme.map(|theme| theme.accent) == Some(expected)
+                })?;
+                if seen {
+                    break;
+                }
+            }
+            let presented = cx.update(window_frames)?;
+            let file_visible_ms = elapsed_ms(write_start, last_frame(presented).await?);
+            std::fs::remove_file(&path).ok();
+            let measured = probe.end(&this, cx)?;
+            extra.insert("windows".into(), json!(windows));
+            extra.insert("switches".into(), json!(each.len()));
+            extra.insert(
+                "switch_visible_ms_p50".into(),
+                json!(r2(percentile(&each, 50.0))),
+            );
+            extra.insert(
+                "switch_visible_ms_max".into(),
+                json!(r2(percentile(&each, 100.0))),
+            );
+            extra.insert("file_load_ms".into(), json!(r2(file_load_ms)));
+            extra.insert("file_visible_ms".into(), json!(r2(file_visible_ms)));
+            notes.push(
+                "a switch is timed from the theme change to the last of the main window and the five \
+                 children presenting a frame (two next-frame callbacks each, so up to one refresh \
+                 interval late); file_visible_ms starts at the write and includes the watcher's \
+                 latency"
+                    .into(),
+            );
+            measured
+        }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
@@ -623,6 +710,34 @@ pub async fn run(
         extra,
         notes,
     ))
+}
+
+/// One frame-presented receiver for every open window (the caller's window included).
+fn window_frames(window: &mut Window, cx: &mut gpui::App) -> Vec<async_channel::Receiver<Instant>> {
+    let own = window.window_handle().window_id();
+    let mut receivers = vec![crate::ui::frame_presented(window)];
+    for handle in cx.windows() {
+        if handle.window_id() == own {
+            continue;
+        }
+        if let Ok(receiver) = handle.update(cx, |_, window, _| crate::ui::frame_presented(window)) {
+            receivers.push(receiver);
+        }
+    }
+    receivers
+}
+
+/// The instant the last of the windows presented its frame.
+async fn last_frame(receivers: Vec<async_channel::Receiver<Instant>>) -> Result<Instant> {
+    let mut last = None;
+    for receiver in receivers {
+        let at = receiver
+            .recv()
+            .await
+            .context("a window never presented a frame")?;
+        last = last.max(Some(at));
+    }
+    last.context("no windows")
 }
 
 /// Navigates to `route` and returns the milliseconds until its first presented frame.

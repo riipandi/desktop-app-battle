@@ -16,6 +16,7 @@ mod routes;
 mod scenario;
 mod text_input;
 mod theme;
+mod theme_file;
 mod tray;
 mod ui;
 
@@ -32,6 +33,7 @@ use crate::fonts::Fonts;
 use crate::net::Fetcher;
 use crate::router::Route;
 use crate::scenario::{FirstFrame, Scenario};
+use crate::theme::ThemeChoice;
 use crate::tray::TrayCommand;
 use crate::ui::{Endpoints, MainView, Shared, frame_presented, open_main_window};
 
@@ -39,7 +41,7 @@ const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
 [--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim|routes>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
-[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=light|dark]";
+[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClientKind {
@@ -62,7 +64,8 @@ struct Cli {
     keymap: Option<PathBuf>,
     route: Route,
     state: Option<String>,
-    dark: Option<bool>,
+    theme: Option<ThemeChoice>,
+    theme_file: Option<PathBuf>,
 }
 
 fn parse_cli() -> Result<Cli, String> {
@@ -81,7 +84,8 @@ fn parse_cli() -> Result<Cli, String> {
         keymap: None,
         route: Route::Home,
         state: None,
-        dark: None,
+        theme: None,
+        theme_file: None,
     };
     for argument in std::env::args().skip(1) {
         match argument.split_once('=') {
@@ -116,8 +120,12 @@ fn parse_cli() -> Result<Cli, String> {
             Some(("--state", name)) if scenario::STATES.contains(&name) => {
                 cli.state = Some(name.to_string())
             }
-            Some(("--theme", "light")) => cli.dark = Some(false),
-            Some(("--theme", "dark")) => cli.dark = Some(true),
+            Some(("--theme", name)) => {
+                cli.theme = Some(
+                    ThemeChoice::parse(name).ok_or_else(|| format!("unknown theme '{name}'"))?,
+                )
+            }
+            Some(("--theme-file", path)) => cli.theme_file = Some(PathBuf::from(path)),
             _ => return Err(format!("unknown argument '{argument}'")),
         }
     }
@@ -181,8 +189,15 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
         Fonts::system()
     };
     cx.set_global(fonts);
+    let file_theme = cli.theme_file.as_ref().map(|path| {
+        theme_file::load_file(path).unwrap_or_else(|error| {
+            eprintln!("gpui-bench: theme file {}: {error}", path.display());
+            std::process::exit(2);
+        })
+    });
     cx.set_global(actions::UiState {
-        dark_override: cli.dark,
+        theme: cli.theme.unwrap_or_default(),
+        file_theme,
         hide_from_dock: cli.tray_only,
         ..Default::default()
     });
@@ -235,6 +250,12 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
         })
         .unwrap_or(false);
     actions::sync_system_appearance(cx, dark);
+    actions::refresh_system_settings(cx);
+    if let Some(path) = cli.theme_file.clone()
+        && let Err(error) = theme_file::watch(cx, path, None)
+    {
+        eprintln!("theme file is not watched: {error}");
+    }
     actions::register_global_handlers(cx, main);
     actions::apply_menus(cx);
     platform::set_help_menu();

@@ -37,27 +37,27 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 
 ### Phase 2
 
-| #   | Item (AGENTS.md "Test app, phase 2")  | rune | cpui           | gpui        |
-| --- | ------------------------------------- | ---- | -------------- | ----------- |
-| 1   | Editor window (textarea, code editor) | todo | todo           | todo        |
-| 2   | Layout window                         | todo | todo           | todo        |
-| 3   | Images window                         | todo | todo           | todo        |
-| 4   | Accessibility                         | todo | todo           | todo        |
-| 5   | IME and i18n                          | todo | todo           | todo        |
-| 6   | Clipboard and drag and drop           | todo | todo           | todo        |
-| 7   | Dialogs                               | todo | todo           | todo        |
-| 8   | Notifications                         | todo | todo           | todo        |
-| 9   | Single instance and deep link         | todo | todo           | todo        |
-| 10  | Dock and autostart                    | todo | todo           | todo        |
-| 11  | Secure storage                        | todo | todo           | todo        |
-| 12  | Animation                             | todo | todo           | todo        |
-| 13  | Web view                              | todo | todo           | todo        |
-| 14  | Crash handling                        | todo | todo           | todo        |
-| 15  | Routing                               | todo | partial KI-052 | done KI-058 |
-| 16  | Files window (CSV, Markdown, watch)   | todo | todo           | todo        |
-| 17  | Themes                                | todo | partial KI-059 | todo        |
-| 18  | Charts window                         | todo | todo           | todo        |
-| 19  | Terminal window                       | todo | todo           | todo        |
+| #   | Item (AGENTS.md "Test app, phase 2")  | rune | cpui           | gpui           |
+| --- | ------------------------------------- | ---- | -------------- | -------------- |
+| 1   | Editor window (textarea, code editor) | todo | todo           | todo           |
+| 2   | Layout window                         | todo | todo           | todo           |
+| 3   | Images window                         | todo | todo           | todo           |
+| 4   | Accessibility                         | todo | todo           | todo           |
+| 5   | IME and i18n                          | todo | todo           | todo           |
+| 6   | Clipboard and drag and drop           | todo | todo           | todo           |
+| 7   | Dialogs                               | todo | todo           | todo           |
+| 8   | Notifications                         | todo | todo           | todo           |
+| 9   | Single instance and deep link         | todo | todo           | todo           |
+| 10  | Dock and autostart                    | todo | todo           | todo           |
+| 11  | Secure storage                        | todo | todo           | todo           |
+| 12  | Animation                             | todo | todo           | todo           |
+| 13  | Web view                              | todo | todo           | todo           |
+| 14  | Crash handling                        | todo | todo           | todo           |
+| 15  | Routing                               | todo | partial KI-052 | done KI-058    |
+| 16  | Files window (CSV, Markdown, watch)   | todo | todo           | todo           |
+| 17  | Themes                                | todo | partial KI-059 | partial KI-060 |
+| 18  | Charts window                         | todo | todo           | todo           |
+| 19  | Terminal window                       | todo | todo           | todo           |
 
 ### Packaging, screenshots, and measurement
 

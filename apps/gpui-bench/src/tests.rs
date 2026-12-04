@@ -614,3 +614,65 @@ fn ui_item_route_shows_a_loaded_row_and_looks_up_a_missing_one(cx: &mut TestAppC
     .expect("navigate");
     assert_eq!(state(visual), None, "the item page is dropped on leaving");
 }
+
+/// Labels of the View > Theme submenu.
+fn theme_menu_labels(state: &UiState) -> Vec<String> {
+    use gpui::MenuItem;
+    let menus = actions::menus(state);
+    let view = menus.iter().find(|menu| menu.name == "View").expect("View");
+    let Some(MenuItem::Submenu(theme)) = view
+        .items
+        .iter()
+        .find(|item| matches!(item, MenuItem::Submenu(menu) if menu.name == "Theme"))
+    else {
+        panic!("View has no Theme submenu");
+    };
+    theme
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            MenuItem::Action { name, .. } => Some(name.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn view_theme_menu_has_four_entries_and_checks_the_chosen_one() {
+    use crate::theme::ThemeChoice;
+    let mut state = UiState::default();
+    assert_eq!(
+        theme_menu_labels(&state),
+        [
+            "\u{2713} System",
+            "    Light",
+            "    Dark",
+            "    High Contrast"
+        ]
+    );
+    state.theme = ThemeChoice::HighContrast;
+    assert_eq!(theme_menu_labels(&state)[3], "\u{2713} High Contrast");
+    assert!(theme_menu_labels(&state)[0].starts_with(' '));
+}
+
+#[gpui::test]
+fn ui_theme_choice_reaches_every_window(cx: &mut TestAppContext) {
+    use crate::theme::{Theme, ThemeChoice};
+    let (main, visual) = open_main(cx, None);
+    visual.simulate_click(layout::open_child(), Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(visual.windows().len(), 2);
+    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    let dark = |visual: &mut VisualTestContext| {
+        visual.run_until_parked();
+        visual.update(|_, cx| Theme::current(cx).is_dark_theme())
+    };
+    visual.dispatch_action(actions::ThemeDark);
+    assert!(dark(visual));
+    visual.dispatch_action(actions::ThemeLight);
+    assert!(!dark(visual));
+    visual.dispatch_action(actions::ThemeHighContrast);
+    assert!(dark(visual));
+    let choice = visual.update(|_, cx| cx.global::<UiState>().theme);
+    assert_eq!(choice, ThemeChoice::HighContrast);
+}
