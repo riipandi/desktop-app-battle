@@ -32,7 +32,7 @@ endef
 cargo_tool = if command -v cargo-binstall >/dev/null 2>&1; then $(CARGO) binstall --no-confirm $(1); else $(CARGO) install $(1) --locked; fi
 
 .PHONY: check-diagrams check-shared help prepare build run test check lint fmt fmt-md lint-md lint-sh
-.PHONY: bundles icon seed fixtures fixtures-editor fixtures-images fixtures-files serve machine-info bench
+.PHONY: bundles update-e2e icon seed fixtures fixtures-editor fixtures-images fixtures-files serve machine-info bench
 .PHONY: bench-startup bench-scenario bench-size bench-build bench-test bench-iterate
 .PHONY: bench-audit bench-soak health stats clean clean-results
 
@@ -109,6 +109,9 @@ icon: ## Rebuild app icon, tray icons, and DMG backgrounds in assets/
 bundles: ## Package .app and .dmg per app into dist/ (APP=...; SKIP_BUILD=1 reuses binaries)
 	@$(_check_app)scripts/package-macos.sh $(if $(filter 1,$(SKIP_BUILD)),--skip-build) $(APPS)
 
+update-e2e: ## Real update flow (package 0.1.0 + signed 0.2.0, install, relaunch) in results/tmp/update-e2e (APP=...)
+	@$(_check_app)for k in $(APPS); do scripts/update-e2e.sh $$k; done
+
 # ─── Benchmarks ─────────────────────────────────────────────────────────────
 # Run on AC power with other heavy apps closed. Never run in parallel with builds.
 
@@ -178,7 +181,7 @@ clean-results: ## Remove temporary fixtures (results/tmp); dated results are kep
 
 help: ## Show this help
 	@printf '\033[33mUsage:\033[0m make \033[36m<target>\033[0m [APP=all|$(subst $() ,|,$(KEYS))]\n'
-	@awk -F ':.*## ' '/^[a-zA-Z_-]+:.*## / {printf " \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk -F ':.*## ' '/^[a-zA-Z0-9_-]+:.*## / {printf " \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@printf '\033[33mExamples:\033[0m\n'
 	@printf ' \033[36mmake build APP=gpui\033[0m\n'
 	@printf ' \033[36mmake serve\033[0m  (in another terminal, before HTTP scenarios)\n'
