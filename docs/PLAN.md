@@ -70,11 +70,19 @@ Done when the same condition as phase 1 holds for these items.
 ## Phase 3: packaging
 
 - `make bundles` for all three apps after phase 2.
-- Register the `battle://` URL scheme and file associations in the bundle; verify deep links and
-  single instance from the installed `.app`.
-- Run the update flow end to end: signed bundle, manifest, download, verify, replace, relaunch.
-- DMG: check the layout with a screenshot of the mounted volume; KI-031 (no license page in
-  `cargo-packager`) needs a decision: a custom `hdiutil` step or record it as a gap.
+- Done (shared scripts): `scripts/package-macos.sh` registers the `battle://` URL scheme and the
+  `.csv`, `.md`, `.json` file types (Viewer) in every bundle, takes `--out=<dir>`,
+  `--version=<x.y.z>` and `--app-only`, and emits the signed updater artifact when
+  `CARGO_PACKAGER_SIGN_PRIVATE_KEY` is set. Parallel per-app runs use separate `--out` dirs.
+- Per app: handle `battle://row/<id>` and `battle://route/<path>` and open-file events (Apple
+  Events, delivered to the installed `.app` only), single instance from the installed `.app`, and
+  the `update-install` scenario (contract in `docs/scenario-schema.md`). Then
+  `make update-e2e APP=<key>`: package 0.1.0 and a signed 0.2.0, install into a temp dir, download,
+  verify, replace, relaunch, plus a tampered-manifest check. The script never touches
+  `/Applications`.
+- DMG: the volume icon is set (`.VolumeIcon.icns` and the custom-icon flag, checked on all three
+  DMGs). KI-031 (license page) stays a gap by decision; no custom `hdiutil` step. Still to do:
+  check the layout with a screenshot of the mounted volume.
 - Measure `.app` and `.dmg` size and packaging time (already in `dist/bundles.json`).
 
 ## Phase 4: verification and screenshots

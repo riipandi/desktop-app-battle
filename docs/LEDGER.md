@@ -63,14 +63,17 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 
 ### Packaging, screenshots, and measurement
 
-| Item                               | rune       | cpui       | gpui       | Where                               |
-| ---------------------------------- | ---------- | ---------- | ---------- | ----------------------------------- |
-| `.app` and `.dmg` (`make bundles`) | done       | done       | done       | `dist/bundles.json` (not committed) |
-| DMG license page                   | gap KI-031 | gap KI-031 | gap KI-031 | `scripts/package-macos.sh`          |
-| Screenshots                        | todo       | todo       | todo       | `docs/screenshots/<key>/`           |
-| Preliminary benchmark              | done       | done       | done       | `results/2026-12-04-prelim/`        |
-| Full benchmark (AC power, 20 runs) | todo       | todo       | todo       | `results/<date>/`                   |
-| Audit and project health           | done       | done       | done       | `results/2026-12-04/`               |
+| Item                                       | rune       | cpui       | gpui       | Where                                                            |
+| ------------------------------------------ | ---------- | ---------- | ---------- | ---------------------------------------------------------------- |
+| `.app` and `.dmg` (`make bundles`)         | done       | done       | done       | `dist/bundles.json` (not committed)                              |
+| DMG license page                           | gap KI-031 | gap KI-031 | gap KI-031 | `scripts/package-macos.sh`                                       |
+| URL scheme and file associations in bundle | todo       | todo       | todo       | bundle side done in `scripts/package-macos.sh`; app handler todo |
+| Update flow end to end                     | todo       | todo       | todo       | `scripts/update-e2e.sh`, scenario `update-install`               |
+| DMG volume icon                            | done       | done       | done       | `scripts/package-macos.sh` (`--volicon`)                         |
+| Screenshots                                | todo       | todo       | todo       | `docs/screenshots/<key>/`                                        |
+| Preliminary benchmark                      | done       | done       | done       | `results/2026-12-04-prelim/`                                     |
+| Full benchmark (AC power, 20 runs)         | todo       | todo       | todo       | `results/<date>/`                                                |
+| Audit and project health                   | done       | done       | done       | `results/2026-12-04/`                                            |
 
 ## Decisions
 
