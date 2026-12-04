@@ -1,0 +1,111 @@
+{
+  "key": "cpui",
+  "date": "2026-12-04",
+  "timestamp": "2026-12-04T09:45:37Z",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "crate_count": 254,
+  "crate_count_command": "cargo tree --prefix none -e normal | sort -u | wc -l",
+  "lockfile_packages": 499,
+  "vulnerabilities": 0,
+  "unmaintained": 4,
+  "unsound": 0,
+  "yanked": 0,
+  "license_violations": 0,
+  "duplicate_versions": 23,
+  "source_violations": 0,
+  "unsafe_used": null,
+  "unsafe_unused": null,
+  "packages_with_unsafe_used": null,
+  "tools": {
+    "cargo_audit": "cargo-audit-audit 0.22.2",
+    "cargo_deny": "cargo-deny 0.20.2",
+    "cargo_geiger": null
+  },
+  "notes": [
+    "vulnerabilities/unmaintained/unsound/yanked come from cargo audit (whole Cargo.lock, all platforms); cargo deny counts are under deny and are filtered to the targets in deny.toml",
+    "unsafe_used counts unsafe functions, expressions, impls, traits and methods in code the build reaches (cargo geiger); null when geiger did not run"
+  ],
+  "audit": {
+    "vulnerabilities": 0,
+    "unmaintained": 4,
+    "unsound": 0,
+    "yanked": 0,
+    "advisory_db": {
+      "advisory_count": 1597,
+      "last_commit": "5cbfe494a310f0527586e8caed26224659dc12c5",
+      "last_updated": "2026-12-04T09:49:21+01:00"
+    },
+    "lockfile_dependency_count": 499,
+    "vulnerability_list": [],
+    "warning_list": [
+      {
+        "id": "RUSTSEC-2026-0192",
+        "package": "ttf-parser",
+        "version": "0.25.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0371",
+        "package": "zbus_names",
+        "version": "4.3.5",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0370",
+        "package": "zvariant",
+        "version": "5.15.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0372",
+        "package": "zvariant_derive",
+        "version": "5.15.1",
+        "kind": "unmaintained"
+      }
+    ]
+  },
+  "deny": {
+    "config": "deny.toml",
+    "exit_code": 1,
+    "vulnerabilities": 0,
+    "unmaintained": 4,
+    "unsound": 0,
+    "yanked": 0,
+    "license_violations": 0,
+    "banned_crates": 0,
+    "duplicate_versions": 23,
+    "source_violations": 0,
+    "source_warnings": 0,
+    "summary": {
+      "advisories": {
+        "errors": 4,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 0
+      },
+      "bans": {
+        "errors": 0,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 23
+      },
+      "licenses": {
+        "errors": 0,
+        "helps": 370,
+        "notes": 5,
+        "warnings": 0
+      },
+      "sources": {
+        "errors": 0,
+        "helps": 0,
+        "notes": 3,
+        "warnings": 2
+      }
+    },
+    "license_violation_list": []
+  },
+  "geiger": {
+    "skipped": true,
+    "reason": "cargo-geiger not installed or --skip-geiger given"
+  }
+}

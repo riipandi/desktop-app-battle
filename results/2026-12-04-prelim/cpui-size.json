@@ -1,0 +1,13 @@
+{
+  "key": "cpui",
+  "timestamp": "2026-12-04T10:11:19Z",
+  "binary_path": "apps/cpui-bench/target/release/cpui-bench",
+  "binary_bytes": 10711680,
+  "app_path": "apps/cpui-bench/target/dx/cpui-bench/debug/macos/CpuiBench.app",
+  "app_size_kib": 88296,
+  "app_size_method": "du -sk",
+  "dmg_path": "dist/Battle CPUI_0.1.0_aarch64.dmg",
+  "dmg_bytes": 5759735,
+  "crate_count": 254,
+  "crate_count_command": "cargo tree --prefix none -e normal | sort -u | wc -l"
+}
