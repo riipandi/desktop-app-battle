@@ -86,6 +86,8 @@ struct Harness {
     ctx: Context,
     app: Bench,
     waker: Waker,
+    /// Windows the app is told are open (the main window, plus what a test opens).
+    windows: Vec<Window>,
 }
 
 impl Harness {
@@ -99,6 +101,7 @@ impl Harness {
             ctx: Context::new(theme),
             app,
             waker: Waker::new(|| {}),
+            windows: vec![Window::MAIN],
         };
         harness.ctx.set_keymap(default_keymap());
         harness.update();
@@ -110,7 +113,7 @@ impl Harness {
     /// What the framework does on a wake-up: run `App::update`, then draw.
     fn update(&mut self) {
         let waker = self.waker.clone();
-        self.app.update_core(&[Window::MAIN], &waker, false);
+        self.app.update_core(&self.windows, &waker, false);
     }
 
     fn frame(&mut self) -> FrameOutput {
@@ -1944,4 +1947,146 @@ fn the_grid_has_a_sparkline_column_from_the_metrics_table() {
     // Row 1 draws series 1 from t = 1.
     assert_eq!(metrics.spark(1).unwrap().len(), crate::charts::SPARK_POINTS);
     assert_eq!(metrics.spark(1).unwrap()[0], 11.0);
+}
+
+// ---- terminal ------------------------------------------------------------------------------
+
+fn terminal_harness(program: &str, args: &[&str]) -> Harness {
+    use crate::app::terminal_window;
+    let mut app = bench(None);
+    app.terminal.command = Some((
+        program.to_string(),
+        args.iter().map(|a| a.to_string()).collect(),
+    ));
+    let mut harness = Harness::new(app);
+    harness.windows.push(terminal_window());
+    harness
+        .ctx
+        .set_windows(terminal_window(), &[Window::MAIN, terminal_window()]);
+    harness.frame();
+    harness
+}
+
+fn terminal_text(harness: &Harness, row: usize) -> String {
+    harness
+        .app
+        .terminal
+        .term
+        .as_ref()
+        .map_or(String::new(), |t| t.row_text(row))
+}
+
+#[test]
+fn the_terminal_window_runs_a_command_and_paints_only_the_rows_that_changed() {
+    let mut harness = terminal_harness(
+        "/bin/sh",
+        &[
+            "-c",
+            "printf 'first\nsecond\n'; sleep 0.4; printf 'third\n'; sleep 3",
+        ],
+    );
+    harness.wait_for("the first output", |app| {
+        app.terminal
+            .term
+            .as_ref()
+            .is_some_and(|t| t.row_text(1).starts_with("second"))
+    });
+    assert!(terminal_text(&harness, 0).starts_with("first"));
+    assert!(harness.app.terminal.painted > 0, "the rows were painted");
+    // Nothing changes: no row gets a new revision, so none is painted again in a real window
+    // (the headless host paints every area each frame; the revision is what cpui compares).
+    let before = harness.app.terminal.revisions();
+    harness.frame();
+    harness.frame();
+    assert_eq!(harness.app.terminal.revisions(), before);
+    // One new line changes about that row (and the cursor's old and new rows).
+    harness.wait_for("the third line", |app| {
+        app.terminal
+            .term
+            .as_ref()
+            .is_some_and(|t| t.row_text(2).starts_with("third"))
+    });
+    let after = harness.app.terminal.revisions();
+    let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+    assert!(
+        (1..=4).contains(&changed),
+        "{changed} rows got a new revision"
+    );
+    assert_eq!(after.len(), before.len());
+    assert!(harness.has_label("Terminal"));
+}
+
+#[test]
+fn typed_text_and_special_keys_reach_the_program_as_terminal_bytes() {
+    let mut harness = terminal_harness("/bin/cat", &[]);
+    harness.wait_for("the terminal", |app| app.terminal.painted > 0);
+    // A click on the grid focuses it.
+    let area = harness.app.terminal_area().expect("the grid was painted");
+    harness.click_at((area.x + 20.0, area.y + 20.0));
+    harness.ctx.input.text = "hi".into();
+    harness.ctx.input.keys.push(cpui::Key::Enter);
+    harness.frame();
+    harness.ctx.input.text.clear();
+    harness.ctx.input.keys.clear();
+    assert_eq!(harness.app.terminal.sent, b"hi\r");
+    harness.wait_for("the echo", |app| {
+        app.terminal
+            .term
+            .as_ref()
+            .is_some_and(|t| t.row_text(0).starts_with("hi"))
+    });
+    // Ctrl+C is the byte 3, an arrow is ESC [ A, and Cmd+anything is left to the app.
+    harness.app.terminal.sent.clear();
+    harness.ctx.input.shortcuts.push(cpui::Shortcut {
+        mods: cpui::Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+        key: cpui::KeyCode::Char('c'),
+    });
+    harness.frame();
+    harness.ctx.input.shortcuts.clear();
+    harness.ctx.input.keys.push(cpui::Key::Up);
+    harness.frame();
+    harness.ctx.input.keys.clear();
+    assert_eq!(harness.app.terminal.sent, b"\x03\x1b[A");
+}
+
+#[test]
+fn dragging_selects_cells_and_copy_puts_them_on_the_clipboard() {
+    let mut harness = terminal_harness("/bin/sh", &["-c", "printf 'select this text\n'; sleep 5"]);
+    harness.wait_for("the output", |app| {
+        app.terminal
+            .term
+            .as_ref()
+            .is_some_and(|t| t.row_text(0).starts_with("select this"))
+    });
+    let area = harness.app.terminal_area().expect("the grid was painted");
+    let cell_w = harness.app.terminal_cell_width();
+    let y = area.y + 9.0;
+    harness.ctx.input.pointer = Some((area.x + cell_w * 0.2, y));
+    (harness.ctx.input.pressed, harness.ctx.input.down) = (true, true);
+    harness.frame();
+    harness.ctx.input.pressed = false;
+    harness.ctx.input.pointer = Some((area.x + cell_w * 6.8, y));
+    harness.frame();
+    (harness.ctx.input.released, harness.ctx.input.down) = (true, false);
+    harness.frame();
+    harness.ctx.input.released = false;
+    harness.frame();
+    assert!(harness.app.terminal.term.as_ref().unwrap().has_selection());
+    // The Copy button in the header copies the selected cells.
+    let out = harness.click(Role::Button, "Copy");
+    assert_eq!(out.clipboard.as_deref(), Some("select"));
+}
+
+#[test]
+fn closing_the_terminal_window_ends_its_shell() {
+    let mut harness = terminal_harness("/bin/cat", &[]);
+    harness.wait_for("the terminal", |app| app.terminal.term.is_some());
+    harness
+        .windows
+        .retain(|w| *w != crate::app::terminal_window());
+    harness.update();
+    assert!(harness.app.terminal.term.is_none());
 }

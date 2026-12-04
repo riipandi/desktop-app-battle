@@ -50,6 +50,8 @@ pub enum Cmd {
     ShowImages,
     /// View > Charts.
     ShowCharts,
+    /// View > Terminal (Ctrl+Backquote).
+    ShowTerminal,
     /// File > Open File…: choose a CSV or Markdown file for the Files window.
     OpenFile,
     /// File > Export: save the loaded rows as JSON (save dialog).
@@ -87,6 +89,7 @@ impl Cmd {
             "layout" => Cmd::ShowLayout,
             "images" => Cmd::ShowImages,
             "charts" => Cmd::ShowCharts,
+            "terminal" => Cmd::ShowTerminal,
             "open_file" => Cmd::OpenFile,
             "export" => Cmd::Export,
             "import" => Cmd::Import,
@@ -131,6 +134,8 @@ cpui::actions! {
         OpenEditor = "open_editor",
         /// Choose a file for the Files window (`mod-alt-o`).
         OpenFile = "open_file",
+        /// Show the Terminal window (`ctrl-`` `).
+        OpenTerminal = "open_terminal",
         /// Back in the route history (`mod-[`).
         GoBack = "go_back",
         /// Forward in the route history (`mod-]`).
@@ -160,6 +165,7 @@ pub fn default_keymap() -> Keymap {
         .bind("mod-f", Command::Find)
         .bind("mod-e", Command::OpenEditor)
         .bind("mod-alt-o", Command::OpenFile)
+        .bind("ctrl-`", Command::OpenTerminal)
         .bind("mod-=", Command::ZoomIn)
         .bind("mod--", Command::ZoomOut)
         .bind("mod-0", Command::ZoomReset)
@@ -233,6 +239,7 @@ pub fn accelerator(keymap: &Keymap, action: Command) -> Option<String> {
         "pagedown" => "PageDown".into(),
         "enter" => "Enter".into(),
         "escape" => "Escape".into(),
+        "`" => "Backquote".into(),
         single if single.chars().count() == 1 => single.to_uppercase(),
         other => other.to_string(),
     });

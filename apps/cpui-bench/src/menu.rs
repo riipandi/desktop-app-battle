@@ -156,6 +156,7 @@ mod mac {
             let layout = item("layout", "Layout Demo", keymap, None);
             let images = item("images", "Images", keymap, None);
             let charts = item("charts", "Charts", keymap, None);
+            let terminal = item("terminal", "Terminal", keymap, Some(Command::OpenTerminal));
             let sidebar = item(
                 "sidebar",
                 "Hide Sidebar",
@@ -201,6 +202,7 @@ mod mac {
                     &layout,
                     &images,
                     &charts,
+                    &terminal,
                     &hide_dock,
                     &separator(),
                     &zoom_in,

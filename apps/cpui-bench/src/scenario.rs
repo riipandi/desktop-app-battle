@@ -25,6 +25,7 @@ use crate::theme::{self, ThemeChoice};
 
 mod charts;
 mod files;
+mod terminal;
 
 /// Time between the first frame and the first scripted action (the schema's settle time).
 const SETTLE: Duration = Duration::from_secs(1);
@@ -295,6 +296,16 @@ impl Bench {
                             self.apply_cmd(Cmd::ShowCharts, ui);
                         }
                     } else if self.charts_state_ready() {
+                        goto(self, 3);
+                    }
+                }
+                Some(State::Terminal) => {
+                    if !self.terminal_seen {
+                        self.terminal.command = Some(Bench::terminal_state_command());
+                        if age >= Duration::from_millis(50) {
+                            self.apply_cmd(Cmd::ShowTerminal, ui);
+                        }
+                    } else if self.terminal_state_ready() {
                         goto(self, 3);
                     }
                 }
@@ -1790,7 +1801,8 @@ impl Bench {
             }
             _ => {
                 let _ = self.files_scenario(ui, kind, stage, settled, now)
-                    || self.charts_scenario(ui, kind, stage, settled, now);
+                    || self.charts_scenario(ui, kind, stage, settled, now)
+                    || self.terminal_scenario(ui, kind, stage, settled, now);
             }
         }
     }

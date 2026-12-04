@@ -1493,6 +1493,56 @@ seed database: `metrics`, `items`, `points`.
 - **Gaps**: no area fills or gradients, no pinch, no hover inside the line chart, and the chart
   does not follow the system font scale.
 
+## Terminal
+
+Verdict: **built from custom areas and `Frame`; `rio-vt` does the terminal.** View > Terminal
+(Ctrl+Backquote) opens the window (`terminal_ui.rs`, engine side in `terminal.rs`); the `term-*`
+scenarios run a fixed command in the main window. `rio-vt` 0.5.32 and `shared/term_input.rs`
+(copied unchanged, `make check-shared` passes) are the engine and the key, paste and mouse
+encoder every app uses.
+
+- **Engine**: `Crosswords` in an `Arc<FairMutex<..>>`, `Machine` with its own reader thread on a
+  PTY made by `create_pty_with_spawn` (`TERM=xterm-256color`, `COLORTERM=truecolor`, the user's
+  login shell through `login`, or a named command for the scenarios), 10,000 lines of scrollback.
+  The reader's listener only sets a flag and calls `Waker::wake()`; the UI thread locks the
+  terminal once per pass, calls `snapshot_visible` (which copies only changed rows and marks them
+  `dirty`) and clears `damage_event_in_flight`, without which the reader raises no more events.
+  Compiled first time; the only surprises were the private `row` module path
+  (`crosswords::grid::row::Row`) and `Machine::new`'s error type not being `Send`.
+- **Drawing**: Obel Mono 13 px (`fonts.mono` carries it, so `Font::mono(13.0)` in a `Frame` call
+  uses it; KI-010 is about `TextInput` only), a 18 px row, the cell width measured once from the
+  font. Each screen row is a `custom_area(TAG_ROW + y, FILL, 18).revision(n)`: only rows the
+  engine marked dirty, and the rows the cursor or selection moved off and onto, get a new
+  revision and repaint. Measured in a real window: after the first paint, an idle terminal
+  painted row 0 twice in 6 s. In the `term-*` scenarios the main window's heartbeat bar repaints
+  every frame, which repaints all rows too, so those numbers include a full repaint per frame.
+  A run is a stretch of cells with the same colors, flags and selection state, drawn with one
+  `Frame::text` call (wide characters on their own); background, underline, strike-through,
+  inverse, dim, hidden, bold and italic are handled; the sixteen ANSI colors come from a light and
+  a dark palette in the app, the 256-color cube and true color are exact.
+- **Input**: one focusable `custom_area(.., FILL, FILL).keys(..).ime()` over the rows. Typed and
+  IME-committed text goes through `encode_text`, named keys (arrows, Home, End, Page keys,
+  Delete, Enter, Tab, Escape, F1 to F12, Alt+arrows as word moves) through `encode_key`, Ctrl and
+  Alt shortcuts arrive in `Input::shortcuts` and are encoded as keys, Cmd+V pastes through
+  `encode_paste` (bracketed when the program asked), Cmd+C and the Copy button copy the selection.
+  Mouse reports (click, drag, motion, wheel; SGR and X10) go to the program when it asked for
+  them; otherwise a drag selects (double click selects a word through `SelectionType::Semantic`)
+  and the wheel scrolls the scrollback (arrows on the alternate screen, reports with mouse mode).
+  cpui's `Input` has `shift` and `command` flags only: Ctrl and Alt exist only as `Shortcut`
+  modifiers, and `Input` is not `Clone` (a borrow fight, solved by copying the fields).
+- **Resize**: the grid size follows the window (`cols` from the measured cell width); a change
+  calls `Crosswords::resize` (reflow) and sends `Msg::Resize` for the PTY's window size.
+- **Scenarios**, one run each on a loaded machine, not results: `term-flood` (10 MiB `cat`): the
+  engine reports the child's exit after 136 ms (77 MiB/s), the first frame with the final screen
+  at 139 ms, 42 frames, p99 26.8 ms, RSS 151 MB; `term-resize` (10,000 lines of 105 characters,
+  102 to 61 columns): reflow 3.8 ms inside `resize`, 7.3 ms from the `set_window_size` call to the
+  end of the reflow, 9.2 ms to a painted frame at the new size, RSS 147 MB with the scrollback
+  full; `term-echo` (100 keys into `cat`): key to painted glyph p50 16.8 ms, p99 19.0 ms, max
+  29 ms, which is one 60 Hz frame (the scenario asks for a repaint every frame, so the clock
+  stops at the next frame boundary).
+- **Gaps**: see KI-106 (IME preedit, grapheme clusters, selection autoscroll, cursor blink) and
+  KI-107 (nothing was typed by hand).
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1682,6 +1732,18 @@ Friction log, in the order it happened. Times are rough.
 40. **AI-assistant fit, Charts**: no invented APIs; one wrong assumption about where `App::paint`
     runs relative to the heartbeat: the first hover probe measured 0.2 ms because the stamp was
     taken one pass early. Moving the stamp into the paint of the tooltip itself fixed it.
+41. **Terminal window** (about 5 h). `rio-vt` compiled on the first attempt from the research
+    note's sketch. Time went to cpui, not the engine: (a) a revision per row was the only way
+    to get "dirty rows only", and it works in a window but not in the headless host (it paints
+    every area each frame), so the test checks the revisions instead; (b) a bug of mine
+    (`palette.bg == 0xffffff` as "not set yet" matched the light theme and bumped every row every
+    pass) showed up as every revision changing between two frames, found by that test, 20 min;
+    (c) `Input` is not `Clone`, so `ui.input().clone()` silently cloned the reference and gave
+    `cannot borrow *ui as mutable because it is also borrowed as immutable`, which points at the
+    right line but not at the cause; (d) typed text and special keys of one frame have no order
+    (text is handled first). The login-shell test needs the user's shell and `login`, and passed.
+42. **AI-assistant fit, Terminal**: two wrong guesses: `Input::ctrl` and `Input::alt` (they do not
+    exist; the keys come as `Shortcut`), and `Color::to_rgba8` (colors are `f32` fields).
 
 ## Next steps
 

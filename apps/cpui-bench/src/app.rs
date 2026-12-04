@@ -33,6 +33,7 @@ use crate::metrics::{self, FrameRecorder};
 use crate::platform;
 use crate::router::{Route, Router, SIDEBAR};
 use crate::scenario::Run;
+use crate::terminal_ui::{self, TerminalState};
 use crate::theme::{self, ThemeChoice};
 use crate::tray::Tray;
 use crate::tray_anim::{Anim, Ticker};
@@ -114,6 +115,14 @@ pub fn files_window() -> Window {
 
 pub fn files_options() -> Options {
     Options::new("Files").size(900, 640).min_size(480, 360)
+}
+
+pub fn terminal_window() -> Window {
+    Window::named("terminal")
+}
+
+pub fn terminal_options() -> Options {
+    Options::new("Terminal").size(900, 600).min_size(480, 300)
 }
 
 pub fn charts_window() -> Window {
@@ -423,6 +432,8 @@ pub struct Bench {
     pub images: ImagesState,
     pub charts: ChartsState,
     pub charts_seen: bool,
+    pub terminal: TerminalState,
+    pub terminal_seen: bool,
     pub files: FilesState,
     pub files_seen: bool,
     import_tx: Sender<import::Msg>,
@@ -597,6 +608,8 @@ impl Bench {
             images: ImagesState::new(images_dir),
             charts: ChartsState::new(charts_db, chart_decimate),
             charts_seen: false,
+            terminal: TerminalState::new(),
+            terminal_seen: false,
             files: FilesState::new(files_dir),
             files_seen: false,
             images_seen: false,
@@ -737,6 +750,14 @@ impl Bench {
         }
 
         self.announced.retain(|window| windows.contains(window));
+        // Closing the Terminal window ends its shell.
+        if self.terminal.term.is_some()
+            && !self.terminal.in_main
+            && !windows.contains(&terminal_window())
+        {
+            self.terminal = TerminalState::new();
+            self.terminal_seen = false;
+        }
         self.drain();
         self.idle_step();
         self.tray_anim_step();
@@ -1191,6 +1212,7 @@ impl Bench {
             Cmd::ShowLayout => host.open(layout_window(), layout_options()),
             Cmd::ShowImages => host.open(images_window(), images_options()),
             Cmd::ShowCharts => host.open(charts_window(), charts_options()),
+            Cmd::ShowTerminal => host.open(terminal_window(), terminal_options()),
             Cmd::ToggleSidebar => self.toggle_sidebar(),
             Cmd::OpenFile => {
                 self.dialog_request = Some(DialogKind::OpenFile);
@@ -1715,6 +1737,7 @@ impl Bench {
             (Command::ZoomReset, Cmd::ZoomReset),
             (Command::Docs, Cmd::Docs),
             (Command::OpenFile, Cmd::OpenFile),
+            (Command::OpenTerminal, Cmd::ShowTerminal),
         ] {
             if ui.action(action) {
                 self.apply_cmd(command, ui);
@@ -2019,6 +2042,16 @@ impl Bench {
                             self.crash_banner(ui);
                             if self.images.in_main {
                                 images::show(ui, &mut self.images, sidebar_before + 5.0);
+                                return;
+                            }
+                            if self.terminal.in_main {
+                                let mut commands = Vec::new();
+                                terminal_ui::show(
+                                    ui,
+                                    &mut self.terminal,
+                                    sidebar_before + 5.0,
+                                    &mut commands,
+                                );
                                 return;
                             }
                             if self.charts.in_main {
@@ -2618,6 +2651,17 @@ impl Bench {
     }
 
     /// The row with `id` in the loaded data, if it is there.
+    /// The rectangle of the first terminal row at its latest paint (tests click and drag in it).
+    #[cfg(test)]
+    pub fn terminal_area(&self) -> Option<Rect> {
+        self.terminal.area()
+    }
+
+    #[cfg(test)]
+    pub fn terminal_cell_width(&self) -> f32 {
+        self.terminal.cell_width()
+    }
+
     pub fn find_row(&self, id: i64) -> Option<Row> {
         match &self.source {
             Source::Rows(rows) => rows.iter().find(|row| row.id == id).cloned(),
@@ -2880,6 +2924,12 @@ impl App for Bench {
             self.theme_seen(slot + 1, Instant::now());
             return;
         }
+        if (terminal_ui::TAG_ROW..=terminal_ui::TAG_ROW_END).contains(&tag)
+            || tag == terminal_ui::TAG_INPUT
+        {
+            terminal_ui::paint(&mut self.terminal, tag, frame, rect);
+            return;
+        }
         if (charts_ui::TAG_LINE..=charts_ui::TAG_TOOLTIP).contains(&tag) {
             charts_ui::paint(&mut self.charts, tag, frame, rect);
             return;
@@ -2942,6 +2992,13 @@ impl Bench {
         } else if window == images_window() {
             self.images_seen = true;
             images::show(ui, &mut self.images, 0.0);
+        } else if window == terminal_window() {
+            self.terminal_seen = true;
+            let mut commands = Vec::new();
+            terminal_ui::show(ui, &mut self.terminal, 0.0, &mut commands);
+            for command in commands {
+                self.apply_cmd(command, ui);
+            }
         } else if window == charts_window() {
             self.charts_seen = true;
             charts_ui::show(ui, &mut self.charts, 0.0);
@@ -2980,6 +3037,8 @@ impl Bench {
             ("Layout Demo".to_string(), "layout".to_string())
         } else if window == images_window() {
             ("Images".to_string(), "images".to_string())
+        } else if window == terminal_window() {
+            ("Terminal".to_string(), "terminal".to_string())
         } else if window == charts_window() {
             ("Charts".to_string(), "charts".to_string())
         } else if window == files_window() {

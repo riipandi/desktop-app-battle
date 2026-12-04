@@ -39,6 +39,9 @@ pub enum Scenario {
     FileWatch,
     ChartStream,
     ChartInteract,
+    TermFlood,
+    TermEcho,
+    TermResize,
 }
 
 impl Scenario {
@@ -76,6 +79,9 @@ impl Scenario {
             "file-watch" => Scenario::FileWatch,
             "chart-stream" => Scenario::ChartStream,
             "chart-interact" => Scenario::ChartInteract,
+            "term-flood" => Scenario::TermFlood,
+            "term-echo" => Scenario::TermEcho,
+            "term-resize" => Scenario::TermResize,
             _ => return None,
         })
     }
@@ -114,6 +120,9 @@ impl Scenario {
             Scenario::FileWatch => "file-watch",
             Scenario::ChartStream => "chart-stream",
             Scenario::ChartInteract => "chart-interact",
+            Scenario::TermFlood => "term-flood",
+            Scenario::TermEcho => "term-echo",
+            Scenario::TermResize => "term-resize",
         }
     }
 }
@@ -138,6 +147,7 @@ pub enum State {
     FilesCsv,
     FilesMd,
     Charts,
+    Terminal,
 }
 
 impl State {
@@ -160,6 +170,7 @@ impl State {
             "files-csv" => State::FilesCsv,
             "files-md" => State::FilesMd,
             "charts" => State::Charts,
+            "terminal" => State::Terminal,
             _ => return None,
         })
     }
@@ -421,6 +432,9 @@ mod tests {
             "file-watch",
             "chart-stream",
             "chart-interact",
+            "term-flood",
+            "term-echo",
+            "term-resize",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }
