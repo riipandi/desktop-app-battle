@@ -955,6 +955,11 @@ impl Bench {
     pub fn apply_links(&mut self, lines: Vec<String>, main_open: bool, outcome: &mut Outcome) {
         for line in lines {
             self.show_main(main_open, outcome);
+            // A file the system asked this app to open (Finder, `open -a`, the Dock icon).
+            if let Some(path) = line.strip_prefix("file ") {
+                self.open_file_event(std::path::PathBuf::from(path));
+                continue;
+            }
             let Some(link) = line.strip_prefix("open ").and_then(instance::parse_link) else {
                 continue;
             };
@@ -968,7 +973,24 @@ impl Bench {
                 }
                 Link::Route(route) => self.navigate(route),
             }
+            println!(
+                "LINK_OPENED={} ROUTE={}",
+                line.trim_start_matches("open "),
+                self.router.current().path()
+            );
+            crate::flush_stdout();
         }
+    }
+
+    /// Shows a CSV or Markdown file in the Files route.
+    fn open_file_event(&mut self, path: std::path::PathBuf) {
+        println!("FILE_OPENED={}", path.display());
+        crate::flush_stdout();
+        if let Some(waker) = self.waker.clone() {
+            self.files.set_waker(waker);
+        }
+        self.navigate(Route::Files);
+        self.files.open(path);
     }
 
     fn hide_main(&mut self, main_open: bool, outcome: &mut Outcome) {

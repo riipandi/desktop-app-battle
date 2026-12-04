@@ -4,8 +4,9 @@
 //! tells it to come forward (and which `battle://` link to open, if any) and exits. The same
 //! `battle://row/<id>` and `battle://route/<path>` links also arrive from the system as an Apple
 //! event (`kInternetEventClass`/`kAEGetURL`) once the app is a bundle that declares the scheme
-//! (`CFBundleURLTypes`, done at the packaging stage): `links::install` registers the handler; it
-//! has not been exercised without a bundle. cpui has neither feature.
+//! (`CFBundleURLTypes`, done at the packaging stage): `links::install` registers the handler;
+//! checked from a packaged bundle with `open -a` (docs/research/cpui.md). Files opened with the
+//! app arrive as `odoc` events and are queued as `file <path>`. cpui has none of these features.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};

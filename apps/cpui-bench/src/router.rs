@@ -43,7 +43,6 @@ impl Route {
         })
     }
 
-    #[cfg(test)]
     pub fn path(self) -> String {
         match self {
             Route::Home => "/".into(),
