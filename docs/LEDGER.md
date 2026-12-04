@@ -21,7 +21,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 1b  | Data grid (sortable, resizable columns)         | todo           | todo                  | todo           |
 | 2   | Child windows (frameless, vibrancy), live theme | partial KI-020 | done                  | done           |
 | 3a  | Tray with template icons                        | done           | done                  | done           |
-| 3b  | Dynamic tray icon (animation, title, tooltip)   | todo           | todo                  | done           |
+| 3b  | Dynamic tray icon (animation, title, tooltip)   | todo           | done                  | done           |
 | 3c  | Tray-only mode (hidden from Dock and Cmd+Tab)   | partial KI-045 | done                  | partial KI-044 |
 | 3d  | Application menu and context menu               | partial KI-019 | partial KI-011 KI-012 | partial KI-013 |
 | 3e  | Keyboard shortcuts and global hotkey            | done           | done                  | done           |

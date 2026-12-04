@@ -6,6 +6,7 @@ use std::sync::mpsc::Sender;
 use cpui::Waker;
 
 use crate::cmd::Cmd;
+use crate::tray_anim::{Image, Look};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -15,11 +16,13 @@ pub struct Tray {
     hide: MenuItem,
     open_child: MenuItem,
     hide_dock: CheckMenuItem,
-    busy: std::cell::Cell<bool>,
+    /// The eight animation frames, decoded on first use.
+    frames: std::cell::OnceCell<Vec<Icon>>,
 }
 
 // macOS: template images (alpha only), 36 px drawn at 18 pt, tinted by the system. Elsewhere the
-// colour PNGs; `tray.ico` is not used because `tray-icon` takes decoded RGBA here.
+// colour PNGs; `tray.ico` is not used because `tray-icon` takes decoded RGBA here. The eight
+// animation frames come from `assets/tray/*/anim`.
 #[cfg(target_os = "macos")]
 static IDLE_PNG: &[u8] = include_bytes!("../../../assets/tray/macos/trayTemplate@2x.png");
 #[cfg(target_os = "macos")]
@@ -29,11 +32,39 @@ static IDLE_PNG: &[u8] = include_bytes!("../../../assets/tray/color/tray-32.png"
 #[cfg(not(target_os = "macos"))]
 static BUSY_PNG: &[u8] = include_bytes!("../../../assets/tray/color/tray-busy-32.png");
 
+#[cfg(target_os = "macos")]
+static ANIM_PNG: [&[u8]; 8] = [
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim0Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim1Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim2Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim3Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim4Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim5Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim6Template@2x.png"),
+    include_bytes!("../../../assets/tray/macos/anim/trayAnim7Template@2x.png"),
+];
+#[cfg(not(target_os = "macos"))]
+static ANIM_PNG: [&[u8]; 8] = [
+    include_bytes!("../../../assets/tray/color/anim/tray-anim0-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim1-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim2-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim3-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim4-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim5-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim6-32.png"),
+    include_bytes!("../../../assets/tray/color/anim/tray-anim7-32.png"),
+];
+
 /// Pixels per point of the embedded image: the macOS file is drawn at half its size.
 const SCALE: f64 = if cfg!(target_os = "macos") { 2.0 } else { 1.0 };
 
-fn icon(busy: bool) -> Result<Icon, String> {
-    let decoder = png::Decoder::new(std::io::Cursor::new(if busy { BUSY_PNG } else { IDLE_PNG }));
+fn icon(image: Image) -> Result<Icon, String> {
+    let bytes = match image {
+        Image::Idle => IDLE_PNG,
+        Image::Busy => BUSY_PNG,
+        Image::Frame(frame) => ANIM_PNG[frame % ANIM_PNG.len()],
+    };
+    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
     let mut buffer = vec![0; reader.output_buffer_size().ok_or("icon too large")?];
     let info = reader
@@ -91,7 +122,7 @@ impl Tray {
         let tray_icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_tooltip("cpui-bench: window visible")
-            .with_icon_templated(icon(false)?)
+            .with_icon_templated(icon(Image::Idle)?)
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Tray {
@@ -100,20 +131,23 @@ impl Tray {
             hide,
             open_child,
             hide_dock,
-            busy: std::cell::Cell::new(false),
+            frames: std::cell::OnceCell::new(),
         })
     }
 
     /// Dynamic update: menu items, tooltip and icon follow the window state.
-    pub fn set_window_state(&self, visible: bool, children_left: bool) {
+    /// `tooltip` is false while the work animation owns the tooltip.
+    pub fn set_window_state(&self, visible: bool, children_left: bool, tooltip: bool) {
         self.show.set_enabled(!visible);
         self.hide.set_enabled(visible);
         self.open_child.set_enabled(children_left);
-        let _ = self.icon.set_tooltip(Some(if visible {
-            "cpui-bench: window visible"
-        } else {
-            "cpui-bench: window hidden"
-        }));
+        if tooltip {
+            let _ = self.icon.set_tooltip(Some(if visible {
+                "cpui-bench: window visible"
+            } else {
+                "cpui-bench: window hidden"
+            }));
+        }
     }
 
     /// The "Hide from Dock" checkmark follows the app state.
@@ -123,14 +157,29 @@ impl Tray {
         }
     }
 
-    /// Dynamic icon update: the busy variant (status badge) while a write or fetch runs.
-    pub fn set_busy(&self, busy: bool) {
-        if self.busy.replace(busy) == busy {
-            return;
-        }
-        if let Ok(icon) = icon(busy) {
+    /// Dynamic update: icon image (always passed as a template on macOS, so the system keeps
+    /// tinting it), title text next to the icon (macOS) and tooltip. Returns whether the image
+    /// was replaced.
+    pub fn show(&self, look: &Look) -> bool {
+        let icon = match look.image {
+            Image::Frame(frame) => {
+                let frames = self
+                    .frames
+                    .get_or_init(|| (0..8).filter_map(|n| icon(Image::Frame(n)).ok()).collect());
+                frames.get(frame).cloned()
+            }
+            other => icon(other).ok(),
+        };
+        let replaced = icon.is_some();
+        if let Some(icon) = icon {
             let _ = self.icon.set_icon_templated(Some(icon));
         }
+        #[cfg(target_os = "macos")]
+        self.icon.set_title(look.title.as_deref());
+        if let Some(tooltip) = &look.tooltip {
+            let _ = self.icon.set_tooltip(Some(tooltip));
+        }
+        replaced
     }
 
     /// Screen rectangle of the status item, as `(x, y, width, height)` (evidence it exists).

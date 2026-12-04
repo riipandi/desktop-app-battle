@@ -243,6 +243,36 @@ Built in `apps/cpui-bench` (`src/about.rs`, `App::about_ui`), checked on the run
   `about_window_copies_version_info_and_closes` (clicks the buttons headlessly and reads
   `FrameOutput::clipboard` and `close_window`), `about_command_opens_one_window_...`.
 
+### Dynamic tray icon
+
+Built in `apps/cpui-bench` (`tray_anim.rs`, `tray.rs`, `work.rs`) on `tray-icon` 0.28.
+
+- **While work runs** (the 10,000-row insert, the `items.json` fetch, "Fetch 100"; the Files
+  window does not exist yet, so a file load has no hook): the eight frames of
+  `assets/tray/macos/anim` play at 10 fps through `TrayIcon::set_icon_templated`, so the template
+  flag is set again on every frame. The progress is the tray title (`42%`, `TrayIcon::set_title`,
+  macOS only) and the tooltip (`cpui-bench: working, 42%`). When the work ends the busy badge
+  stays for 2 s, then the idle icon returns and the tooltip goes back to the window state.
+  A screenshot of the menu bar mid-run shows the bars with `28%` next to them, tinted white by
+  the system (a lost template flag would draw them black on this dark bar), after an insert it
+  shows the badge at 1 s and the idle icon at 3.5 s.
+- **Progress is real**: the insert loop publishes rows written (`work::DB`), the fetch publishes
+  body bytes over `Content-Length` (`work::HTTP`), "Fetch 100" uses requests answered. Statics
+  keep the worker signatures unchanged.
+- **The state machine** (`Anim::step`) is pure and unit-tested; `Ticker` is a thread that blocks
+  until the animation starts, then calls `Waker::wake()` every 100 ms. This is the cpui-specific
+  cost: `App::update` only runs on a wake, `tray-icon` is not `Send` (the icon must be updated on
+  the main thread), and a wake makes cpui **redraw every window**. So the animation needs a timer
+  thread and each tick also repaints the windows, even though nothing in them changed.
+- **`--scenario=tray-anim`** (60 s by default, `--duration` overrides): a synthetic task with
+  linear progress. One run on this laptop: 577 image updates in 60 s (9.62 per second), CPU 7.2 %
+  of one core, RSS 121.6 MB at the start and +3.5 MB at the end (the growth includes decoding the
+  eight frames on first use; not checked for a leak over a longer run), 578 frames (the redraws
+  the ticks caused). `dropped_frames` is 0 by definition for passive scenarios. In a 12 s run the
+  update rate was 9.67 per second, so the tick drifts about 3 % slow (a `recv_timeout` of 100 ms
+  plus the update itself).
+- No flicker seen in the two screenshots; a leak or flicker over a long run was not measured.
+
 ## Packaging & distribution
 
 Verdict: **external tool, documented, no first-party bundler**.

@@ -200,8 +200,12 @@ fn fetch(
     generation: &AtomicU64,
     gen_id: u64,
     url: &str,
+    track: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     let mut response = agent.get(url).call().map_err(|error| error.to_string())?;
+    if track {
+        crate::work::HTTP.set_total(response.body().content_length().unwrap_or(0));
+    }
     let mut reader = response
         .body_mut()
         .with_config()
@@ -215,14 +219,20 @@ fn fetch(
         }
         match reader.read(&mut chunk).map_err(|error| error.to_string())? {
             0 => return Ok(Some(body)),
-            n => body.extend_from_slice(&chunk[..n]),
+            n => {
+                body.extend_from_slice(&chunk[..n]);
+                if track {
+                    crate::work::HTTP.add(n as u64);
+                }
+            }
         }
     }
 }
 
 fn run_items(agent: &ureq::Agent, generation: &AtomicU64, gen_id: u64, url: &str) -> Msg {
     let started = Instant::now();
-    let body = match fetch(agent, generation, gen_id, url) {
+    crate::work::HTTP.start(0);
+    let body = match fetch(agent, generation, gen_id, url, true) {
         Ok(Some(body)) => body,
         Ok(None) => {
             return Msg::Failed {
@@ -248,7 +258,7 @@ fn run_items(agent: &ureq::Agent, generation: &AtomicU64, gen_id: u64, url: &str
 }
 
 fn run_small(agent: &ureq::Agent, generation: &AtomicU64, gen_id: u64, url: &str) -> Msg {
-    match fetch(agent, generation, gen_id, url) {
+    match fetch(agent, generation, gen_id, url, false) {
         Ok(Some(body)) => Msg::Small {
             gen_id,
             ok: parse_one(&body).is_ok(),

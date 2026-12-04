@@ -17,6 +17,7 @@ pub enum Scenario {
     HttpConcurrent,
     HttpSlow,
     UpdateCheck,
+    TrayAnim,
 }
 
 impl Scenario {
@@ -32,6 +33,7 @@ impl Scenario {
             "http-concurrent" => Scenario::HttpConcurrent,
             "http-slow" => Scenario::HttpSlow,
             "update-check" => Scenario::UpdateCheck,
+            "tray-anim" => Scenario::TrayAnim,
             _ => return None,
         })
     }
@@ -48,6 +50,7 @@ impl Scenario {
             Scenario::HttpConcurrent => "http-concurrent",
             Scenario::HttpSlow => "http-slow",
             Scenario::UpdateCheck => "update-check",
+            Scenario::TrayAnim => "tray-anim",
         }
     }
 }
@@ -103,8 +106,10 @@ pub struct Config {
     /// Base64 minisign public key (the content of the `.pub` file, base64 encoded), as
     /// `cargo-packager-updater` expects it. Extra flag: the fixture key is generated per machine.
     pub update_pubkey: Option<String>,
-    /// Seconds that `idle` and `scroll` run.
+    /// Seconds that `idle`, `scroll` and `tray-anim` run.
     pub duration: f64,
+    /// `--duration` was given (`tray-anim` defaults to 60 s, the others to 10 s).
+    pub duration_given: bool,
     /// Create the tray icon (off in unit tests).
     pub tray: bool,
     /// Start hidden from the Dock and the app switcher (`--tray-only`).
@@ -126,6 +131,7 @@ impl Default for Config {
             update_url: None,
             update_pubkey: None,
             duration: 10.0,
+            duration_given: false,
             tray: true,
             tray_only: false,
         }
@@ -167,6 +173,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--update-url" => config.update_url = Some(need(value)?),
             "--update-pubkey" => config.update_pubkey = Some(need(value)?),
             "--duration" => {
+                config.duration_given = true;
                 let text = need(value)?;
                 config.duration = text
                     .parse::<f64>()
@@ -237,6 +244,7 @@ mod tests {
             "http-concurrent",
             "http-slow",
             "update-check",
+            "tray-anim",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

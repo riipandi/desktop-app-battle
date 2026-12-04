@@ -218,6 +218,7 @@ fn stream(
 /// Inserts `INSERT_ROWS` rows in one transaction, then counts the table.
 fn insert(connection: &mut Connection) -> rusqlite::Result<Msg> {
     let started = Instant::now();
+    crate::work::DB.start(INSERT_ROWS as u64);
     let transaction = connection.transaction()?;
     {
         let mut statement = transaction.prepare(
@@ -230,6 +231,9 @@ fn insert(connection: &mut Connection) -> rusqlite::Result<Msg> {
                 1.0 + (index % 9_990) as f64 / 100.0,
                 "2025-01-01 00:00:00",
             ])?;
+            if index % 100 == 99 {
+                crate::work::DB.set(index as u64 + 1);
+            }
         }
     }
     transaction.commit()?;

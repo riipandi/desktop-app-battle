@@ -14,7 +14,9 @@ mod metrics;
 mod platform;
 mod scenario;
 mod tray;
+mod tray_anim;
 mod update;
+mod work;
 
 #[cfg(test)]
 mod tests;

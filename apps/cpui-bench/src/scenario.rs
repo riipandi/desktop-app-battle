@@ -60,6 +60,7 @@ pub struct Run {
     window: Option<Window>,
     notes: Vec<String>,
     rss_before: Option<u64>,
+    updates_before: usize,
     finished: bool,
 }
 
@@ -80,6 +81,7 @@ impl Run {
             window: None,
             notes: Vec::new(),
             rss_before: None,
+            updates_before: 0,
             finished: false,
         }
     }
@@ -263,6 +265,19 @@ impl Bench {
         if needs_db && self.cfg.db.is_none() {
             fail("--scenario needs --db=<path>");
         }
+        if kind == Scenario::TrayAnim {
+            if !self.cfg.tray || self.tray_error.is_some() {
+                fail("--scenario=tray-anim needs the tray icon, which is not available");
+            }
+            // No frame drives this scenario: a timer wake-up starts the window after the settle
+            // time, and the tray ticker wakes the app every 100 ms from then on.
+            if let Some(waker) = self.waker.clone() {
+                std::thread::spawn(move || {
+                    std::thread::sleep(SETTLE);
+                    waker.wake();
+                });
+            }
+        }
         if kind == Scenario::UpdateCheck && self.cfg.update_url.is_none() {
             fail("--scenario=update-check needs --update-url=<url>");
         }
@@ -297,7 +312,15 @@ impl Bench {
     fn end_window(&mut self) {
         let refresh_ms = self.refresh_ms;
         self.frames.stop();
-        let frames = self.frames.stats(refresh_ms);
+        let mut frames = self.frames.stats(refresh_ms);
+        // These scenarios redraw only when woken: a gap between redraws is idleness, not a drop.
+        let passive = matches!(
+            self.scenario.as_ref().map(|run| run.kind),
+            Some(Scenario::Idle | Scenario::TrayAnim)
+        );
+        if passive {
+            frames.insert("dropped_frames".into(), json!(0));
+        }
         let cpu_now = metrics::cpu_seconds();
         let run = self.run();
         let Some(window) = run.window.as_mut().filter(|w| w.ended.is_none()) else {
@@ -341,13 +364,83 @@ impl Bench {
                 let run = self.run();
                 run.notes.push(
                     "cpui draws on demand: the only frames in the window are the ones the \
-                     5 s wake-up and other system events caused, not a steady rate"
+                     5 s wake-up and other system events caused, not a steady rate; \
+                     dropped_frames is 0 because gaps between redraws are idleness"
                         .into(),
                 );
                 let mut extra = Map::new();
                 extra.insert("duration_s".into(), json!(duration));
                 let rss_start = run.rss_before;
                 extra.insert("rss_at_window_start_bytes".into(), json!(rss_start));
+                self.finish(None, extra);
+            }
+            _ => {}
+        }
+    }
+
+    /// `tray-anim`, called from `update`: after the settle time a synthetic task runs for
+    /// `--duration` seconds (60 by default) with linear progress, and the tray animates it.
+    pub fn tray_anim_step(&mut self) {
+        let duration = if self.cfg.duration_given {
+            self.cfg.duration
+        } else {
+            60.0
+        };
+        let Some(run) = self.scenario.as_ref() else {
+            return;
+        };
+        if run.kind != Scenario::TrayAnim || run.finished {
+            return;
+        }
+        match run.stage {
+            0 if run.t0.elapsed() >= SETTLE - Duration::from_millis(50) => {
+                let rss = metrics::rss_bytes();
+                let updates = self.tray_icon_updates;
+                self.begin_window();
+                self.synthetic_work = true;
+                self.synthetic_pct = 0;
+                let run = self.run();
+                run.rss_before = rss;
+                run.updates_before = updates;
+                run.goto(1);
+            }
+            1 => {
+                let Some(started) = run.window.as_ref().map(|w| w.start) else {
+                    return;
+                };
+                let elapsed = started.elapsed().as_secs_f64();
+                self.synthetic_pct = (elapsed / duration * 100.0).min(100.0) as u8;
+                if elapsed < duration {
+                    return;
+                }
+                self.synthetic_work = false;
+                self.end_window();
+                let updates = self.tray_icon_updates - self.run().updates_before;
+                let rss_start = self.run().rss_before;
+                let rss_end = metrics::rss_bytes();
+                let mut extra = Map::new();
+                extra.insert("duration_s".into(), json!(duration));
+                extra.insert("animation_fps_target".into(), json!(crate::tray_anim::FPS));
+                extra.insert(
+                    "animation_fps".into(),
+                    json!(round2(updates as f64 / duration)),
+                );
+                extra.insert("tray_updates".into(), json!(updates));
+                extra.insert("rss_start_bytes".into(), json!(rss_start));
+                extra.insert(
+                    "rss_growth_bytes".into(),
+                    json!(match (rss_start, rss_end) {
+                        (Some(start), Some(end)) => Some(end as i64 - start as i64),
+                        _ => None,
+                    }),
+                );
+                self.run().notes.push(
+                    "synthetic task with linear progress; the scenario draws nothing itself, but \
+                     every tray tick wakes the app, and cpui redraws every window on a wake, so \
+                     the frame fields count those redraws and dropped_frames is 0 because the \
+                     gaps are idleness; tray_updates counts image replacements"
+                        .into(),
+                );
                 self.finish(None, extra);
             }
             _ => {}
@@ -365,7 +458,7 @@ impl Bench {
     /// Frame-driven scenarios, called from the main window's `ui`.
     pub fn scenario_step(&mut self, ui: &mut Ui<'_>) {
         let Some(run) = &self.scenario else { return };
-        if run.kind == Scenario::Idle || run.finished {
+        if matches!(run.kind, Scenario::Idle | Scenario::TrayAnim) || run.finished {
             return;
         }
         let (kind, stage) = (run.kind, run.stage);

@@ -21,6 +21,7 @@ use crate::metrics::{self, FrameRecorder};
 use crate::platform;
 use crate::scenario::Run;
 use crate::tray::Tray;
+use crate::tray_anim::{Anim, Ticker};
 use crate::update;
 
 pub const MAX_CHILDREN: u32 = 5;
@@ -229,6 +230,13 @@ pub struct Bench {
     pub update_visible: Option<Instant>,
 
     tray: Option<Tray>,
+    tray_anim: Anim,
+    ticker: Option<Ticker>,
+    /// Times the tray image was replaced (the `tray-anim` scenario counts these).
+    pub tray_icon_updates: usize,
+    /// The `tray-anim` scenario's stand-in for a long task, and its progress.
+    pub synthetic_work: bool,
+    pub synthetic_pct: u8,
     menu: Option<AppMenu>,
     hotkey: Option<Hotkey>,
     pub keymap: Keymap,
@@ -304,6 +312,11 @@ impl Bench {
             update_report: None,
             update_visible: None,
             tray: None,
+            tray_anim: Anim::default(),
+            ticker: None,
+            tray_icon_updates: 0,
+            synthetic_work: false,
+            synthetic_pct: 0,
             menu: None,
             hotkey: None,
             keymap,
@@ -378,6 +391,7 @@ impl Bench {
         self.announced.retain(|window| windows.contains(window));
         self.drain();
         self.idle_step();
+        self.tray_anim_step();
 
         let main_open = windows.contains(&Window::MAIN);
         let commands: Vec<Cmd> = self.cmd_rx.try_iter().collect();
@@ -403,10 +417,23 @@ impl Bench {
             self.apply_dock_policy();
         }
         let children_left = next_free_child(|window| windows.contains(&window)).is_some();
+        let busy = self.busy();
+        let percent = self.work_percent();
         if let Some(tray) = &self.tray {
-            tray.set_window_state(!self.hidden_by_tray, children_left);
+            if let Some(look) = self.tray_anim.step(Instant::now(), busy, percent)
+                && tray.show(&look)
+            {
+                self.tray_icon_updates += 1;
+            }
+            tray.set_window_state(
+                !self.hidden_by_tray,
+                children_left,
+                !self.tray_anim.active(),
+            );
             tray.set_dock_hidden(self.dock_hidden);
-            tray.set_busy(self.busy());
+            if let Some(ticker) = &mut self.ticker {
+                ticker.set(self.tray_anim.active());
+            }
         }
         if let Some(menu) = &self.menu {
             menu.sync(&MenuState {
@@ -475,7 +502,26 @@ impl Bench {
             .as_ref()
             .is_some_and(|track| track.applied.is_none() && self.http_error.is_none());
         let many = self.progress.total > 0 && self.progress.finished.is_none();
-        self.insert_busy() || fetching || many
+        self.insert_busy() || fetching || many || self.synthetic_work
+    }
+
+    /// Progress of the running work in percent, when it is known: rows written, bytes read,
+    /// requests answered, or the `tray-anim` scenario's linear stand-in.
+    fn work_percent(&self) -> Option<u8> {
+        if self.synthetic_work {
+            return Some(self.synthetic_pct);
+        }
+        if self.insert_busy() {
+            return crate::work::DB.percent();
+        }
+        if self.progress.total > 0 && self.progress.finished.is_none() {
+            let answered = self.progress.done + self.progress.failed;
+            return Some((answered * 100 / self.progress.total).min(100) as u8);
+        }
+        if self.busy() {
+            return crate::work::HTTP.percent();
+        }
+        None
     }
 
     /// Wakes the loop so `update` can refresh state that depends on a just-started action.
@@ -573,6 +619,7 @@ impl Bench {
         self.cmd_rx = receiver;
         match Tray::create(waker.clone(), commands.clone()) {
             Ok(tray) => {
+                self.ticker = Some(Ticker::spawn(waker.clone()));
                 if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
                     eprintln!("tray: status item screen rect {:?}", tray.screen_rect());
                 }
