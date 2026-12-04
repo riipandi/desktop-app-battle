@@ -91,6 +91,21 @@ pub fn first_rows(path: &Path, limit: usize) -> Result<Vec<Row>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// One row of `items` by id (the `/item/<id>` page when the row is not loaded).
+pub fn item_by_id(path: &Path, id: i64) -> Option<Row> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    conn.query_row(
+        "SELECT id, name, category, price, created_at FROM items WHERE id = ?1",
+        params![id],
+        map_row,
+    )
+    .ok()
+}
+
 /// Streams every row of `items` to `sink` in chunks (the first one small). `sink` returns
 /// false to stop early. Returns the number of rows read.
 pub fn stream_items(path: &Path, mut sink: impl FnMut(Vec<Row>) -> bool) -> Result<usize, String> {

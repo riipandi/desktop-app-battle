@@ -7,10 +7,13 @@ use rune::{
     Align, Color, ColorScheme, Cx, El, Family, FileDialogOptions, SystemMaterial, TextStyle, Tx,
     col, el, row, text, text_input,
 };
-use rune_kit::{Cell as GridCell, Kit, SortDir, Table, TableColumn, TableStyle};
+use rune_kit::{
+    Cell as GridCell, Kit, Sidebar, SidebarRow, SortDir, Table, TableColumn, TableStyle,
+};
 
 use crate::app::{CHILD_BAR_H, ErrorKind, MAX_CHILDREN, State, TITLEBAR_H, search_changed};
 use crate::db::Row;
+use crate::router::Route;
 use crate::theme::{Tokens, tokens};
 
 // ---- formatting (design.md "Formatting") --------------------------------------------------
@@ -210,12 +213,14 @@ fn grid(s: &State, dark: bool, z: f32) -> El {
     })
     .row(|s: &State, i, row| {
         let id = s.row(i).id;
-        row.on_secondary_press(move |s: &mut State, press, tx| {
-            if !s.table.is_selected(&id.to_string()) {
-                s.table.select(id.to_string());
-            }
-            s.row_context_menu(tx, id, press);
-        })
+        // Double click opens the item page (Return still opens the child window).
+        row.on_double_press_tx(move |s: &mut State, tx| s.navigate(Route::Item(id), tx))
+            .on_secondary_press(move |s: &mut State, press, tx| {
+                if !s.table.is_selected(&id.to_string()) {
+                    s.table.select(id.to_string());
+                }
+                s.row_context_menu(tx, id, press);
+            })
     })
     .on_sort(|s: &mut State, column, dir, _| s.start_sort(column, dir))
     .on_open(|s: &mut State, id, tx| s.open_row(id, tx))
@@ -524,6 +529,98 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(muted(t, z, framework_label())),
         );
     }
+    let body = row()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(sidebar(s, t, dark))
+        .child(el().w(1.0).h_full().fill(t.border))
+        .child(page(s, t, accent, z, dark));
+    root.child(body)
+        // A trackpad swipe arrives as horizontal scroll, a mouse back/forward button as a button.
+        .on_wheel(swipe_nav)
+        .on_button(|s: &mut State, button, tx| match button {
+            rune::PointerButton::Back => s.nav_back(tx),
+            rune::PointerButton::Forward => s.nav_forward(tx),
+            _ => false,
+        })
+}
+
+/// Horizontal trackpad scroll past `SWIPE_PX` navigates (right goes back, left forward). One
+/// navigation per gesture: the accumulator resets when the gesture ends.
+fn swipe_nav(s: &mut State, e: rune::WheelEvent, tx: &mut Tx) -> bool {
+    const SWIPE_PX: f32 = 120.0;
+    if !e.precise || e.dx.abs() <= e.dy.abs() * 2.0 {
+        return false;
+    }
+    s.swipe += e.dx;
+    if s.swipe.abs() < SWIPE_PX {
+        return false;
+    }
+    let back = s.swipe > 0.0;
+    s.swipe = 0.0;
+    if back {
+        s.nav_back(tx)
+    } else {
+        s.nav_forward(tx)
+    }
+}
+
+/// The 200 px sidebar: Rune-kit's `Sidebar` with one row per route.
+fn sidebar(s: &State, t: &Tokens, dark: bool) -> El {
+    let kit = Kit::neutral(dark);
+    let mut list = Sidebar::new()
+        .label("Sections")
+        .inset(8.0)
+        .header_padding(8.0, 4.0);
+    for route in Route::SIDEBAR {
+        list = list.child(
+            SidebarRow::new(route.title())
+                .selected(s.route().section() == route)
+                .on_select(move |s: &mut State, tx: &mut Tx| s.navigate(route, tx))
+                .build(&kit)
+                .key(format!("route{}", route.path())),
+        );
+    }
+    col()
+        .key("sidebar-pane")
+        .w(200.0)
+        .h_full()
+        .shrink()
+        .fill(t.surface)
+        .child(list.build(&kit))
+}
+
+/// The content of the current route.
+fn page(s: &State, t: &Tokens, accent: Color, z: f32, dark: bool) -> El {
+    match s.route() {
+        Route::Home => home_page(s, t, accent, z, dark),
+        Route::Data => data_page(s, t, accent, z),
+        Route::Files => placeholder(
+            t,
+            accent,
+            z,
+            "Files",
+            "No file open",
+            "Open a CSV or Markdown file to see it here.",
+        ),
+        Route::Editor => placeholder(
+            t,
+            accent,
+            z,
+            "Editor",
+            "No document open",
+            "The editor opens here.",
+        ),
+        Route::Settings => settings_page(s, t, accent, z),
+        Route::About => crate::about::view_embedded(s, t, accent, z),
+        Route::Item(id) => item_page(s, t, accent, z, id),
+    }
+}
+
+/// Home: the toolbar, the grid and the status bar.
+fn home_page(s: &State, t: &Tokens, accent: Color, z: f32, dark: bool) -> El {
+    let mut root = col().grow(1.0).min_w(0.0).min_h(0.0);
     root = root.child(toolbar(s, t, accent, z));
     if let Some(kind) = s.error {
         root = root.child(banner(s, t, accent, z, kind));
@@ -536,6 +633,212 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         grid(s, dark, z)
     };
     root.child(content).child(status_bar(s, t, accent, z))
+}
+
+fn page_frame(t: &Tokens, z: f32, name: &str) -> El {
+    col()
+        .key(format!("page-{}", name.to_lowercase()))
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .padding(t.space_lg)
+        .gap(t.space_md)
+        .child(title(t, z, name))
+}
+
+/// A page whose content arrives with a later item: its title, one line, and a disabled action.
+fn placeholder(t: &Tokens, accent: Color, z: f32, name: &str, head: &str, line: &str) -> El {
+    let action = action(t, accent, z, "placeholder-open", "Open…", false, |_, _| {});
+    page_frame(t, z, name).child(
+        col()
+            .grow(1.0)
+            .center()
+            .gap(t.space_sm)
+            .child(title(t, z, head))
+            .child(muted(t, z, line))
+            .child(action),
+    )
+}
+
+/// Data: SQLite and HTTP actions with their last results.
+fn data_page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
+    let group = |name: &str| {
+        col()
+            .gap(t.space_sm)
+            .child(label(t, z, name.to_string()).role("heading"))
+    };
+    let sqlite = group("SQLite")
+        .child(muted(
+            t,
+            z,
+            format!("{} rows loaded", fmt_count(s.source.len())),
+        ))
+        .child(
+            row()
+                .gap(t.space_sm)
+                .child(action(
+                    t,
+                    accent,
+                    z,
+                    "data-load",
+                    "Load from Database",
+                    !s.loading,
+                    |s, _| s.start_load(),
+                ))
+                .child(action(
+                    t,
+                    accent,
+                    z,
+                    "data-insert",
+                    "Insert 10,000 Rows",
+                    !s.writing,
+                    |s, _| s.start_insert(),
+                )),
+        );
+    let http = group("HTTP")
+        .child(muted(
+            t,
+            z,
+            if s.fetching {
+                format!("Fetching… {}/{}", s.http_done, crate::http::MANY)
+            } else {
+                "Fetch items.json or 100 small requests.".to_string()
+            },
+        ))
+        .child(
+            row()
+                .gap(t.space_sm)
+                .child(action(
+                    t,
+                    accent,
+                    z,
+                    "data-fetch",
+                    "Fetch from Server",
+                    !s.fetching,
+                    |s, _| s.start_fetch(None),
+                ))
+                .child(action(
+                    t,
+                    accent,
+                    z,
+                    "data-fetch-100",
+                    "Fetch 100 Requests",
+                    !s.fetching,
+                    |s, _| s.start_fetch_many(),
+                )),
+        );
+    page_frame(t, z, "Data")
+        .child(sqlite)
+        .child(http)
+        .child(el().grow(1.0))
+        .child(status_bar(s, t, accent, z))
+}
+
+/// Settings: a draft text size that only "Apply" commits. The page is rebuilt on every visit.
+fn settings_page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
+    let db = s
+        .db_path()
+        .map_or("None".into(), |p| p.display().to_string());
+    page_frame(t, z, "Settings")
+        .child(label(t, z, format!("Database: {db}")))
+        .child(label(
+            t,
+            z,
+            format!(
+                "Text size: {:.0}% (applied {:.0}%)",
+                s.settings_draft * 100.0,
+                z * 100.0
+            ),
+        ))
+        .child(
+            row()
+                .gap(t.space_sm)
+                .child(action(
+                    t,
+                    accent,
+                    z,
+                    "settings-smaller",
+                    "Smaller",
+                    true,
+                    |s, _| s.settings_draft = (s.settings_draft / 1.1).max(0.6),
+                ))
+                .child(action(
+                    t,
+                    accent,
+                    z,
+                    "settings-larger",
+                    "Larger",
+                    true,
+                    |s, _| s.settings_draft = (s.settings_draft * 1.1).min(2.0),
+                ))
+                .child(action(
+                    t,
+                    accent,
+                    z,
+                    "settings-apply",
+                    "Apply",
+                    (s.settings_draft - z).abs() > 1e-3,
+                    |s, _| s.zoom = s.settings_draft,
+                )),
+        )
+        .child(
+            row()
+                .gap(t.space_sm)
+                .child(action(
+                    t,
+                    accent,
+                    z,
+                    "settings-route-database",
+                    "Choose Database…",
+                    true,
+                    |s, tx| s.choose_database(tx),
+                ))
+                .child(action(
+                    t,
+                    accent,
+                    z,
+                    "settings-route-dark",
+                    "Toggle Dark Mode",
+                    true,
+                    |s, tx| s.toggle_dark(tx),
+                )),
+        )
+}
+
+/// `/item/<id>`: one row, with a Back button.
+fn item_page(s: &State, t: &Tokens, accent: Color, z: f32, id: i64) -> El {
+    let back = action(
+        t,
+        accent,
+        z,
+        "item-back",
+        "Back",
+        s.router.can_go_back(),
+        |s, tx| {
+            s.nav_back(tx);
+        },
+    );
+    let mut page = page_frame(t, z, &format!("Item {id}")).child(row().child(back));
+    match &s.item {
+        Some(r) => {
+            for (name, value) in [
+                ("ID", r.id.to_string()),
+                ("Name", r.name.clone()),
+                ("Category", r.category.clone()),
+                ("Price", r.price_text()),
+                ("Created", r.created_text()),
+            ] {
+                page = page.child(
+                    row()
+                        .gap(t.space_md)
+                        .child(muted(t, z, name.to_string()).w(90.0 * z).shrink())
+                        .child(label(t, z, value)),
+                );
+            }
+            page
+        }
+        None => page.child(muted(t, z, "Loading the item…")),
+    }
 }
 
 // ---- child and utility windows ------------------------------------------------------------

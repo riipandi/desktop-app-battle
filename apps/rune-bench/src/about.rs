@@ -65,6 +65,12 @@ pub fn action(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// Decodes the app icon for the About window and the About route.
+pub fn load_icon(s: &mut State) {
+    s.about_icon =
+        rune::image::png_rgba_bytes(ICON).map(|(w, h, rgba)| Pixels::from_rgba(w, h, rgba));
+}
+
 /// Opens the About window, or focuses it when it is already open.
 pub fn open(s: &mut State, tx: &mut Tx) {
     if let Some(window) = &s.about {
@@ -72,8 +78,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
         return;
     }
     s.about_copied = false;
-    s.about_icon =
-        rune::image::png_rgba_bytes(ICON).map(|(w, h, rgba)| Pixels::from_rgba(w, h, rgba));
+    load_icon(s);
     let spec = SharedWindowSpec::new("about", TITLE, SIZE, view)
         .options(WindowOptions {
             resizable: false,
@@ -106,8 +111,23 @@ fn link(
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = tokens(dark_for(s, cx));
-    let accent = cx.accent();
-    let z = s.zoom;
+    body(s, t, cx.accent(), s.zoom)
+        .w_full()
+        .h_full()
+        .fill(t.background)
+        .padding(t.space_lg)
+}
+
+/// The About page of the main window (no window chrome, Esc and Cmd+W do not apply).
+pub fn view_embedded(s: &State, t: &Tokens, accent: rune::Color, z: f32) -> El {
+    body(s, t, accent, z)
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .padding(t.space_lg)
+}
+
+fn body(s: &State, t: &Tokens, accent: rune::Color, z: f32) -> El {
     let small = TextStyle::new(t.font_sm, 400.0);
     let rev = env!("BENCH_RUNE_REV");
     let mut icon = el().size(96.0, 96.0).radius(20.0);
@@ -146,10 +166,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         "Copy Version Info"
     };
     col()
-        .w_full()
-        .h_full()
-        .fill(t.background)
-        .padding(t.space_lg)
         .gap(t.space_sm)
         .items_center()
         .child(icon.key("about-icon").label("Battle Rune icon"))

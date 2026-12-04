@@ -15,6 +15,7 @@ use rune::{
 use crate::bench::{self, Run};
 use crate::db::{self, Row};
 use crate::keymap;
+use crate::router::{Route, Router};
 use crate::ui::sort_order;
 use crate::ui::{fmt_count, fmt_duration};
 use crate::{http, update};
@@ -38,6 +39,8 @@ pub struct Config {
     pub native_titlebar: bool,
     /// `--tray-only`: start as an accessory app (no Dock icon, not in Cmd+Tab).
     pub tray_only: bool,
+    /// `--route=<path>`: the route the main window starts on.
+    pub route: Route,
 }
 
 /// Height of the custom titlebar of the main window.
@@ -53,6 +56,7 @@ impl Default for Config {
             duration_s: 10.0,
             native_titlebar: false,
             tray_only: false,
+            route: Route::Home,
         }
     }
 }
@@ -145,6 +149,19 @@ pub struct State {
     pub about: Option<WindowHandle>,
     pub about_icon: Option<rune::Pixels>,
     pub about_copied: bool,
+    /// Where the main window is and where it came from.
+    pub router: Router,
+    /// Home's scroll offset (points) saved when leaving it, and the one still to restore.
+    pub home_scroll: f32,
+    pub home_restore: Option<f32>,
+    /// Horizontal scroll accumulated by the current trackpad gesture.
+    pub swipe: f32,
+    home_vp_top: f32,
+    /// Settings is rebuilt on every visit: the draft text size resets, `settings_builds` counts.
+    pub settings_draft: f32,
+    pub settings_builds: u32,
+    /// The row the `/item/<id>` page shows.
+    pub item: Option<Row>,
 }
 
 impl State {
@@ -153,11 +170,15 @@ impl State {
     pub fn new(cfg: Arc<Config>, handle: Option<AppHandle<State>>) -> State {
         let mut state = State::blank(cfg, handle);
         state.start_initial_load();
+        if let Route::Item(id) = state.route() {
+            state.load_item(id);
+        }
         state
     }
 
     fn blank(cfg: Arc<Config>, handle: Option<AppHandle<State>>) -> State {
         let hide_dock = cfg.tray_only;
+        let router = Router::new(cfg.route);
         State {
             cfg,
             handle,
@@ -203,6 +224,14 @@ impl State {
             about: None,
             about_icon: None,
             about_copied: false,
+            router,
+            home_scroll: 0.0,
+            home_restore: None,
+            swipe: 0.0,
+            home_vp_top: 0.0,
+            settings_draft: 1.0,
+            settings_builds: 0,
+            item: None,
         }
     }
 
@@ -250,6 +279,82 @@ impl State {
         self.order = None;
         self.version += 1;
         self.table.clear_selection();
+    }
+
+    // ---- routing ------------------------------------------------------------------------
+
+    pub fn route(&self) -> Route {
+        self.router.current()
+    }
+
+    /// A sidebar click, a double click on a row, or `--route`: go to `route`.
+    pub fn navigate(&mut self, route: Route, tx: &mut Tx) {
+        let from = self.route();
+        if self.router.go(route) {
+            self.route_changed(from, tx);
+        }
+    }
+
+    pub fn nav_back(&mut self, tx: &mut Tx) -> bool {
+        let from = self.route();
+        let moved = self.router.back().is_some();
+        if moved {
+            self.route_changed(from, tx);
+        }
+        moved
+    }
+
+    pub fn nav_forward(&mut self, tx: &mut Tx) -> bool {
+        let from = self.route();
+        let moved = self.router.forward().is_some();
+        if moved {
+            self.route_changed(from, tx);
+        }
+        moved
+    }
+
+    /// Per-route state: Home saves its scroll offset on the way out and restores it on the way
+    /// back (the search text lives in the titlebar and is never dropped); Settings starts over.
+    fn route_changed(&mut self, from: Route, tx: &mut Tx) {
+        if from == Route::Home {
+            // Both reads run before this handler's commit, while Home is still laid out.
+            tx.read_layout("viewport", |s: &mut State, r, _| {
+                s.home_vp_top = r.map_or(0.0, |r| r[1]);
+            });
+            tx.read_layout("rows", |s: &mut State, r, _| {
+                s.home_scroll = r.map_or(0.0, |r| (s.home_vp_top - r[1]).max(0.0));
+            });
+        }
+        match self.route() {
+            Route::Home => self.home_restore = Some(self.home_scroll).filter(|y| *y > 0.0),
+            Route::Settings => {
+                self.settings_draft = self.zoom;
+                self.settings_builds += 1;
+            }
+            Route::About => crate::about::load_icon(self),
+            Route::Item(id) => self.load_item(id),
+            _ => {}
+        }
+    }
+
+    /// The row of `/item/<id>`: from the loaded rows, else one query on a task thread.
+    fn load_item(&mut self, id: i64) {
+        self.item = self.row_by_id(id);
+        if self.item.is_some() {
+            return;
+        }
+        let (Some(path), Some(handle)) = (self.db_path(), self.handle.clone()) else {
+            return;
+        };
+        let _ = rune::task::spawn("db-item", move || {
+            let row = db::item_by_id(&path, id);
+            handle.update(move |s, tx| {
+                tx.instant();
+                if s.route() == Route::Item(id) {
+                    s.item = row;
+                }
+            });
+        });
     }
 
     // ---- sorting ------------------------------------------------------------------------
@@ -926,7 +1031,13 @@ impl State {
             return true;
         }
         let hit = |action: &str| keymap::keybind(action).is_some_and(|k| k.matches(ev));
-        if hit("copy_row") {
+        if hit("nav_back") {
+            return self.nav_back(tx);
+        }
+        if hit("nav_forward") {
+            return self.nav_forward(tx);
+        }
+        if hit("copy_row") && self.route() == Route::Home {
             let Some(row) = self.selected_row() else {
                 return false;
             };
@@ -1148,6 +1259,11 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     s.sync_menu();
     crate::tray::set_menu_state(s.hide_dock, s.main_shown);
     crate::tray::tick(s.writing || s.fetching || s.tray_forced, s.progress, tx);
+    if let Some(y) = s.home_restore.take()
+        && s.route() == Route::Home
+    {
+        tx.scroll_to_y("list", y);
+    }
     let mut changed = s.take_answer();
     changed |= bench::state_step(s, tx);
     changed |= bench::step(s, tx);

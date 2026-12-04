@@ -939,6 +939,45 @@ Screenshots checked light and dark (`screencapture -o -x -l`, not committed): ma
 with the database banner, child window. Differences caused by the framework are in KNOWN_ISSUES
 (KI-061 to KI-065); the About and Fonts windows were reviewed earlier.
 
+## Screen and page routing
+
+Verdict: **no router in Rune; hand-built** (`router.rs` 140 lines with tests, sidebar and pages in
+`ui.rs` about 220 lines, navigation in `app.rs` about 90 lines). Verified by unit and headless UI
+tests and by the `routes` scenario; a physical swipe, mouse button and Cmd+[ press were not made
+(KI-069).
+
+- Model: `Route` enum (Home, Data, Files, Editor, Settings, About, `Item(id)`) with `parse` and
+  `path`, and `Router` (history `Vec` plus index; a new visit drops forward entries), the same
+  semantics as the other two apps. `--route=<path>` sets the start route (unknown path: exit 2).
+- Sidebar: the 200 px column uses Rune-kit's `Sidebar` and `SidebarRow` (`rune-kit/src/shell/
+  sidebar.rs`), one row per route, `Kit::neutral(dark)` colors (the kit does not take the app's
+  tokens, so selection and hover colors are the kit's). Files and Editor are placeholders with a
+  disabled action until items 16 and 3 give them content.
+- Back and forward: `cmd+[` and `cmd+]` are `nav_back` and `nav_forward` in the keymap (rebindable
+  with `--keymap`), handled by the main window's `on_key` after a focused field passes the key up.
+  Rune has no swipe-gesture event for the page: the root `El::on_wheel` accumulates horizontal
+  precise scroll (120 px, only when `|dx| > 2|dy|`) and `El::on_button` takes the mouse Back and
+  Forward buttons (`input/canvas_input.rs`). Rune's `on_edge_drag` is touch-only ("a mouse never
+  starts an edge drag").
+- Per-route state: the search text lives in the titlebar's `TextEdit` in `State`, so Home keeps it.
+  The grid's scroll offset is not readable from outside `Table` (its viewport is internal), so
+  leaving Home runs two `Tx::read_layout` reads (`viewport` and `rows`, key paths resolve by plain
+  key) before the commit and stores `viewport.y - rows.y`; entering Home sets `home_restore`, and
+  `poll` calls `Tx::scroll_to_y("list", y)` once the grid is mounted again (test: the saved offset
+  is above 100 px after a wheel scroll, the restore request is consumed, text and applied query
+  survive). Settings resets its draft text size on every entry and counts builds (test). About
+  reuses the About window's body. `/item/<id>` is built from the loaded row, else one query on a
+  task thread (`db::item_by_id`); a double click on a grid row opens it, Return still opens the
+  child window.
+- `routes` scenario: one pass visits Data, Files, Editor, Settings, About, `/item/1`, Home; 100
+  passes. Each navigation calls `State::navigate` (what a sidebar click calls) and ends at the
+  presented timestamp of the first frame drawn after it. It is event driven (no heartbeat, so
+  `frame_ms_*` are null, KI-004). Sample single runs on the dev machine (60 Hz): cold 30 to 49 ms,
+  warm p50 32.5 ms, p95 40.6 ms, RSS 118.3 MB to 130.8 MB over 700 navigations (growth 12.5 MB,
+  not yet checked against a longer run). These are not benchmark results.
+- Side effect: next to the sidebar the Home content is 823 px wide at 1024, so the toolbar wraps
+  onto a second row.
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1068,3 +1107,25 @@ history; the other agents were compiling at the same time on this machine.
     panels (KI-020), an app-menu name that is not the process name (KI-061).
   - AI-assistant fit: 0 invented APIs; 2 self-inflicted edit bugs (above); 1 wrong assumption
     (that `Tx::open_file` returns a path synchronously: it takes a callback).
+- **Routing (batch B, item 15).**
+  - Looking for a router (about 5 min): none in `rune` or `rune-kit`; `Sidebar` and `SidebarRow`
+    exist in `rune-kit/src/shell`. Found by listing the crate, not from the README.
+  - Scroll restore (about 25 min): the grid's viewport is internal and `El::on_scroll_offset`
+    cannot be attached to it. `Tx::read_layout` ("after its viewports' scrolling") on `viewport`
+    and `rows` gave the offset; the key paths worked on the first try in a headless test.
+  - Build (about 1 h in total): the app compiled on the first `cargo check`; the first
+    `cargo test` passed all 28. Two things only a screenshot showed: `--route=/item/3` never
+    loaded the row (the load ran on navigation, not at start), and a button in a column
+    stretched to the full width (wrap it in a `row()`).
+  - A failed first `bench-scenario.sh rune routes` run (status 1, empty stderr) did not repeat
+    in a second run or by hand; cause unknown.
+  - AI-assistant fit: 0 invented APIs; all calls were read from source first.
+
+## Next steps
+
+Batch B stopped after routing (time limit). Resume at item 2 (Themes): `theme.rs` returns
+`&'static Tokens` for light and dark only; `--theme-file` needs tokens that can be replaced at
+runtime (a lock or an `Arc` in `State`), a View > Theme radio group in `menu_items`, `Cx::accent`
+and `Cx::system_increased_contrast` for the system settings, and a file watcher (`notify`).
+Items 3 to 8 are untouched; `rune-kit` already ships `CodeEditor` (with 80 lexers behind its
+`syntax` feature), `TextArea`, `Markdown`, `LineChart` and `BarChart` to check before hand-building.

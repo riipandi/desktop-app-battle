@@ -8,6 +8,7 @@ mod db;
 mod http;
 mod keymap;
 mod platform;
+mod router;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -89,6 +90,11 @@ fn parse_cli() -> Result<Cli, String> {
                     other => return Err(format!("--theme needs light or dark (got '{other}')")),
                 });
             }
+            "--route" => {
+                let path = need(value)?;
+                cli.config.route = router::Route::parse(&path)
+                    .ok_or_else(|| format!("unknown route '{path}' (/, /data, /files, /editor, /settings, /about, /item/<id>)"))?;
+            }
             "--dev-open-windows" => cli.dev_open_windows = true,
             "--native-titlebar" => cli.config.native_titlebar = true,
             "--tray-only" => cli.config.tray_only = true,
@@ -97,7 +103,7 @@ fn parse_cli() -> Result<Cli, String> {
                 cli.scenario = Some(Scenario::parse(&name).ok_or_else(|| {
                     format!(
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
-                         db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim)"
+                         db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes)"
                     )
                 })?);
             }

@@ -27,6 +27,7 @@ use rune::{FrameEncoded, FrameOutcome, FramePresented, Key, KeyEvent, Mods, Tx};
 use serde_json::{Map, Value, json};
 
 use crate::app::{MAX_CHILDREN, ROW_H, State};
+use crate::router::Route;
 use crate::update;
 
 /// Version of `docs/scenario-schema.md` this output follows.
@@ -47,10 +48,11 @@ pub enum Scenario {
     TableSort,
     TableResize,
     TrayAnim,
+    Routes,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 13] = [
+    pub const ALL: [Scenario; 14] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -64,6 +66,7 @@ impl Scenario {
         Scenario::TableSort,
         Scenario::TableResize,
         Scenario::TrayAnim,
+        Scenario::Routes,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -85,6 +88,7 @@ impl Scenario {
             Scenario::TableSort => "table-sort",
             Scenario::TableResize => "table-resize",
             Scenario::TrayAnim => "tray-anim",
+            Scenario::Routes => "routes",
         }
     }
 
@@ -93,7 +97,7 @@ impl Scenario {
     fn event_driven(self) -> bool {
         matches!(
             self,
-            Scenario::Idle | Scenario::DbSearch | Scenario::TrayAnim
+            Scenario::Idle | Scenario::DbSearch | Scenario::TrayAnim | Scenario::Routes
         )
     }
 
@@ -149,6 +153,12 @@ impl Scenario {
                  drew on the 10 Hz wake-ups, not display frames); each tick swaps the icon and \
                  sets the title and tooltip, tray_updates counts the icon swaps; progress sweeps \
                  0-100% every 6 s"
+            }
+            Scenario::Routes => {
+                "event driven, no heartbeat, so frame_ms_* are null: each navigation runs \
+                 State::navigate (what a sidebar click runs) and ends at the presented timestamp \
+                 of the first frame drawn after it; the next one starts when that frame was \
+                 presented; Home restores its scroll one frame later (not timed)"
             }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
@@ -490,6 +500,13 @@ pub struct Run {
     pub update: Option<update::Outcome>,
     pub update_finished: Option<Instant>,
     pub error: Option<String>,
+    // routes
+    nav: usize,
+    nav_started: Option<Instant>,
+    cold_ms: Vec<f64>,
+    warm_ms: Vec<f64>,
+    /// The scenario changed state in this step: ask for a frame.
+    dirty: bool,
 }
 
 const QUERY: &str = "alpha-00";
@@ -544,6 +561,11 @@ impl Run {
             update: None,
             update_finished: None,
             error: None,
+            nav: 0,
+            nav_started: None,
+            cold_ms: Vec::new(),
+            warm_ms: Vec::new(),
+            dirty: false,
         }
     }
 }
@@ -611,6 +633,7 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
             s.start_load();
         }
         Scenario::TableResize => rec_start(true),
+        Scenario::Routes => rec_start(false),
         Scenario::TrayAnim => {
             rec_start(false);
             run.tray_updates_start =
@@ -638,8 +661,9 @@ pub fn step(s: &mut State, tx: &mut Tx) -> bool {
         s.beat += 1;
         tx.wake_after(Duration::ZERO);
     }
+    let forced = std::mem::take(&mut run.dirty);
     s.bench = Some(run);
-    !quiet
+    !quiet || forced
 }
 
 /// A recorded and stopped window with no frames (used by the schema test).
@@ -742,6 +766,7 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             false
         }
         Scenario::Multiwindow => multiwindow_step(s, tx, run),
+        Scenario::Routes => routes_step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
             let t = run.started.elapsed().as_secs_f32().min(1.0);
@@ -859,6 +884,72 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             false
         }
     }
+}
+
+/// Routes of one pass, in order (the start route, Home, is the last stop of the pass).
+const ROUTE_PASS: [Route; 7] = [
+    Route::Data,
+    Route::Files,
+    Route::Editor,
+    Route::Settings,
+    Route::About,
+    Route::Item(1),
+    Route::Home,
+];
+const ROUTE_PASSES: usize = 100;
+
+/// routes: 100 passes over the routes; each navigation is timed from the call to the presented
+/// frame, and the next starts after that frame. Pass 1 is cold (Home, the start route, is not
+/// timed there); passes 2 to 100 are warm.
+fn routes_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
+    if let Some(started) = run.nav_started {
+        let Some(at) = run.first_visible.take() else {
+            return false;
+        };
+        let took = ms(at.saturating_duration_since(started));
+        let (pass, stop) = (run.nav / ROUTE_PASS.len(), run.nav % ROUTE_PASS.len());
+        if pass > 0 {
+            run.warm_ms.push(took);
+        } else if stop < ROUTE_PASS.len() - 1 {
+            run.cold_ms.push(took);
+        }
+        run.nav += 1;
+        run.nav_started = None;
+    }
+    if run.nav >= ROUTE_PASS.len() * ROUTE_PASSES {
+        let mut f = rec_stop();
+        let warm = std::mem::take(&mut run.warm_ms);
+        let cold = std::mem::take(&mut run.cold_ms);
+        let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
+        f.insert("routes".into(), json!(ROUTE_PASS.len()));
+        f.insert("passes".into(), json!(ROUTE_PASSES));
+        f.insert("cold_visible_ms_max".into(), json!(round2(max(&cold))));
+        f.insert("cold_visible_ms_each".into(), json!(cold));
+        f.insert(
+            "warm_visible_ms_p50".into(),
+            json!(round2(percentile(&warm, 50.0))),
+        );
+        f.insert(
+            "warm_visible_ms_p95".into(),
+            json!(round2(percentile(&warm, 95.0))),
+        );
+        f.insert("warm_visible_ms_max".into(), json!(round2(max(&warm))));
+        let after = rss_bytes();
+        f.insert("rss_start_bytes".into(), json!(run.rss_before));
+        f.insert("rss_after_bytes".into(), json!(after));
+        f.insert(
+            "rss_growth_bytes".into(),
+            json!(after.zip(run.rss_before).map(|(a, b)| a as i64 - b as i64)),
+        );
+        emit(run.scenario, f, tx);
+        return true;
+    }
+    reset_mark();
+    mark_rows_landed();
+    run.nav_started = Some(Instant::now());
+    s.navigate(ROUTE_PASS[run.nav % ROUTE_PASS.len()], tx);
+    run.dirty = true;
+    false
 }
 
 /// multiwindow: open the children one after another, each timed from its request to its first

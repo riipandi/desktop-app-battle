@@ -455,3 +455,81 @@ fn about_version_info_names_the_framework_revision() {
     assert_eq!(rev.len(), 40, "full pinned rev from Cargo.toml: {rev}");
     assert!(info.contains(rev));
 }
+
+// ---- routing -----------------------------------------------------------------------------
+
+use crate::router::Route;
+
+fn route_of(rt: &Runtime<State>) -> Route {
+    rt.state.route()
+}
+
+#[test]
+fn sidebar_click_navigates_and_back_forward_keys_walk_the_history() {
+    let mut rt = headless(Some(temp_db("routes")));
+    assert_eq!(route_of(&rt), Route::Home);
+    click(&mut rt, "route/data");
+    assert_eq!(route_of(&rt), Route::Data);
+    click(&mut rt, "route/about");
+    assert_eq!(route_of(&rt), Route::About);
+    press(&mut rt, Key::Text("[".into()), cmd());
+    assert_eq!(route_of(&rt), Route::Data, "Cmd+[ goes back");
+    press(&mut rt, Key::Text("]".into()), cmd());
+    assert_eq!(route_of(&rt), Route::About, "Cmd+] goes forward");
+}
+
+#[test]
+fn home_keeps_the_search_text_and_the_scroll_position() {
+    let mut rt = headless(Some(temp_db("home")));
+    click(&mut rt, "search");
+    for c in "alpha".chars() {
+        rt.key(KeyEvent {
+            key: Key::Text(c.to_string()),
+            mods: Mods::default(),
+        });
+        rt.frame(DT);
+    }
+    wait_for(&mut rt, "search result", |s| s.applied_query == "alpha");
+    let (x, y) = rt.find("10").expect("a row is built");
+    rt.wheel(x, y, -3000.0);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    click(&mut rt, "route/settings");
+    assert!(rt.state.home_scroll > 100.0, "scroll saved on the way out");
+    click(&mut rt, "route/");
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.query.text, "alpha");
+    assert_eq!(rt.state.applied_query, "alpha");
+    assert!(rt.state.home_restore.is_none(), "scroll restored");
+}
+
+#[test]
+fn settings_is_rebuilt_on_every_visit() {
+    let mut rt = headless(Some(temp_db("settings")));
+    click(&mut rt, "route/settings");
+    assert_eq!(rt.state.settings_builds, 1);
+    click(&mut rt, "settings-larger");
+    assert!(rt.state.settings_draft > 1.05, "the draft changed");
+    click(&mut rt, "route/about");
+    click(&mut rt, "route/settings");
+    assert_eq!(rt.state.settings_builds, 2);
+    assert_eq!(rt.state.settings_draft, 1.0, "an unapplied choice is gone");
+}
+
+#[test]
+fn item_route_shows_the_row_and_double_click_opens_it() {
+    let mut rt = headless(Some(temp_db("item")));
+    let (x, y) = rt.find("3").expect("row 3 is built");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(route_of(&rt), Route::Item(3));
+    assert_eq!(rt.state.item.as_ref().map(|r| r.id), Some(3));
+    assert!(rt.find("item-back").is_some());
+}
