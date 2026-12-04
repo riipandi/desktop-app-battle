@@ -109,8 +109,8 @@ icon: ## Rebuild app icon, tray icons, and DMG backgrounds in assets/
 bundles: ## Package .app and .dmg per app into dist/ (APP=...; SKIP_BUILD=1 reuses binaries)
 	@$(_check_app)scripts/package-macos.sh $(if $(filter 1,$(SKIP_BUILD)),--skip-build) $(APPS)
 
-update-e2e: ## Real update flow (package 0.1.0 + signed 0.2.0, install, relaunch) in results/tmp/update-e2e (APP=...)
-	@$(_check_app)for k in $(APPS); do scripts/update-e2e.sh $$k; done
+update-e2e: ## Real update flow (0.1.0 -> signed 0.2.0, install, relaunch) in results/tmp/update-e2e (APP=...; SKIP_BUILD=1 reuses binaries)
+	@$(_check_app)for k in $(APPS); do scripts/update-e2e.sh $(if $(filter 1,$(SKIP_BUILD)),,--build) $$k; done
 
 # ─── Benchmarks ─────────────────────────────────────────────────────────────
 # Run on AC power with other heavy apps closed. Never run in parallel with builds.
