@@ -118,6 +118,10 @@ pub struct State {
     pub hide_dock: bool,
     /// The checkmark the tray menu was last drawn with.
     pub tray_hide_dock: bool,
+    /// The open About window (one at a time) and its decoded icon.
+    pub about: Option<WindowHandle>,
+    pub about_icon: Option<rune::Pixels>,
+    pub about_copied: bool,
 }
 
 pub fn synthetic_rows() -> Vec<Row> {
@@ -171,6 +175,9 @@ impl State {
             tray_busy: false,
             hide_dock,
             tray_hide_dock: hide_dock,
+            about: None,
+            about_icon: None,
+            about_copied: false,
         }
     }
 
@@ -829,6 +836,18 @@ impl State {
     }
 }
 
+/// "About Battle Rune": replaces the standard About item in the macOS app menu (Opt+click opens
+/// the standard panel instead); in Help elsewhere.
+fn about_item() -> MenuItem<State> {
+    if cfg!(target_os = "macos") {
+        MenuItem::about(crate::about::TITLE, crate::about::action)
+    } else {
+        MenuItem::with_action(crate::about::TITLE, crate::about::action)
+            .id("about")
+            .menu("Help")
+    }
+}
+
 fn menu_action(title: &str, action: &'static str) -> MenuItem<State> {
     let mut item = MenuItem::with_action(title, move |s: &mut State, tx: &mut Tx| {
         s.run_action(action, tx)
@@ -852,6 +871,7 @@ pub fn menu_items(
     let mac = cfg!(target_os = "macos");
     let app_menu = |item: MenuItem<State>, other: &str| if mac { item } else { item.menu(other) };
     let mut items = vec![
+        about_item(),
         app_menu(
             menu_action("Check for Updates\u{2026}", "check_updates"),
             "Help",
@@ -889,7 +909,13 @@ pub fn menu_items(
             .id("recent")
             .menu("File"),
     );
-    items.push(menu_action("Close Window", "close_window").menu("File"));
+    // keys_first: Cmd+W goes to the key window first (a child or About window closes itself);
+    // the menu item alone would close the main window, whichever window is key.
+    items.push(
+        menu_action("Close Window", "close_window")
+            .keys_first()
+            .menu("File"),
+    );
     if !mac {
         items.push(
             MenuItem::with_action("Exit", |s: &mut State, tx: &mut Tx| {
@@ -926,7 +952,8 @@ pub fn menu_items(
 
 /// Escape closes the focused child window; the chord works everywhere.
 pub fn window_on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if keymap::keybind("close_child").is_some_and(|k| k.matches(ev)) {
+    let closes = |action: &str| keymap::keybind(action).is_some_and(|k| k.matches(ev));
+    if closes("close_child") || closes("close_window") {
         tx.close_window();
         return true;
     }
@@ -971,15 +998,15 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
 
 // ---- Views ------------------------------------------------------------------------------
 
-fn ui(z: f32) -> TextStyle {
+pub(crate) fn ui(z: f32) -> TextStyle {
     TextStyle::new(13.0 * z, 400.0)
 }
 
-fn label(t: &Theme, z: f32, content: impl Into<String>) -> El {
+pub(crate) fn label(t: &Theme, z: f32, content: impl Into<String>) -> El {
     text(content).font(ui(z)).color(t.text)
 }
 
-fn button(t: &Theme, z: f32, key: &'static str, caption: &str) -> El {
+pub(crate) fn button(t: &Theme, z: f32, key: &'static str, caption: &str) -> El {
     el().key(key)
         .role("button")
         .label(caption)
@@ -1212,7 +1239,7 @@ fn caption_button(t: &Theme, key: &'static str, glyph: &str, label_text: &str) -
         )
 }
 
-fn dark_for(s: &State, cx: &Cx<State>) -> bool {
+pub(crate) fn dark_for(s: &State, cx: &Cx<State>) -> bool {
     match s.scheme {
         ColorScheme::Dark => true,
         ColorScheme::Light => false,

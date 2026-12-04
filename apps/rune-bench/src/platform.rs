@@ -24,3 +24,49 @@ pub fn activate() {
 
 #[cfg(not(target_os = "macos"))]
 pub fn activate() {}
+
+/// macOS: whether Option is held right now (menu clicks do not pass their event to the action).
+#[cfg(target_os = "macos")]
+pub fn option_held() -> bool {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+    NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Option)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn option_held() -> bool {
+    false
+}
+
+/// macOS: the standard About panel (`orderFrontStandardAboutPanel:`), filled from the bundle's
+/// `Info.plist` (outside a bundle it shows only the process name). UI thread only.
+#[cfg(target_os = "macos")]
+pub fn standard_about_panel() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(mtm).orderFrontStandardAboutPanel(None);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn standard_about_panel() {}
+
+/// Brings an open window to the front and gives it keyboard focus. UI thread only.
+#[cfg(target_os = "macos")]
+pub fn focus(window: &rune::WindowHandle) {
+    use rune::raw_window_handle::RawWindowHandle;
+    let _ = window.with_raw_handle(|handle| {
+        if let RawWindowHandle::AppKit(h) = handle.as_raw() {
+            // SAFETY: the view pointer comes from a live window handle, used on the UI thread.
+            let view = unsafe { h.ns_view.cast::<objc2_app_kit::NSView>().as_ref() };
+            if let Some(w) = view.window() {
+                w.makeKeyAndOrderFront(None);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn focus(window: &rune::WindowHandle) {
+    window.raise();
+}

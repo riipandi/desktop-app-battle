@@ -1,6 +1,7 @@
 //! Rune benchmark app. Same behavior and CLI as the other `apps/*-bench` crates; see
 //! AGENTS.md ("Test app") and docs/research/rune.md ("Bench app implementation").
 
+mod about;
 mod app;
 mod bench;
 mod db;

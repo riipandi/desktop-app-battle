@@ -29,7 +29,7 @@ libc = "=0.2.191"
 # The NSWindow window number (WINDOW_ID=...) for the screenshot script, and activating the app
 # in tray-only mode.
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSView", "NSWindow", "NSResponder", "NSApplication"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSView", "NSWindow", "NSResponder", "NSApplication", "NSEvent"] }
 
 [profile.release]
 opt-level = 3

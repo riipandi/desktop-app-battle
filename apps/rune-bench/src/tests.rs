@@ -393,3 +393,12 @@ fn tray_only_flag_starts_hidden_from_dock() {
     assert!(!s.hide_dock);
     assert!(!State::new(Arc::default(), None).hide_dock);
 }
+
+#[test]
+fn about_version_info_names_the_framework_revision() {
+    let info = crate::about::version_info();
+    assert!(info.contains(env!("CARGO_PKG_VERSION")));
+    let rev = env!("BENCH_RUNE_REV");
+    assert_eq!(rev.len(), 40, "full pinned rev from Cargo.toml: {rev}");
+    assert!(info.contains(rev));
+}
