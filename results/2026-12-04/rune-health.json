@@ -1,0 +1,634 @@
+{
+  "key": "rune",
+  "repo": "anomalyco/rune",
+  "path_filter": null,
+  "collected_at": "2026-12-04T09:44:29Z",
+  "windows": {
+    "commits_since": "2026-06-04T09:43:03Z",
+    "releases_since": "2025-12-04T09:43:03Z",
+    "issues_since": "2026-09-05T09:43:03Z"
+  },
+  "scope_note": null,
+  "summary": {
+    "stars": 9450,
+    "license": "MIT",
+    "created_at": "2026-10-22T05:51:40Z",
+    "pushed_at": "2026-12-04T09:19:58Z",
+    "contributors_ge_10_commits_6m": 5,
+    "top_contributor_share_pct_6m": 48.2,
+    "releases_last_12m": 0,
+    "tags_last_12m": 0,
+    "crates_io_versions_last_12m": null,
+    "median_hours_to_first_response_90d": 3.4,
+    "issues_answered_pct": 89.8
+  },
+  "repository": {
+    "full_name": "anomalyco/rune",
+    "html_url": "https://github.com/anomalyco/rune",
+    "description": "Rune: Native UI framework",
+    "default_branch": "dev",
+    "archived": false,
+    "fork": false,
+    "stars": 9450,
+    "forks": 442,
+    "open_issues_and_prs": 41,
+    "license_spdx": "MIT",
+    "license_name": "MIT License",
+    "created_at": "2026-10-22T05:51:40Z",
+    "pushed_at": "2026-12-04T09:19:58Z"
+  },
+  "bus_factor": {
+    "since": "2026-06-04T09:43:03Z",
+    "path": null,
+    "truncated": false,
+    "commits_total": 4145,
+    "bot_commits_excluded": 125,
+    "contributors_total": 13,
+    "contributors_ge_10_commits": 5,
+    "top_contributor": "kitlangton",
+    "top_contributor_commits": 1997,
+    "top_contributor_share_pct": 48.2,
+    "top3_share_pct": 97.4,
+    "top_contributors": [
+      {
+        "author": "kitlangton",
+        "commits": 1997
+      },
+      {
+        "author": "Hona",
+        "commits": 1932
+      },
+      {
+        "author": "thdxr",
+        "commits": 108
+      },
+      {
+        "author": "kommander",
+        "commits": 67
+      },
+      {
+        "author": "jlongster",
+        "commits": 23
+      },
+      {
+        "author": "name:Kit Langton",
+        "commits": 5
+      },
+      {
+        "author": "rekram1-node",
+        "commits": 5
+      },
+      {
+        "author": "R44VC0RP",
+        "commits": 2
+      },
+      {
+        "author": "uncomplexity",
+        "commits": 2
+      },
+      {
+        "author": "ImBIOS",
+        "commits": 1
+      },
+      {
+        "author": "john-griffin",
+        "commits": 1
+      },
+      {
+        "author": "rifzankhan",
+        "commits": 1
+      },
+      {
+        "author": "salemsayed",
+        "commits": 1
+      }
+    ]
+  },
+  "releases": {
+    "since": "2025-12-04T09:43:03Z",
+    "releases_last_12m": 0,
+    "prereleases_last_12m": 0,
+    "latest_release": null,
+    "recent_tags": []
+  },
+  "tags": {
+    "since": "2025-12-04T09:43:03Z",
+    "tags_total": 0,
+    "tags_last_12m": 0,
+    "recent_tags": []
+  },
+  "crates_io": null,
+  "issue_response": {
+    "window_from": "2026-09-05T09:43:03Z",
+    "window_to": "2026-12-01T09:43:03Z",
+    "search_query": "repo:anomalyco/rune is:issue created:2026-09-05..2026-12-01",
+    "issues_in_window": 1082,
+    "sampled": 49,
+    "answered": 44,
+    "unanswered": 5,
+    "unanswered_but_closed": 5,
+    "answered_pct": 89.8,
+    "median_hours_to_first_response": 3.4,
+    "first_response_by_maintainer": 44,
+    "median_hours_when_maintainer_first": 3.4,
+    "note": "first response = first comment by someone other than the author, not a bot; median covers answered issues only",
+    "samples": [
+      {
+        "number": 3160,
+        "created_at": "2026-12-01T23:49:52Z",
+        "state": "closed",
+        "author": "purian23",
+        "first_response_at": "2026-12-03T23:14:40Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 47.4
+      },
+      {
+        "number": 3151,
+        "created_at": "2026-12-01T23:41:28Z",
+        "state": "closed",
+        "author": "Orkunnnn",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 3122,
+        "created_at": "2026-12-01T18:27:18Z",
+        "state": "closed",
+        "author": "kaeawc",
+        "first_response_at": "2026-12-01T23:36:47Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 5.2
+      },
+      {
+        "number": 3111,
+        "created_at": "2026-12-01T16:49:12Z",
+        "state": "closed",
+        "author": "Aquilabot",
+        "first_response_at": "2026-12-01T18:32:20Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.7
+      },
+      {
+        "number": 3097,
+        "created_at": "2026-12-01T14:48:56Z",
+        "state": "closed",
+        "author": "RiklloD",
+        "first_response_at": "2026-12-01T16:48:18Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2
+      },
+      {
+        "number": 3090,
+        "created_at": "2026-12-01T14:34:27Z",
+        "state": "closed",
+        "author": "tanahiro2010",
+        "first_response_at": "2026-12-01T16:31:48Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2
+      },
+      {
+        "number": 3070,
+        "created_at": "2026-12-01T10:44:30Z",
+        "state": "closed",
+        "author": "purian23",
+        "first_response_at": "2026-12-01T23:25:07Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 12.7
+      },
+      {
+        "number": 3064,
+        "created_at": "2026-12-01T10:43:58Z",
+        "state": "closed",
+        "author": "purian23",
+        "first_response_at": "2026-12-02T02:48:25Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 16.1
+      },
+      {
+        "number": 3058,
+        "created_at": "2026-12-01T10:43:21Z",
+        "state": "closed",
+        "author": "purian23",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 3047,
+        "created_at": "2026-12-01T06:06:52Z",
+        "state": "closed",
+        "author": "kaeawc",
+        "first_response_at": "2026-12-02T03:55:52Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 21.8
+      },
+      {
+        "number": 3023,
+        "created_at": "2026-12-01T03:04:37Z",
+        "state": "closed",
+        "author": "kaeawc",
+        "first_response_at": "2026-12-02T05:04:27Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 26
+      },
+      {
+        "number": 3017,
+        "created_at": "2026-12-01T03:04:23Z",
+        "state": "closed",
+        "author": "kaeawc",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 3006,
+        "created_at": "2026-12-01T01:49:48Z",
+        "state": "closed",
+        "author": "kaeawc",
+        "first_response_at": "2026-12-01T23:23:18Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 21.6
+      },
+      {
+        "number": 2963,
+        "created_at": "2026-11-30T17:14:43Z",
+        "state": "closed",
+        "author": "GrenAnHao",
+        "first_response_at": "2026-11-30T18:30:03Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.3
+      },
+      {
+        "number": 2951,
+        "created_at": "2026-11-30T15:46:06Z",
+        "state": "closed",
+        "author": "GrenAnHao",
+        "first_response_at": "2026-11-30T18:38:13Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.9
+      },
+      {
+        "number": 2939,
+        "created_at": "2026-11-30T11:10:54Z",
+        "state": "closed",
+        "author": "jelledruut",
+        "first_response_at": "2026-11-30T12:40:57Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.5
+      },
+      {
+        "number": 2922,
+        "created_at": "2026-11-30T03:11:17Z",
+        "state": "closed",
+        "author": "zohu",
+        "first_response_at": "2026-11-30T04:44:46Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.6
+      },
+      {
+        "number": 2901,
+        "created_at": "2026-11-30T00:28:30Z",
+        "state": "closed",
+        "author": "kaeawc",
+        "first_response_at": "2026-11-30T02:41:03Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.2
+      },
+      {
+        "number": 2881,
+        "created_at": "2026-11-29T21:13:12Z",
+        "state": "closed",
+        "author": "yuriirud1",
+        "first_response_at": "2026-12-01T22:38:38Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 49.4
+      },
+      {
+        "number": 2871,
+        "created_at": "2026-11-29T20:14:31Z",
+        "state": "closed",
+        "author": "eltrach",
+        "first_response_at": "2026-11-29T22:30:21Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.3
+      },
+      {
+        "number": 2865,
+        "created_at": "2026-11-29T20:14:09Z",
+        "state": "closed",
+        "author": "eltrach",
+        "first_response_at": "2026-11-30T00:29:02Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 4.2
+      },
+      {
+        "number": 2856,
+        "created_at": "2026-11-29T19:38:04Z",
+        "state": "closed",
+        "author": "wmfeht",
+        "first_response_at": "2026-12-01T23:32:55Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 51.9
+      },
+      {
+        "number": 2850,
+        "created_at": "2026-11-29T19:37:45Z",
+        "state": "closed",
+        "author": "wmfeht",
+        "first_response_at": "2026-11-30T04:27:47Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 8.8
+      },
+      {
+        "number": 2844,
+        "created_at": "2026-11-29T19:37:25Z",
+        "state": "closed",
+        "author": "wmfeht",
+        "first_response_at": "2026-12-02T00:47:47Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 53.2
+      },
+      {
+        "number": 2833,
+        "created_at": "2026-11-29T17:43:01Z",
+        "state": "closed",
+        "author": "kaeawc",
+        "first_response_at": "2026-11-29T20:31:48Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.8
+      },
+      {
+        "number": 2823,
+        "created_at": "2026-11-29T14:14:47Z",
+        "state": "closed",
+        "author": "kaeawc",
+        "first_response_at": "2026-11-29T16:19:21Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.1
+      },
+      {
+        "number": 2797,
+        "created_at": "2026-11-29T04:07:40Z",
+        "state": "closed",
+        "author": "sebastianarena",
+        "first_response_at": "2026-11-29T06:29:54Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.4
+      },
+      {
+        "number": 2791,
+        "created_at": "2026-11-29T03:09:25Z",
+        "state": "closed",
+        "author": "purian23",
+        "first_response_at": "2026-11-29T04:20:26Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.2
+      },
+      {
+        "number": 2779,
+        "created_at": "2026-11-29T00:15:22Z",
+        "state": "closed",
+        "author": "chriexpe",
+        "first_response_at": "2026-11-29T02:19:58Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.1
+      },
+      {
+        "number": 2767,
+        "created_at": "2026-11-28T17:15:38Z",
+        "state": "closed",
+        "author": "happypurpleduck",
+        "first_response_at": "2026-11-28T18:19:48Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.1
+      },
+      {
+        "number": 2749,
+        "created_at": "2026-11-28T12:02:55Z",
+        "state": "closed",
+        "author": "LeandroMarceddu",
+        "first_response_at": "2026-12-01T22:38:38Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 82.6
+      },
+      {
+        "number": 2736,
+        "created_at": "2026-11-28T08:56:07Z",
+        "state": "closed",
+        "author": "LeandroMarceddu",
+        "first_response_at": "2026-11-28T10:39:44Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.7
+      },
+      {
+        "number": 2724,
+        "created_at": "2026-11-28T05:08:15Z",
+        "state": "closed",
+        "author": "pascalandr",
+        "first_response_at": "2026-11-28T06:17:37Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.2
+      },
+      {
+        "number": 2699,
+        "created_at": "2026-11-28T00:48:16Z",
+        "state": "closed",
+        "author": "pascalandr",
+        "first_response_at": "2026-11-28T03:06:01Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.3
+      },
+      {
+        "number": 2693,
+        "created_at": "2026-11-28T00:48:07Z",
+        "state": "closed",
+        "author": "pascalandr",
+        "first_response_at": "2026-11-28T03:28:09Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.7
+      },
+      {
+        "number": 2669,
+        "created_at": "2026-11-27T23:17:21Z",
+        "state": "closed",
+        "author": "HugeLetters",
+        "first_response_at": "2026-11-28T00:32:38Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.3
+      },
+      {
+        "number": 2654,
+        "created_at": "2026-11-27T18:32:38Z",
+        "state": "closed",
+        "author": "mahesh-sosim",
+        "first_response_at": "2026-11-27T22:21:47Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 3.8
+      },
+      {
+        "number": 2647,
+        "created_at": "2026-11-27T16:06:34Z",
+        "state": "closed",
+        "author": "pascalandr",
+        "first_response_at": "2026-11-27T22:19:40Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 6.2
+      },
+      {
+        "number": 2562,
+        "created_at": "2026-11-27T12:40:42Z",
+        "state": "closed",
+        "author": "KAYOKG",
+        "first_response_at": "2026-11-27T13:48:31Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 1.1
+      },
+      {
+        "number": 2550,
+        "created_at": "2026-11-27T09:50:40Z",
+        "state": "closed",
+        "author": "artile",
+        "first_response_at": "2026-11-27T12:44:46Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 2.9
+      },
+      {
+        "number": 2544,
+        "created_at": "2026-11-27T07:31:48Z",
+        "state": "closed",
+        "author": "SnaetWarre",
+        "first_response_at": "2026-11-27T13:17:16Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 5.8
+      },
+      {
+        "number": 2537,
+        "created_at": "2026-11-27T05:18:38Z",
+        "state": "closed",
+        "author": "Vricken",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 2524,
+        "created_at": "2026-11-27T01:25:46Z",
+        "state": "closed",
+        "author": "KAYOKG",
+        "first_response_at": "2026-11-27T12:56:14Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 11.5
+      },
+      {
+        "number": 2518,
+        "created_at": "2026-11-27T01:23:52Z",
+        "state": "closed",
+        "author": "kaeawc",
+        "first_response_at": "2026-11-27T13:19:00Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 11.9
+      },
+      {
+        "number": 2500,
+        "created_at": "2026-11-26T23:14:58Z",
+        "state": "closed",
+        "author": "chriexpe",
+        "first_response_at": "2026-11-27T13:24:25Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 14.2
+      },
+      {
+        "number": 2491,
+        "created_at": "2026-11-26T19:07:41Z",
+        "state": "closed",
+        "author": "SnaetWarre",
+        "first_response_at": "2026-11-27T13:36:00Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 18.5
+      },
+      {
+        "number": 2485,
+        "created_at": "2026-11-26T18:47:26Z",
+        "state": "closed",
+        "author": "SnaetWarre",
+        "first_response_at": "2026-11-27T13:44:37Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 19
+      },
+      {
+        "number": 2479,
+        "created_at": "2026-11-26T13:15:10Z",
+        "state": "closed",
+        "author": "KAYOKG",
+        "first_response_at": "2026-11-27T14:14:42Z",
+        "responder": "Hona",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 25
+      },
+      {
+        "number": 2473,
+        "created_at": "2026-11-26T07:55:12Z",
+        "state": "closed",
+        "author": "Hona",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      }
+    ]
+  },
+  "api_calls": {
+    "core_remaining_before": 4963,
+    "core_remaining_after": 4869,
+    "core_calls_used": 94,
+    "search_remaining_after": 27
+  }
+}

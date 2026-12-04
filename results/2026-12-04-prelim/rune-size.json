@@ -1,0 +1,13 @@
+{
+  "key": "rune",
+  "timestamp": "2026-12-04T10:09:31Z",
+  "binary_path": "apps/rune-bench/target/release/rune-bench",
+  "binary_bytes": 32935648,
+  "app_path": "dist/Battle Rune.app",
+  "app_size_kib": 32336,
+  "app_size_method": "du -sk",
+  "dmg_path": "dist/Battle Rune_0.1.0_aarch64.dmg",
+  "dmg_bytes": 16731096,
+  "crate_count": 397,
+  "crate_count_command": "cargo tree --prefix none -e normal | sort -u | wc -l"
+}
