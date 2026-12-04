@@ -26,6 +26,7 @@ mod layout;
 mod motion;
 mod platform;
 mod router;
+mod secure;
 mod sidebar;
 mod term_input;
 mod terminal;

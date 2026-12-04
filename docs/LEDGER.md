@@ -50,7 +50,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 8   | Notifications                         | partial KI-097 | partial KI-080 | partial KI-089 |
 | 9   | Single instance and deep link         | partial KI-130 | partial KI-114 | partial KI-116 |
 | 10  | Dock and autostart                    | partial KI-131 | partial KI-115 | partial KI-117 |
-| 11  | Secure storage                        | todo           | done           | done           |
+| 11  | Secure storage                        | partial KI-132 | done           | done           |
 | 12  | Animation                             | todo           | partial KI-119 | partial KI-118 |
 | 13  | Web view                              | partial KI-128 | partial KI-109 | partial KI-113 |
 | 14  | Crash handling                        | done KI-100    | done           | done           |

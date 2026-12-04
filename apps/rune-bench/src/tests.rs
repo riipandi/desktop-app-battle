@@ -1794,3 +1794,26 @@ fn settings_has_the_launch_at_login_row() {
     settle(&mut rt);
     assert!(rt.find("launch-at-login").is_some());
 }
+
+// ---- Secure storage -----------------------------------------------------------------------
+
+#[test]
+fn settings_saves_a_token_reads_it_back_masked_and_removes_it() {
+    let mut rt = headless(Some(temp_db("token")));
+    rt.state.navigate(Route::Settings, &mut Tx::default());
+    settle(&mut rt);
+    assert_eq!(rt.state.secret, crate::secure::Secret::Empty);
+    click(&mut rt, "token-save");
+    assert_eq!(
+        rt.state.secret,
+        crate::secure::Secret::Stored(crate::secure::DUMMY_TOKEN.into())
+    );
+    assert!(
+        rt.state
+            .secret
+            .text()
+            .contains("\u{2022}\u{2022}\u{2022}\u{2022}9c21")
+    );
+    click(&mut rt, "token-remove");
+    assert_eq!(rt.state.secret, crate::secure::Secret::Empty);
+}

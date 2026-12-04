@@ -930,6 +930,35 @@ fn settings_system_rows(
         )))
         .child(notifications)
         .child(launch_at_login(s, t, accent, z))
+        .child(api_token(s, t, accent, z))
+}
+
+/// "API token": a dummy token kept in the Keychain, read back, shown masked.
+fn api_token(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
+    row()
+        .key("api-token")
+        .gap(t.space_sm)
+        .items_center()
+        .child(label(t, z, "API token"))
+        .child(muted(t, z, s.secret.text()))
+        .child(action(
+            t,
+            accent,
+            z,
+            "token-save",
+            "Save Token",
+            true,
+            |s, _| s.save_secret(),
+        ))
+        .child(action(
+            t,
+            accent,
+            z,
+            "token-remove",
+            "Remove Token",
+            s.secret != crate::secure::Secret::Empty,
+            |s, _| s.remove_secret(),
+        ))
 }
 
 /// "Launch at Login": a switch, and what the system says about it.

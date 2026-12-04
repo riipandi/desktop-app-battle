@@ -1568,6 +1568,25 @@ format.
   test of the switch against Rune's in-memory login item, and one that Settings has the row. A unit
   test outside a runtime would talk to the real system, so the switch test uses `Runtime`.
 
+## Secure storage
+
+Rune has no secret store, so `secure.rs` uses `security-framework` 3 (`set_generic_password`,
+`get_generic_password`, `delete_generic_password`), as cpui does; macOS only here (Credential
+Manager and the Secret Service are not wired).
+
+- Settings has an "API token" row: Save Token stores a dummy token (`dev.battle.rune` / `api-token`)
+  in the login keychain and reads it back, the row shows `Stored in the Keychain (••••9c21)` (the
+  last four characters only), Remove Token deletes it (a missing item is not an error,
+  errSecItemNotFound).
+- The calls block, and the Keychain can ask the person to allow access, so they run on a task thread
+  and report back with `AppHandle::update`.
+- Unbundled and unsigned, the app wrote and read its own item without a prompt here (the real round
+  trip runs with `cargo test --release -- --ignored real_keychain`, under another service name, and
+  cleans up). A bundled, signed app and another process reading the item were not tried.
+- Tests: the mask, the save, read back and remove sequence against an in-memory store, and a
+  headless UI test that clicks Save Token and Remove Token. `State` starts with the real Keychain in
+  the app and a map in tests, so no test touches the real one by accident.
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1871,6 +1890,12 @@ history; the other agents were compiling at the same time on this machine.
   - Build (about 1 h): a first unit test of the login switch failed because outside a headless
     runtime `set_login_item` goes to the real system (it returned an error here, nothing was
     registered); the test moved into a `Runtime`, where Rune keeps the state in memory.
+  - AI-assistant fit: 0 invented APIs.
+- **Secure storage (item 11).**
+  - Checking Rune first (about 5 min): nothing in any vendored crate, so `security-framework` (same
+    crate as cpui, same version in the lock).
+  - Build (about 40 min): a trait for the store so the UI test does not write to the real Keychain;
+    the real round trip passed on the first run with no prompt.
   - AI-assistant fit: 0 invented APIs.
 
 ## Next steps

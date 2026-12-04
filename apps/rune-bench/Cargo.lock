@@ -4139,6 +4139,7 @@ dependencies = [
  "rune-notify",
  "rusqlite",
  "rustc-hash 2.1.3",
+ "security-framework",
  "semver",
  "serde",
  "serde_json",

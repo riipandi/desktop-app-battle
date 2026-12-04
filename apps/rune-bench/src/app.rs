@@ -195,6 +195,9 @@ pub struct State {
     /// What the Dock badge shows now, and what Settings knows about the login item.
     pub dock_badge: u32,
     pub login: crate::dock::Login,
+    /// The dummy API token in the Keychain (Settings), and the store the headless calls use.
+    pub secret: crate::secure::Secret,
+    pub secret_store: Box<dyn crate::secure::Store>,
     /// The sidebar's open state and width (kept across routes and windows).
     pub sidebar: crate::sidebar::Pane,
     /// Reduce Motion as the main view last saw it (a handler cannot ask).
@@ -227,6 +230,7 @@ impl State {
             Route::Settings => {
                 state.read_notification_permission();
                 state.read_login_status();
+                state.read_secret();
             }
             _ => {}
         }
@@ -305,6 +309,8 @@ impl State {
             web: crate::web::WebState::new(),
             dock_badge: 0,
             login: crate::dock::Login::Unknown,
+            secret: crate::secure::Secret::Unknown,
+            secret_store: crate::secure::default_store(),
             crash: None,
             sidebar: crate::sidebar::Pane::new(!cfg_collapsed),
             reduced_motion: Cell::new(false),
@@ -414,6 +420,7 @@ impl State {
                 self.settings_builds += 1;
                 self.read_notification_permission();
                 self.read_login_status();
+                self.read_secret();
             }
             Route::About => crate::about::load_icon(self),
             Route::Item(id) => self.load_item(id),
@@ -1093,6 +1100,7 @@ impl State {
         self.settings_open = true;
         self.read_notification_permission();
         self.read_login_status();
+        self.read_secret();
         let spec = SharedWindowSpec::new("settings", "Settings", (420.0, 260.0), settings_view)
             .min_size((300.0, 180.0))
             .chrome(rune::Chrome {
