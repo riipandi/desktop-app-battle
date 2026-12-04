@@ -1327,3 +1327,45 @@ fn copy_as_json_and_cmd_c_put_the_row_on_the_clipboard() {
     );
     assert_eq!(back["price"].as_f64(), Some(12.0));
 }
+
+// ---- crash handling -----------------------------------------------------------------------
+
+fn report() -> crate::crash::Report {
+    crate::crash::Report {
+        thread: "rune-task".into(),
+        message: "boom".into(),
+        location: "x.rs:1".into(),
+    }
+}
+
+#[test]
+fn a_background_panic_shows_a_banner_and_the_window_keeps_working() {
+    let mut rt = headless(Some(temp_db("crash")));
+    assert!(rt.find("crash-banner").is_none());
+    rt.state.show_crash(report());
+    rt.invalidate();
+    rt.frame(DT);
+    assert!(rt.find("crash-banner").is_some());
+    let banner = a11y_of(&rt)
+        .into_iter()
+        .find(|n| n["key"] == "crash-banner")
+        .expect("banner node");
+    assert_eq!(banner["role"], "alert");
+    assert_eq!(banner["name"], "A background task (rune-task) failed: boom");
+    // The UI still handles input: a button opens a window, Dismiss clears the banner.
+    click(&mut rt, "open-child");
+    assert_eq!(rt.shared_window_keys(), ["child-0"]);
+    click(&mut rt, "crash-dismiss");
+    assert!(rt.state.crash.is_none());
+    rt.frame(DT);
+    assert!(rt.find("crash-banner").is_none());
+}
+
+#[test]
+fn a_panicking_task_does_not_take_its_thread_down() {
+    // Rune's task pool catches the unwind: the next task still runs.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = rune::task::spawn("test-panic", || panic!("on purpose, in a test"));
+    let _ = rune::task::spawn("test-after", move || tx.send(42).expect("send"));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(42));
+}

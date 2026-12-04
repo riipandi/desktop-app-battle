@@ -181,6 +181,8 @@ pub struct State {
     pub layout_rtl: bool,
     pub layout_window: Option<WindowHandle>,
     pub images: crate::images::Images,
+    /// The last panic on a background thread, shown as a banner until dismissed.
+    pub crash: Option<crate::crash::Report>,
     /// Where the Export and Import dialogs start (Settings > Choose Folder…).
     pub export_dir: Option<PathBuf>,
     /// The answer to the confirm dialog before Delete Row.
@@ -274,6 +276,7 @@ impl State {
             layout_rtl: false,
             layout_window: None,
             images: crate::images::Images::new(),
+            crash: None,
             export_dir: None,
             confirm: crate::interop::native_confirm,
             notify_enabled: false,

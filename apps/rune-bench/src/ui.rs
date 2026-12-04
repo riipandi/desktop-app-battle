@@ -349,6 +349,40 @@ fn toolbar(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
         .child(windows)
 }
 
+/// The banner for a background panic: what failed and a Dismiss button.
+fn crash_banner(t: &Tokens, accent: Color, z: f32, report: &crate::crash::Report) -> El {
+    let message = report.banner();
+    row()
+        .key("crash-banner")
+        .role("alert")
+        .label(message.clone())
+        .w_full()
+        .items_center()
+        .gap(t.space_md)
+        .px(t.space_lg)
+        .py(t.space_sm)
+        .fill(t.danger.alpha(0.12))
+        .child(
+            text(message)
+                .font(font(t, z, t.font_md, 500.0))
+                .color(t.danger)
+                .truncate()
+                .shrink(),
+        )
+        .child(el().grow(1.0))
+        .child(action(
+            t,
+            accent,
+            z,
+            "crash-dismiss",
+            "Dismiss",
+            true,
+            |s, _| {
+                s.crash = None;
+            },
+        ))
+}
+
 /// A banner above the grid: what failed and the one thing to try.
 fn banner(s: &State, t: &Tokens, accent: Color, z: f32, kind: ErrorKind) -> El {
     let (message, key, caption) = match kind {
@@ -527,6 +561,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(el().grow(1.0))
                 .child(muted(t, z, framework_label())),
         );
+    }
+    // A panic on a background thread: the app keeps running and says so on every route.
+    if let Some(report) = &s.crash {
+        root = root.child(crash_banner(t, accent, z, report));
     }
     let body = row()
         .w_full()

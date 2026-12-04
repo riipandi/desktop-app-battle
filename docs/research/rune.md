@@ -1194,6 +1194,33 @@ extra dependency line).
 - Not verified (KI-097): a real banner, the Show button and the permission prompt, which need the
   bundled app (`make bundles`) and a person to answer the prompt.
 
+## Crash handling
+
+Verdict: **done for background threads, with a panic hook the app wrote; main-thread panics are
+Rune's opt-in `recover_panics`, which the app leaves off.** Checked by a headless test (banner,
+alert role, the window still takes a click, Dismiss), a test that a panicking task does not take
+its thread down, and the `panic-bg` scenario through `scripts/bench-scenario.sh` (schema check
+passes).
+
+- What Rune does: the shared task pool catches the unwind of a panicking task
+  (`rune-core/src/task/pool.rs`: `catch_unwind(...).ok()`), so neither the thread nor the UI goes
+  down, but nothing tells the app: the work just never reports back (KI-100). For panics on the UI
+  thread Rune has `App::recover_panics`, `recover_panics_with` and `on_panic` (per window: a panic
+  in `view`, `poll` or a handler is caught and a fallback UI is drawn until `Tx::recover_panic`).
+  The app does not turn them on (a `catch_unwind` around every handler would sit in the
+  measurements) and did not exercise them.
+- What the app does (`crash.rs`): a `std::panic::set_hook` that runs the previous hook (the
+  message on stderr), skips the thread named `main`, and posts a `Report` (thread, message,
+  location) with `AppHandle::update`; `State::show_crash` stores it and the main window shows the
+  banner `A background task (rune-task) failed: <message>` with a Dismiss button on every route
+  (`role="alert"`, so a screen reader announces it). The report is also appended to
+  `<temp>/battle-rune/crash.log`. No minidump or backtrace file is written.
+- `panic-bg`: a task spawned with `rune::task::spawn` panics on purpose; `error_visible_ms` is the
+  spawn to the presented frame with the banner (35.3 to 35.8 ms in three single runs on a 60 Hz
+  display, event driven so no heartbeat frame is in it); `ui_alive` is true when 10 more frames are
+  presented afterwards (a heartbeat drives them; they arrived at 16.67 ms each); `error_shown` is
+  the banner being in the state the frame was built from.
+
 ## Themes
 
 Verdict: **partial.** Runtime-swappable tokens, View > Theme, a theme file with reload, the system
@@ -1460,6 +1487,13 @@ history; the other agents were compiling at the same time on this machine.
   - AI-assistant fit: 0 invented APIs; 2 compile errors from private helpers I called across
     modules (`base`, `row_by_id`) and a wrong enum variant name (`NotAsked` for `NotDetermined`),
     each named by rustc.
+- **Crash handling (batch B, item 14).**
+  - Looking for crash handling (about 10 min): `task::spawn` catches panics in its pool and prints
+    through the hook; `recover_panics` exists for the UI thread. Reading `pool.rs` showed why a
+    panicking task is silent, so the app hooks the panic instead of wrapping each task.
+  - Build (about 40 min): the hook and the banner compiled and worked at once; the scenario's
+    "banner on screen" mark reuses the rows-landed mark.
+  - AI-assistant fit: 0 invented APIs.
 
 ## Next steps
 

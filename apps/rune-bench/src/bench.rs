@@ -32,6 +32,7 @@ use crate::app::{MAX_CHILDREN, ROW_H, State};
 use crate::bench_editor::{self, EditorRun};
 use crate::bench_images::{self, ImagesRun};
 use crate::bench_layout::{self, LayoutRun};
+use crate::crash;
 use crate::router::Route;
 use crate::theme::Tokens;
 use crate::update;
@@ -64,10 +65,11 @@ pub enum Scenario {
     LayoutStress,
     Resize,
     Images,
+    PanicBg,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 23] = [
+    pub const ALL: [Scenario; 24] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -91,6 +93,7 @@ impl Scenario {
         Scenario::LayoutStress,
         Scenario::Resize,
         Scenario::Images,
+        Scenario::PanicBg,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -122,6 +125,7 @@ impl Scenario {
             Scenario::LayoutStress => "layout-stress",
             Scenario::Resize => "resize",
             Scenario::Images => "images",
+            Scenario::PanicBg => "panic-bg",
         }
     }
 
@@ -140,6 +144,7 @@ impl Scenario {
                 | Scenario::EditorType
                 | Scenario::InputLatency
                 | Scenario::LayoutStress
+                | Scenario::PanicBg
         )
     }
 
@@ -247,6 +252,14 @@ impl Scenario {
                  *_visible_ms ends at its presented timestamp. first: the tree appears; resize: \
                  the window goes from its size to 1200x800 (resize_window_instant); leaf: the \
                  text of one leaf changes"
+            }
+            Scenario::PanicBg => {
+                "event driven until the banner is on screen, so error_visible_ms has no heartbeat \
+                 frame in it: a Rune task thread panics on purpose; the process panic hook (still \
+                 running the default one) posts the report with AppHandle::update and the app shows \
+                 the banner; error_visible_ms is the spawn to the presented frame with the banner; \
+                 ui_alive is true when 10 more frames are presented afterwards (a heartbeat then \
+                 drives them); the frame fields cover those frames"
             }
             Scenario::Images => {
                 "per-frame heartbeat; the 1,000 thumbnails (256 px PNG) are requested from \
@@ -656,6 +669,10 @@ pub struct Run {
     ed: EditorRun,
     layout: LayoutRun,
     img: ImagesRun,
+    // panic-bg
+    panic_at: Option<Instant>,
+    error_ms: Option<f64>,
+    alive_from: u64,
     /// The scenario changed state in this step: ask for a frame.
     dirty: bool,
 }
@@ -754,6 +771,9 @@ impl Run {
             ed: EditorRun::new(),
             layout: LayoutRun::new(),
             img: ImagesRun::new(),
+            panic_at: None,
+            error_ms: None,
+            alive_from: 0,
             dirty: false,
         }
     }
@@ -830,6 +850,12 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         | Scenario::InputLatency => bench_editor::start(s, tx, run),
         Scenario::LayoutStress | Scenario::Resize => bench_layout::start(s, tx, run),
         Scenario::Images => bench_images::start(s, tx, run),
+        Scenario::PanicBg => {
+            rec_start(false);
+            reset_mark();
+            run.panic_at = Some(Instant::now());
+            crash::panic_in_background();
+        }
         Scenario::TrayAnim => {
             rec_start(false);
             run.tray_updates_start =
@@ -973,6 +999,7 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         | Scenario::InputLatency => bench_editor::step(s, tx, run),
         Scenario::LayoutStress | Scenario::Resize => bench_layout::step(s, tx, run),
         Scenario::Images => bench_images::step(s, tx, run),
+        Scenario::PanicBg => panic_step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
             let t = run.started.elapsed().as_secs_f32().min(1.0);
@@ -1156,6 +1183,47 @@ fn routes_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
     s.navigate(ROUTE_PASS[run.nav % ROUTE_PASS.len()], tx);
     run.dirty = true;
     false
+}
+
+/// panic-bg: wait for the banner, then drive 10 more frames to show the UI still presents.
+fn panic_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
+    const ALIVE_FRAMES: u64 = 10;
+    if run.error_ms.is_none() {
+        let (Some(at), Some(started)) = (run.first_visible, run.panic_at) else {
+            return false;
+        };
+        if s.crash.is_none() {
+            return false;
+        }
+        run.error_ms = Some(ms(at.saturating_duration_since(started)));
+        // From here the heartbeat drives frames, and the recorder counts the ones that arrive.
+        rec_start(true);
+        run.alive_from = 0;
+        run.panic_at = Some(Instant::now());
+    }
+    // Keep the window drawing and count what reaches the screen.
+    s.beat += 1;
+    tx.wake_after(Duration::ZERO);
+    run.dirty = true;
+    let presented = REC.with(|r| r.borrow().presented);
+    let alive = presented >= run.alive_from + ALIVE_FRAMES;
+    let gave_up = run
+        .panic_at
+        .is_some_and(|at| at.elapsed() > Duration::from_secs(3));
+    if !alive && !gave_up {
+        return false;
+    }
+    let mut f = rec_stop();
+    f.insert("panicked".into(), json!(true));
+    f.insert("ui_alive".into(), json!(alive));
+    f.insert("error_shown".into(), json!(s.crash.is_some()));
+    f.insert("error_visible_ms".into(), json!(run.error_ms));
+    f.insert(
+        "crash_report".into(),
+        json!(s.crash.as_ref().map(|c| c.banner())),
+    );
+    emit(run.scenario, f, tx);
+    true
 }
 
 /// multiwindow: open the children one after another, each timed from its request to its first
@@ -1636,6 +1704,7 @@ pub const STATES: &[&str] = &[
     "layout",
     "layout-rtl",
     "images",
+    "crash",
 ];
 
 pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
@@ -1656,6 +1725,7 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
             s.open_layout(tx);
         }
         "images" => s.open_images(tx),
+        "crash" => crash::panic_in_background(),
         "editor" => {
             s.editor.tab = crate::editor::Tab::Code;
             s.open_editor(tx);

@@ -7,6 +7,7 @@ mod bench;
 mod bench_editor;
 mod bench_images;
 mod bench_layout;
+mod crash;
 mod db;
 mod editor;
 mod http;
@@ -116,7 +117,7 @@ fn parse_cli() -> Result<Cli, String> {
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
                          db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
                          textarea-type, editor-open, editor-type, editor-scroll, input-latency, \
-                         layout-stress, resize, images)"
+                         layout-stress, resize, images, panic-bg)"
                     )
                 })?);
             }
@@ -193,6 +194,7 @@ fn register_global_hotkey(handle: &rune::AppHandle<State>) {
 
 fn main() -> ExitCode {
     // Time before main (dyld, loader) from the process start time, then a monotonic clock.
+    crash::install();
     let age = rune::process_age().unwrap_or_default();
     let t0 = rune::time::now();
     println!("PID={}", std::process::id());
@@ -350,6 +352,7 @@ fn main() -> ExitCode {
                 }
             });
             register_global_hotkey(&handle);
+            crash::set_handle(handle.clone());
             if notify {
                 // A click on the notification or its Show button brings the list back.
                 let shown = handle.clone();
