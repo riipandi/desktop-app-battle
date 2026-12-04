@@ -284,9 +284,12 @@ fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {
             return;
         }
     };
-    let hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
+    let hotkey = HotKey::new(
+        Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META),
+        Code::KeyB,
+    );
     if let Err(error) = manager.register(hotkey) {
-        eprintln!("global hotkey Ctrl+Opt+Space not registered: {error}");
+        eprintln!("global hotkey Ctrl+Opt+Cmd+B not registered: {error}");
         return;
     }
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
