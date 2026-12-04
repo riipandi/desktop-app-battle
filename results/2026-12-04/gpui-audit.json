@@ -1,0 +1,183 @@
+{
+  "key": "gpui",
+  "date": "2026-12-04",
+  "timestamp": "2026-12-04T09:45:43Z",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "crate_count": 585,
+  "crate_count_command": "cargo tree --prefix none -e normal | sort -u | wc -l",
+  "lockfile_packages": 804,
+  "vulnerabilities": 0,
+  "unmaintained": 14,
+  "unsound": 2,
+  "yanked": 0,
+  "license_violations": 0,
+  "duplicate_versions": 62,
+  "source_violations": 0,
+  "unsafe_used": null,
+  "unsafe_unused": null,
+  "packages_with_unsafe_used": null,
+  "tools": {
+    "cargo_audit": "cargo-audit-audit 0.22.2",
+    "cargo_deny": "cargo-deny 0.20.2",
+    "cargo_geiger": null
+  },
+  "notes": [
+    "vulnerabilities/unmaintained/unsound/yanked come from cargo audit (whole Cargo.lock, all platforms); cargo deny counts are under deny and are filtered to the targets in deny.toml",
+    "unsafe_used counts unsafe functions, expressions, impls, traits and methods in code the build reaches (cargo geiger); null when geiger did not run"
+  ],
+  "audit": {
+    "vulnerabilities": 0,
+    "unmaintained": 14,
+    "unsound": 2,
+    "yanked": 0,
+    "advisory_db": {
+      "advisory_count": 1597,
+      "last_commit": "5cbfe494a310f0527586e8caed26224659dc12c5",
+      "last_updated": "2026-12-04T09:49:21+01:00"
+    },
+    "lockfile_dependency_count": 804,
+    "vulnerability_list": [],
+    "warning_list": [
+      {
+        "id": "RUSTSEC-2025-0052",
+        "package": "async-std",
+        "version": "1.13.2",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2024-0384",
+        "package": "instant",
+        "version": "0.1.13",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2024-0436",
+        "package": "paste",
+        "version": "1.0.15",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0441",
+        "package": "pin-utils",
+        "version": "0.1.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0173",
+        "package": "proc-macro-error2",
+        "version": "2.0.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2025-0134",
+        "package": "rustls-pemfile",
+        "version": "2.2.0",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0206",
+        "package": "rustybuzz",
+        "version": "0.14.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0206",
+        "package": "rustybuzz",
+        "version": "0.20.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0192",
+        "package": "ttf-parser",
+        "version": "0.20.0",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0192",
+        "package": "ttf-parser",
+        "version": "0.21.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0192",
+        "package": "ttf-parser",
+        "version": "0.25.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0371",
+        "package": "zbus_names",
+        "version": "4.3.5",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0370",
+        "package": "zvariant",
+        "version": "5.15.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0372",
+        "package": "zvariant_derive",
+        "version": "5.15.1",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0183",
+        "package": "git2",
+        "version": "0.20.4",
+        "kind": "unsound"
+      },
+      {
+        "id": "RUSTSEC-2026-0184",
+        "package": "git2",
+        "version": "0.20.4",
+        "kind": "unsound"
+      }
+    ]
+  },
+  "deny": {
+    "config": "deny.toml",
+    "exit_code": 1,
+    "vulnerabilities": 0,
+    "unmaintained": 13,
+    "unsound": 2,
+    "yanked": 0,
+    "license_violations": 0,
+    "banned_crates": 0,
+    "duplicate_versions": 62,
+    "source_violations": 0,
+    "source_warnings": 0,
+    "summary": {
+      "advisories": {
+        "errors": 15,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 0
+      },
+      "bans": {
+        "errors": 0,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 62
+      },
+      "licenses": {
+        "errors": 0,
+        "helps": 692,
+        "notes": 5,
+        "warnings": 0
+      },
+      "sources": {
+        "errors": 0,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 3
+      }
+    },
+    "license_violation_list": []
+  },
+  "geiger": {
+    "skipped": true,
+    "reason": "cargo-geiger not installed or --skip-geiger given"
+  }
+}

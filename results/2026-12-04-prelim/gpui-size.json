@@ -1,0 +1,13 @@
+{
+  "key": "gpui",
+  "timestamp": "2026-12-04T10:13:17Z",
+  "binary_path": "apps/gpui-bench/target/release/gpui-bench",
+  "binary_bytes": 12142096,
+  "app_path": "apps/gpui-bench/target/dx/gpui-bench/debug/macos/GpuiBench.app",
+  "app_size_kib": 0,
+  "app_size_method": "du -sk",
+  "dmg_path": "dist/Battle GPUI_0.1.0_aarch64.dmg",
+  "dmg_bytes": 6343627,
+  "crate_count": 585,
+  "crate_count_command": "cargo tree --prefix none -e normal | sort -u | wc -l"
+}

@@ -1,0 +1,693 @@
+{
+  "key": "gpui",
+  "repo": "zed-industries/zed",
+  "path_filter": "crates/gpui",
+  "collected_at": "2026-12-04T09:45:23Z",
+  "windows": {
+    "commits_since": "2026-06-04T09:44:40Z",
+    "releases_since": "2025-12-04T09:44:40Z",
+    "issues_since": "2026-09-05T09:44:40Z"
+  },
+  "scope_note": "zed-industries/zed is a monorepo: stars, forks, license (NOASSERTION: mixed GPL/AGPL/Apache), pushed_at and releases/tags describe the Zed editor as a whole (tags include moving tags such as nightly and collab-production). Commits are restricted to crates/gpui, issues to the label area:gpui, and crates_io describes the gpui crate itself.",
+  "summary": {
+    "stars": 96366,
+    "license": "Apache-2.0",
+    "created_at": "2021-02-20T03:01:06Z",
+    "pushed_at": "2026-12-04T09:38:28Z",
+    "contributors_ge_10_commits_6m": 4,
+    "top_contributor_share_pct_6m": 19.5,
+    "releases_last_12m": 248,
+    "tags_last_12m": 285,
+    "crates_io_versions_last_12m": 0,
+    "median_hours_to_first_response_90d": 38.3,
+    "issues_answered_pct": 48
+  },
+  "repository": {
+    "full_name": "zed-industries/zed",
+    "html_url": "https://github.com/zed-industries/zed",
+    "description": "Code at the speed of thought – Zed is a high-performance, multiplayer code editor from the creators of Atom and Tree-sitter.",
+    "default_branch": "main",
+    "archived": false,
+    "fork": false,
+    "stars": 96366,
+    "forks": 11996,
+    "open_issues_and_prs": 2966,
+    "license_spdx": "NOASSERTION",
+    "license_name": "Other",
+    "created_at": "2021-02-20T03:01:06Z",
+    "pushed_at": "2026-12-04T09:38:28Z"
+  },
+  "bus_factor": {
+    "since": "2026-06-04T09:44:40Z",
+    "path": "crates/gpui",
+    "truncated": false,
+    "commits_total": 307,
+    "bot_commits_excluded": 0,
+    "contributors_total": 103,
+    "contributors_ge_10_commits": 4,
+    "top_contributor": "Anthony-Eid",
+    "top_contributor_commits": 60,
+    "top_contributor_share_pct": 19.5,
+    "top3_share_pct": 34.5,
+    "top_contributors": [
+      {
+        "author": "Anthony-Eid",
+        "commits": 60
+      },
+      {
+        "author": "Veykril",
+        "commits": 23
+      },
+      {
+        "author": "cameron1024",
+        "commits": 23
+      },
+      {
+        "author": "SomeoneToIgnore",
+        "commits": 20
+      },
+      {
+        "author": "ptweezy",
+        "commits": 9
+      },
+      {
+        "author": "smitbarmase",
+        "commits": 9
+      },
+      {
+        "author": "tidely",
+        "commits": 7
+      },
+      {
+        "author": "agu-z",
+        "commits": 6
+      },
+      {
+        "author": "mikayla-maki",
+        "commits": 6
+      },
+      {
+        "author": "reflectronic",
+        "commits": 6
+      },
+      {
+        "author": "MrSubidubi",
+        "commits": 5
+      },
+      {
+        "author": "ConradIrwin",
+        "commits": 4
+      },
+      {
+        "author": "errmayank",
+        "commits": 4
+      },
+      {
+        "author": "nathansobo",
+        "commits": 4
+      },
+      {
+        "author": "phisch",
+        "commits": 4
+      }
+    ]
+  },
+  "releases": {
+    "since": "2025-12-04T09:44:40Z",
+    "releases_last_12m": 248,
+    "prereleases_last_12m": 132,
+    "latest_release": {
+      "draft": false,
+      "prerelease": true,
+      "published_at": "2026-12-02T16:05:54Z",
+      "tag": "v1.32.0-pre"
+    },
+    "recent_tags": [
+      "v1.32.0-pre",
+      "v1.31.0",
+      "v1.31.0-pre",
+      "v1.30.2",
+      "v1.30.2-pre",
+      "v1.29.3",
+      "v1.30.1-pre",
+      "v1.30.0-pre",
+      "v1.29.2",
+      "v1.29.1"
+    ]
+  },
+  "tags": {
+    "since": "2025-12-04T09:44:40Z",
+    "tags_total": 1518,
+    "tags_last_12m": 285,
+    "recent_tags": [
+      "nightly",
+      "collab-staging",
+      "collab-production",
+      "v1.32.0-pre",
+      "v1.31.0",
+      "v1.31.0-pre",
+      "v1.30.2",
+      "v1.30.2-pre",
+      "v1.29.3",
+      "v1.30.1-pre"
+    ]
+  },
+  "crates_io": {
+    "crate": "gpui",
+    "max_version": "0.2.2",
+    "created_at": "2022-06-23T23:38:59.482625Z",
+    "updated_at": "2026-10-30T17:21:27.552045Z",
+    "downloads": 652925,
+    "recent_downloads": 395434,
+    "repository": "https://github.com/zed-industries/zed",
+    "license": "Apache-2.0",
+    "versions_total": 7,
+    "versions_last_12m": 0,
+    "latest_version_published_at": "2025-10-22T03:56:29.835700Z",
+    "recent_versions": [],
+    "reverse_dependencies": 207
+  },
+  "issue_response": {
+    "window_from": "2026-09-05T09:44:40Z",
+    "window_to": "2026-12-01T09:44:40Z",
+    "search_query": "repo:zed-industries/zed is:issue created:2026-09-05..2026-12-01 label:\"area:gpui\"",
+    "issues_in_window": 62,
+    "sampled": 50,
+    "answered": 24,
+    "unanswered": 26,
+    "unanswered_but_closed": 2,
+    "answered_pct": 48,
+    "median_hours_to_first_response": 38.3,
+    "first_response_by_maintainer": 11,
+    "median_hours_when_maintainer_first": 70.9,
+    "note": "first response = first comment by someone other than the author, not a bot; median covers answered issues only",
+    "samples": [
+      {
+        "number": 67713,
+        "created_at": "2026-12-01T16:48:21Z",
+        "state": "open",
+        "author": "TerrorSquad",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 67699,
+        "created_at": "2026-12-01T11:29:56Z",
+        "state": "open",
+        "author": "jorchube",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 67642,
+        "created_at": "2026-11-30T12:33:57Z",
+        "state": "open",
+        "author": "TerrorSquad",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 67623,
+        "created_at": "2026-11-30T01:53:33Z",
+        "state": "open",
+        "author": "assimelha",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 67622,
+        "created_at": "2026-11-30T01:53:22Z",
+        "state": "open",
+        "author": "assimelha",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 67618,
+        "created_at": "2026-11-29T22:25:09Z",
+        "state": "open",
+        "author": "assimelha",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 67451,
+        "created_at": "2026-11-25T05:35:56Z",
+        "state": "open",
+        "author": "jiujiujiur0000",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 67326,
+        "created_at": "2026-11-22T10:58:25Z",
+        "state": "open",
+        "author": "TheRealFaruhaan",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 67282,
+        "created_at": "2026-11-21T04:17:15Z",
+        "state": "open",
+        "author": "FunToHard",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 67169,
+        "created_at": "2026-11-18T21:29:05Z",
+        "state": "closed",
+        "author": "m-ancev",
+        "first_response_at": "2026-11-20T11:02:22Z",
+        "responder": "smitbarmase",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 37.6
+      },
+      {
+        "number": 67152,
+        "created_at": "2026-11-18T14:24:48Z",
+        "state": "open",
+        "author": "hectoragofi",
+        "first_response_at": "2026-11-19T17:12:27Z",
+        "responder": "smitbarmase",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 26.8
+      },
+      {
+        "number": 67103,
+        "created_at": "2026-11-17T17:50:04Z",
+        "state": "open",
+        "author": "ispikers",
+        "first_response_at": "2026-11-18T18:41:59Z",
+        "responder": "smitbarmase",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 24.9
+      },
+      {
+        "number": 67007,
+        "created_at": "2026-11-15T17:44:37Z",
+        "state": "open",
+        "author": "ispikers",
+        "first_response_at": "2026-11-16T14:14:25Z",
+        "responder": "smitbarmase",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 20.5
+      },
+      {
+        "number": 66942,
+        "created_at": "2026-11-13T18:49:15Z",
+        "state": "open",
+        "author": "ispikers",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 66836,
+        "created_at": "2026-11-11T14:16:33Z",
+        "state": "open",
+        "author": "MathyV",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 66824,
+        "created_at": "2026-11-11T09:55:00Z",
+        "state": "closed",
+        "author": "bjornharrtell",
+        "first_response_at": "2026-11-22T13:56:30Z",
+        "responder": "pouriyajamshidi",
+        "responder_association": "NONE",
+        "hours_to_first_response": 268
+      },
+      {
+        "number": 66801,
+        "created_at": "2026-11-10T23:59:30Z",
+        "state": "open",
+        "author": "ziadeh",
+        "first_response_at": "2026-11-11T04:10:59Z",
+        "responder": "akkki007",
+        "responder_association": "NONE",
+        "hours_to_first_response": 4.2
+      },
+      {
+        "number": 66729,
+        "created_at": "2026-11-09T08:35:10Z",
+        "state": "open",
+        "author": "cakirin1212",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 66697,
+        "created_at": "2026-11-08T06:37:31Z",
+        "state": "open",
+        "author": "AgentStart1",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 66691,
+        "created_at": "2026-11-08T04:36:55Z",
+        "state": "open",
+        "author": "chihumyum",
+        "first_response_at": "2026-11-09T19:31:59Z",
+        "responder": "zlangbert",
+        "responder_association": "NONE",
+        "hours_to_first_response": 38.9
+      },
+      {
+        "number": 66690,
+        "created_at": "2026-11-08T04:36:28Z",
+        "state": "open",
+        "author": "chihumyum",
+        "first_response_at": "2026-12-03T16:17:02Z",
+        "responder": "hcaiano",
+        "responder_association": "NONE",
+        "hours_to_first_response": 611.7
+      },
+      {
+        "number": 66571,
+        "created_at": "2026-11-05T12:52:04Z",
+        "state": "open",
+        "author": "F0rty-Tw0",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 66550,
+        "created_at": "2026-11-05T02:34:59Z",
+        "state": "open",
+        "author": "mattrobenolt",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 66538,
+        "created_at": "2026-11-04T18:09:55Z",
+        "state": "open",
+        "author": "Jiya17-git",
+        "first_response_at": "2026-11-04T20:15:53Z",
+        "responder": "yeskunall",
+        "responder_association": "CONTRIBUTOR",
+        "hours_to_first_response": 2.1
+      },
+      {
+        "number": 66382,
+        "created_at": "2026-11-01T17:08:01Z",
+        "state": "open",
+        "author": "zaja",
+        "first_response_at": "2026-11-05T18:07:34Z",
+        "responder": "reflectronic",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 97
+      },
+      {
+        "number": 66309,
+        "created_at": "2026-10-30T02:24:12Z",
+        "state": "open",
+        "author": "inailong",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 66275,
+        "created_at": "2026-10-29T05:02:00Z",
+        "state": "closed",
+        "author": "bashirk",
+        "first_response_at": "2026-10-29T10:52:55Z",
+        "responder": "Gianni135",
+        "responder_association": "NONE",
+        "hours_to_first_response": 5.8
+      },
+      {
+        "number": 66133,
+        "created_at": "2026-10-25T18:53:46Z",
+        "state": "open",
+        "author": "candidovieira",
+        "first_response_at": "2026-11-04T12:52:31Z",
+        "responder": "skmanoj322",
+        "responder_association": "CONTRIBUTOR",
+        "hours_to_first_response": 234
+      },
+      {
+        "number": 66087,
+        "created_at": "2026-10-24T15:17:46Z",
+        "state": "open",
+        "author": "HiroyukiFuruno",
+        "first_response_at": "2026-10-28T21:45:25Z",
+        "responder": "yeskunall",
+        "responder_association": "CONTRIBUTOR",
+        "hours_to_first_response": 102.5
+      },
+      {
+        "number": 66080,
+        "created_at": "2026-10-24T10:49:02Z",
+        "state": "open",
+        "author": "suxiaoshao",
+        "first_response_at": "2026-10-28T16:11:37Z",
+        "responder": "dinocosta",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 101.4
+      },
+      {
+        "number": 65799,
+        "created_at": "2026-10-18T21:22:39Z",
+        "state": "open",
+        "author": "Z377A1",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 65780,
+        "created_at": "2026-10-18T11:44:29Z",
+        "state": "open",
+        "author": "cevdetch",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 65777,
+        "created_at": "2026-10-18T09:08:27Z",
+        "state": "closed",
+        "author": "vbmithr",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 65623,
+        "created_at": "2026-10-15T02:06:46Z",
+        "state": "open",
+        "author": "suxiaoshao",
+        "first_response_at": "2026-10-16T11:56:59Z",
+        "responder": "smitbarmase",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 33.8
+      },
+      {
+        "number": 65510,
+        "created_at": "2026-10-12T13:36:49Z",
+        "state": "open",
+        "author": "tom96da",
+        "first_response_at": "2026-10-15T12:31:03Z",
+        "responder": "smitbarmase",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 70.9
+      },
+      {
+        "number": 65495,
+        "created_at": "2026-10-12T06:48:36Z",
+        "state": "closed",
+        "author": "SHA85",
+        "first_response_at": "2026-10-13T20:18:39Z",
+        "responder": "yeskunall",
+        "responder_association": "CONTRIBUTOR",
+        "hours_to_first_response": 37.5
+      },
+      {
+        "number": 65493,
+        "created_at": "2026-10-12T06:01:36Z",
+        "state": "open",
+        "author": "ondrej-simon",
+        "first_response_at": "2026-10-15T09:40:16Z",
+        "responder": "smitbarmase",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 75.6
+      },
+      {
+        "number": 65402,
+        "created_at": "2026-10-09T14:17:30Z",
+        "state": "open",
+        "author": "freeng",
+        "first_response_at": "2026-10-14T10:53:23Z",
+        "responder": "smitbarmase",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 116.6
+      },
+      {
+        "number": 65255,
+        "created_at": "2026-10-06T20:42:09Z",
+        "state": "closed",
+        "author": "vladimir-shlobin",
+        "first_response_at": "2026-10-06T22:36:41Z",
+        "responder": "yeskunall",
+        "responder_association": "CONTRIBUTOR",
+        "hours_to_first_response": 1.9
+      },
+      {
+        "number": 65218,
+        "created_at": "2026-10-06T07:31:11Z",
+        "state": "closed",
+        "author": "skel84",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 65124,
+        "created_at": "2026-10-03T14:18:51Z",
+        "state": "open",
+        "author": "white-echidna",
+        "first_response_at": "2026-10-05T16:28:32Z",
+        "responder": "yeskunall",
+        "responder_association": "CONTRIBUTOR",
+        "hours_to_first_response": 50.2
+      },
+      {
+        "number": 65066,
+        "created_at": "2026-10-02T05:03:25Z",
+        "state": "open",
+        "author": "suxiaoshao",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 64695,
+        "created_at": "2026-09-24T05:12:27Z",
+        "state": "open",
+        "author": "WenMaoLin",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 64458,
+        "created_at": "2026-09-18T15:27:20Z",
+        "state": "open",
+        "author": "olly-techie",
+        "first_response_at": "2026-09-18T19:30:10Z",
+        "responder": "yeskunall",
+        "responder_association": "CONTRIBUTOR",
+        "hours_to_first_response": 4
+      },
+      {
+        "number": 64449,
+        "created_at": "2026-09-18T10:56:19Z",
+        "state": "open",
+        "author": "Yahook",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 64448,
+        "created_at": "2026-09-18T10:56:18Z",
+        "state": "open",
+        "author": "Yahook",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 64445,
+        "created_at": "2026-09-18T10:55:53Z",
+        "state": "open",
+        "author": "Yahook",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 64389,
+        "created_at": "2026-09-17T11:30:16Z",
+        "state": "open",
+        "author": "Yahook",
+        "first_response_at": null,
+        "responder": null,
+        "responder_association": null,
+        "hours_to_first_response": null
+      },
+      {
+        "number": 64053,
+        "created_at": "2026-09-10T20:20:21Z",
+        "state": "open",
+        "author": "ilhangrn",
+        "first_response_at": "2026-09-11T10:47:31Z",
+        "responder": "mertkanakkoc",
+        "responder_association": "CONTRIBUTOR",
+        "hours_to_first_response": 14.5
+      },
+      {
+        "number": 64050,
+        "created_at": "2026-09-10T19:40:08Z",
+        "state": "open",
+        "author": "vladimir-shlobin",
+        "first_response_at": "2026-09-14T15:15:13Z",
+        "responder": "dinocosta",
+        "responder_association": "MEMBER",
+        "hours_to_first_response": 91.6
+      }
+    ]
+  },
+  "api_calls": {
+    "core_remaining_before": 4859,
+    "core_remaining_after": 4822,
+    "core_calls_used": 37,
+    "search_remaining_after": 29
+  }
+}
