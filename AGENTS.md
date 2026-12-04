@@ -626,6 +626,9 @@ builds or other measurements.
   text in the apps, commit and PR messages), use the `clarity` skill if it is available
   (`riipandi:clarity` in Claude Code). If it is not available, follow the same intent: specific,
   plain, no filler or marketing tone.
+- Diagrams and charts: use Mermaid blocks in docs and reports where a flow, sequence, or comparison
+  reads faster as a picture (keep the table next to a chart). Run `make check-diagrams` before
+  committing them.
 - Docs and code comments in English. Markdown is checked with `rumdl` (`.rumdl.toml`): run
   `make fmt-md` before committing docs.
 - Commit messages: Conventional Commits (`feat(gpui): ...`, `docs: ...`).
