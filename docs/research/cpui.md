@@ -1576,12 +1576,20 @@ Friction log, in the order it happened. Times are rough.
 
 ## Next steps
 
-Phase 2 batch B, cpui, not started: item 5 (accessibility audit: the canvas editor already sets a
-role and label; the `Table`, list and focus order need checking with Accessibility Inspector and
-VoiceOver; IME and i18n: the Fonts window needs the mixed-script line, and composition in the
-search box and the editor needs a manual test with a Japanese input source), item 6 (clipboard
-text and JSON exist; images, file drop onto the list and dragging a row out do not), item 7
-(file dialogs: `Ui::show_file_dialog` is used for the database; Export, Import and the confirm
-dialog before Delete Row are missing), item 8 (notifications: `cpui-notify` is documented in
-`vendor/cpui/docs/notifications.md`), item 14 (`panic-bg`: a background thread panic with a
-hook that shows the error). Also open: `images` (item 3).
+Phase 2 batch B is done for cpui: items 1 to 8 (editor, layout, images, accessibility, IME,
+clipboard and drag and drop, dialogs, notifications), 14 (crash handling), 15 and 15b (routing and
+the collapsible sidebar) and 17 (themes) are built, tested and in the ledger. What is left in batch
+B needs a person at the machine, and each has a KNOWN_ISSUES entry:
+
+- VoiceOver reading the windows, and IME composition with a real input source (KI-071);
+- a real file drop from Finder, and a real mouse drag of the sidebar divider (KI-076, KI-087);
+- answering the notification permission question to see the banner and its click (KI-081), and
+  choosing a file in the native Save and Open panels (KI-079);
+- Reduce Motion turned on in System Settings (KI-087).
+
+Not built because cpui has no API: dragging a row out as a file (KI-075), action buttons on
+notifications (KI-080), a named data grid and sidebar divider for screen readers (KI-070, KI-086).
+A panic on the main thread was not tried (see "Crash handling").
+
+Batch C for cpui, not started: single instance and deep links, Dock badge and autostart, Keychain,
+animation (the sidebar already uses `animate_with`), web view, Files window, charts, terminal.
