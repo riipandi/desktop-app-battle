@@ -1,0 +1,782 @@
+# GPUI (key: `gpui`)
+
+Research date: 2026-12-04. Source: sparse clone of `zed-industries/zed` in `vendor/gpui`
+(paths below are relative to `vendor/gpui/`, which holds `crates/gpui`, `crates/gpui_macos`, and
+related crates, plus `script/`). Nothing was built or run: build behavior is marked "unverified"
+where it was not read from source.
+
+## Summary
+
+| Area            | Verdict                                                  | Short evidence                                                                                                                                                                    |
+| --------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Multi-window    | yes (partial for parent/child)                           | `cx.open_window` + `WindowKind::{Normal,PopUp,Floating}` in 0.2.2 (`Dialog` only on main). No `parent` field. Verified: 5 floating children, closed with the main window by hand. |
+| System tray     | no (not built in)                                        | No tray/status-item code. `tray-icon 0.28` created inside the run closure works on macOS (icon visible in the menu bar, screenshot taken).                                        |
+| Packaging       | partial (no generic tool)                                | Only Zed's own scripts (`script/bundle-mac`, `bundle-linux`, `bundle-windows.ps1`). GPUI has no bundler or auto-update.                                                           |
+| Background work | yes                                                      | `cx.background_spawn` / `cx.spawn` with `WeakEntity::update`. Optional `gpui_tokio` bridge.                                                                                       |
+| Platforms       | macOS, Windows, Linux (X11+Wayland), also web/iOS crates | `crates/gpui_platform/Cargo.toml:41-71`                                                                                                                                           |
+| Maturity        | pre-1.0, very active, API churn                          | README says "pre-1.0. There will often be breaking changes" (`crates/gpui/README.md:5`)                                                                                           |
+
+Key finding for pinning: only crates.io `gpui 0.2.2` is usable as a normal dependency. The current
+`main` has a different layout (`gpui_platform`, `gpui_macos`, ...) that is not published. See
+"Version/commit".
+
+## Version/commit
+
+Decision (user): the bench app uses the crates.io release `gpui = "=0.2.2"` (published 2025-10-22,
+the only recent release; no newer GPUI exists on crates.io). The earlier plan to pin zed `main`
+(rev `e0c88ef2133859cfe0259df9db2b80570588cda4`) was dropped. Notes below that cite paths such as
+`crates/gpui/src/...` were read from `vendor/gpui`, which is `main`, not 0.2.2; the bench app code
+was written against the 0.2.2 source in `~/.cargo/registry/src/*/gpui-0.2.2`. Where main and 0.2.2
+differ, the section says so.
+
+- Dependency: `gpui = { version = "=0.2.2", features = ["runtime_shaders"] }`; entry point
+  `gpui::Application::new().run(|cx: &mut App| ...)` (`gpui-0.2.2/src/app.rs:132,174`).
+- Switch to 0.2.2 cost: a stale `Cargo.lock` from the git attempt failed resolution
+  (`failed to select a version for core-foundation`), fixed with `cargo generate-lockfile`. About 20
+  call sites changed: `on_window_closed` has no window id, `track_scroll` takes the handle by value,
+  `EntityInputHandler` lacks `set_selected_text_range`/`text_length_utf16`/
+  `selection_bounds_for_range`, `Window::on_next_frame` does not wake the platform, and there is no
+  `Window::refresh_interval`, no frame-rate limit options in `WindowOptions`, and no
+  `gpui_platform`.
+- Needs full Xcode with the Metal toolchain: `cargo build` failed in `gpui`'s `build.rs` with
+  `error: cannot execute tool 'metal' due to missing Metal Toolchain`, with the hint
+  `xcodebuild -downloadComponent MetalToolchain`.
+  The app uses the `runtime_shaders` feature (shaders are compiled when the app starts) instead of
+  installing a system component. This adds to cold start: first launch on a machine about 1.2 s,
+  later launches about 0.45-0.5 s. Re-measure without `runtime_shaders` after
+  `xcodebuild -downloadComponent MetalToolchain` (needs a download, not done here).
+- `gpui` 0.2.2 depends on `gpui_http_client 0.2.2` (zed-reqwest); see "HTTP".
+- Rust: toolchain is `stable` (`rustc 1.100.1` here); crate builds on edition 2024.
+
+### What main (rev `e0c88ef`) adds over 0.2.2
+
+From reading both trees (not run): `gpui_platform` crate and `gpui_platform::application()`;
+`WindowKind::Dialog` (0.2.2 has `Normal`, `PopUp`, `Floating`);
+`WindowOptions::inactive_frame_interval` / `low_power_frame_interval` / `thermal_frame_interval`;
+`Window::refresh_interval` and display refresh queries; `on_next_frame` waking the platform;
+`on_window_closed` passing the window id;
+`EntityInputHandler::set_selected_text_range`/`text_length_utf16`; profiler feature
+(`FrameTimingCollector`); `Window::notify_text_input_changed`; hot-reload hooks behind a cfg
+(`gpui_hot_reload` in `app.rs`). Main is not published to crates.io; its dependencies are
+`publish = false` workspace crates, so it can only be used as a git dependency.
+
+## Multi-window
+
+Verdict: **yes**, with a caveat: no explicit parent/child relation. Platform backends infer the
+parent.
+
+- API:
+  `App::open_window(options: WindowOptions, build_root_view) -> anyhow::Result<WindowHandle<V>>`
+  (`crates/gpui/src/app.rs:1773-1777`). It can be called from any `&mut App`, including inside event
+  handlers (see `examples/window.rs`, buttons "Normal", "Popup", "Floating", "Dialog"). A window
+  draws once before `open_window` returns (`crates/gpui/src/app.rs:1798-1803`).
+- `WindowOptions` fields (`crates/gpui/src/platform.rs:2750-2835`): `window_bounds`
+  (`Option<WindowBounds>`, `WindowBounds::Windowed(Bounds)`), `titlebar`, `focus`, `show`, `kind`,
+  `is_movable`, `is_resizable`, `is_minimizable`, `display_id`, `window_background`, `app_id`,
+  `window_min_size`, `window_decorations`, `icon` (X11 only), `tabbing_identifier`,
+  `use_display_p3`, and frame-rate limits. There is **no `parent` field**.
+- `WindowKind` (`crates/gpui/src/platform.rs:2988-3015`): `Normal`, `PopUp` (above all windows,
+  alerts/popups), `AnchoredPopup(PopupOptions)` (parent-anchored menu-like popup, not supported on
+  every platform), `Floating` ("appears on top of its parent window"), Wayland `LayerShell`, and
+  `Dialog` ("on top of its parent window and blocks interaction with it until closed").
+- How the parent is chosen, per platform (read from source):
+  - macOS: `Dialog` becomes a native sheet attached to `NSApp.mainWindow` (or to its currently
+    attached sheet, so repeated dialogs stack): `crates/gpui_macos/src/window.rs:1331-1345`. If
+    there is no main window (for example the app is hidden), the window is created without a sheet
+    parent (`if !main_window.is_null()`, line 1332). `Floating` is an `NSPanel` with
+    `NSFloatingWindowLevel` (`window.rs:1081`, `1300-1303`): it floats above normal windows of the
+    app, but it is not a child of a specific window, and nothing in this code closes it with the
+    parent.
+  - Windows: `Dialog` uses `GetActiveWindow()` as parent and disables it with
+    `EnableWindow(parent, false)`, giving a modal window
+    (`crates/gpui_windows/src/window.rs:468-477`).
+  - Linux X11: `Dialog` registers as child of the parent and sets `_NET_WM_WINDOW_TYPE_DIALOG`
+    (`crates/gpui_linux/src/linux/x11/window.rs:652-675`).
+  - Linux Wayland: `Floating` and `Dialog` set the xdg toplevel parent; `Dialog` also uses
+    `xdg_dialog` with `set_modal()` (`crates/gpui_linux/src/linux/wayland/window.rs:266-281`).
+- Close with parent: not automatic. Build it manually: keep child `WindowHandle`s in the main view
+  and call `handle.update(cx, |_, window, _| window.remove_window())` for each
+  (`Window::remove_window`, `crates/gpui/src/window.rs:2973`) when the main window closes. Hooks:
+  `App::on_window_closed(|cx, window_id| ...)` (`crates/gpui/src/app.rs:3120`),
+  `Window::on_window_should_close` (`window.rs:7831`), `Entity::on_release`-style callbacks. The
+  macOS `Dialog` sheet closes with its parent only in the sense that a sheet cannot outlive its
+  window (not verified at runtime).
+- Quit behavior: `QuitMode::Default` is `Explicit` on macOS and `LastWindowClosed` elsewhere
+  (`crates/gpui/src/app.rs:529-539`); set it with `Application::with_quit_mode` (`app.rs:296`) or
+  `App::set_quit_mode` (`app.rs:2346`). Needed for a tray app that keeps running with no window.
+- Passing state between windows: entities are `Entity<T>` handles that can be cloned into another
+  window's root view (`examples/move_entity_between_windows.rs`), or use `cx.set_global` /
+  `Global` (`examples/set_menus.rs` uses a global). Subscriptions and `cx.emit` work across windows.
+- Open/close of any window: `cx.windows()` (`app.rs:1715`), `cx.active_window()` (`app.rs:1732`).
+- Hide/show a window: GPUI has no `Window::hide`/`show`. Available: `Window::minimize_window`
+  (`window.rs:7596`), `Window::activate_window` (`window.rs:7586`), `WindowOptions::show = false` at
+  creation, and `App::hide()` (macOS `NSApplication.hide`, `crates/gpui_macos/src/platform.rs:697`).
+  `App::hide` is a no-op on Windows (`crates/gpui_windows/src/platform.rs:714`) and ignored on Linux
+  (`crates/gpui_linux/src/linux/platform.rs:762-764`). Tray "Hide" therefore works only on macOS
+  without extra code; otherwise use minimize (partial).
+- Bench implication: for "open child up to 5 times from the main window", `Dialog` on macOS stacks
+  sheets and blocks the main window (so the button cannot be pressed again). Use
+  `WindowKind::Floating` for the 5 repeatable children (always above normal windows) and optionally
+  one `Dialog` to demo modal. Record that "close with parent" is hand-coded.
+
+## System tray
+
+Verdict: **no, not built in** (gpui has no tray API). Use the external `tray-icon` crate.
+
+- Evidence of absence: case-insensitive search for `tray`, `statusitem`, `NSStatusBar` in the cloned
+  `crates/gpui`, `crates/gpui_macos`, `crates/gpui_linux`, `crates/gpui_windows`,
+  `crates/gpui_platform` returned nothing relevant (the only hit for "tray" was an unrelated comment
+  in `crates/gpui_windows/src/events.rs:1361`). The `Platform` trait offers app menu bar
+  (`set_menus`, `crates/gpui/src/platform.rs:529`), Dock menu (`set_dock_menu`, `platform.rs:534`),
+  and `set_activation_policy` (`platform.rs:417`), but no status item.
+- `tray-icon` (Tauri project): crates.io `0.28.0` (2026-12-03), license `MIT OR Apache-2.0`,
+  `rust_version 1.92` (<https://crates.io/api/v1/crates/tray-icon>); repo `tauri-apps/tray-icon`,
+  Apache-2.0, pushed 2026-12-03 (`gh api repos/tauri-apps/tray-icon`). Its README states: "On macOS,
+  an event loop must be running on the main thread so you also need to create the tray icon on the
+  main thread"; on Windows and Linux AppIndicator "an event loop must be running on the thread";
+  events come from `TrayIconEvent::receiver()` / `MenuEvent::receiver()` or `set_event_handler`
+  (<https://raw.githubusercontent.com/tauri-apps/tray-icon/dev/README.md>). Linux default backend
+  needs GTK3 + libappindicator (or libayatana), or the `ksni` backend.
+- Compatibility with GPUI's event loop on macOS (reasoned from source, **not tested**):
+  - GPUI runs the standard `[NSApp run]` (`crates/gpui_macos/src/platform.rs:566-568`), and the
+    closure passed to `Application::run` is called from `applicationDidFinishLaunching`
+    (`platform.rs:1360-1391`, `finish_launching.take()`) on the main thread. So creating the
+    `TrayIcon` inside that closure satisfies tray-icon's requirement (main thread, event loop
+    running).
+  - Events: call `MenuEvent::set_event_handler(Some(move |e| tx.try_send(e)))` /
+    `TrayIconEvent::set_event_handler(...)` with an `async_channel`/`futures` channel sender, then
+    in GPUI
+    `cx.spawn(async move |cx| { while let Ok(ev) = rx.recv().await { ... } })` with
+    `cx.update(|cx| handle(ev, cx))` inside the loop
+    and `.detach()` it. Waking works because futures spawned with `cx.spawn` run on the foreground
+    executor, driven by the platform dispatcher (`crates/gpui/src/executor.rs:378`). Alternative:
+    poll `MenuEvent::receiver()` from a timer task (wastes idle CPU, avoid).
+  - The `TrayIcon` must be kept alive (store it in a `Global` or a struct held by the app; dropping
+    it removes the icon) and only touched from the main thread (it is not `Send`).
+  - Tray menu items: Show (activate app + `window.activate_window()`; on macOS also
+    `cx.activate(true)`), Hide (`cx.hide()` on macOS, `minimize_window` elsewhere), Open child (call
+    the same function as the button), Quit (`cx.quit()`, `crates/gpui/src/app.rs:1457`). Dynamic
+    icon/menu: `TrayIcon::set_icon`, `set_menu`, `MenuItem::set_text` from tray-icon (API names from
+    tray-icon docs, unverified here).
+  - With `QuitMode::Explicit` (macOS default) the app survives closing the last window, which fits a
+    tray app.
+  - Menu-bar-only mode: `App::set_activation_policy(ActivationPolicy::Accessory)` hides the Dock
+    icon while windows still work (`crates/gpui/src/app.rs:2358`, `platform.rs:160-173`). Not needed
+    for the bench.
+  - Windows and Linux: unverified. tray-icon on Windows needs a Win32 message loop on that thread;
+    GPUI runs its own Win32 loop on the main thread (`crates/gpui_windows`), which is probably
+    enough, but this was not checked. On Linux GTK/AppIndicator needs a GTK loop, which GPUI does
+    not run (it uses calloop with X11/Wayland), so use tray-icon's `ksni` backend there
+    (unverified).
+- No known GPUI+tray-icon example in the cloned repo. A GitHub code search was attempted
+  (`gh search code`) but returned nothing usable; treat third-party examples as unverified.
+
+## Packaging & distribution
+
+Verdict: **partial / no generic tooling**. GPUI is a library; there is no official bundler,
+installer generator, or updater for GPUI apps. Only Zed's own release scripts exist and can be cited
+or copied.
+
+- macOS `.app` + `.dmg` (Zed): `script/bundle-mac`
+  - Uses a forked `cargo-bundle` (`script/bundle-mac:79-80`,
+    `cargo install cargo-bundle --git https://github.com/zed-industries/cargo-bundle.git --branch zed-deploy`),
+    run as `cargo bundle --target ... --select-workspace-root` (`bundle-mac:127`). Metadata is in
+    `[package.metadata.bundle*]` in `crates/zed/Cargo.toml` (`icon`, `identifier`, `name`,
+    `category`, `osx_minimum_system_version`, `osx_info_plist_exts`, `osx_url_schemes`; read via
+    `gh api repos/zed-industries/zed/contents/crates/zed/Cargo.toml`).
+  - Signing and notarization:
+    `codesign --deep --force --timestamp --options runtime --entitlements ... --sign "$IDENTITY"`
+    (`bundle-mac:241-245`), `hdiutil create -volname Zed -srcfolder ... -format UDZO`
+    (`bundle-mac:298`), `notarytool submit --wait` (`bundle-mac:313`), `stapler staple`
+    (`bundle-mac:315`). Ad-hoc signing for local builds: `codesign --force --deep ... --sign -`
+    (`bundle-mac:260`). A `.dmg` with an `/Applications` symlink is built by hand
+    (`bundle-mac:284-298`).
+  - Required secrets: `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD`, `APPLE_NOTARIZATION_KEY`,
+    `APPLE_NOTARIZATION_KEY_ID`, `APPLE_NOTARIZATION_ISSUER_ID` (`bundle-mac:144`).
+  - For the bench: `cargo-bundle` upstream (not the Zed fork) or a hand-written `Info.plist` script
+    is enough to produce an `.app`; `hdiutil create` makes the `.dmg`. Whether upstream
+    `cargo-bundle` works with a GPUI binary is unverified (nothing GPUI-specific should be needed).
+- Linux: `script/bundle-linux` builds a tarball (`bundle-linux:252`, `tar -czvf`) with a `.desktop`
+  file (`bundle-linux:239`); Flatpak under `script/flatpak/` (a `--flatpak` flag exists,
+  `bundle-linux:14`); no `.deb`/AppImage scripts seen in `script/` (unverified for CI configs
+  outside the sparse checkout).
+- Windows: `script/bundle-windows.ps1` uses Inno Setup (`$innoDir`, line 99-143) producing an
+  installer `.exe`, with Azure code signing env vars (`bundle-windows.ps1:82`). No `.msi` seen.
+- Auto-update: not in GPUI. Zed implements it in its own `crates/auto_update` (listed in
+  `Cargo.toml` workspace members), which is not part of the gpui crates (so unusable as a library
+  without pulling Zed internals; unverified in detail).
+- Icon/metadata: only through the bundler metadata above. Window icon for X11 via
+  `WindowOptions::icon` (`crates/gpui/src/platform.rs:2827-2828`). Windows exe icon/manifest:
+  `windows-manifest` feature (`crates/gpui/Cargo.toml:27`).
+
+## Platform support
+
+- macOS (Metal): `crates/gpui_macos` (+ `gpui_apple`), used when `target_os = "macos"`
+  (`crates/gpui_platform/src/gpui_platform.rs:66`). Primary target. Minimum macOS used by Zed
+  bundles: 12.0 (`osx_minimum_system_version = "12.0"` in `crates/zed/Cargo.toml` bundle metadata).
+- Windows: `crates/gpui_windows` (Win32 + DirectWrite, DirectX), selected at
+  `gpui_platform.rs:67-70`; README: "Windows - no features are required"
+  (`crates/gpui/README.md:30-32`).
+- Linux/FreeBSD: `crates/gpui_linux` with `wayland` and `x11` features
+  (`crates/gpui_linux/Cargo.toml:16-33`), wgpu-based renderer (`crates/gpui_wgpu`,
+  `gpui_platform/Cargo.toml:60`). README: enable at least one of `wayland`, `x11`
+  (`crates/gpui/README.md:28-30`).
+- Also present: iOS (`gpui_ios`) and web/wasm (`gpui_web`, `crates/gpui/examples/README.md:8-14`),
+  which are out of scope for the bench.
+- Only macOS arm64 can be tested locally; other platforms are documented by source only.
+
+## Maturity
+
+- License: `crates/gpui/Cargo.toml:6` `license = "Apache-2.0"` (same for `gpui_platform`,
+  `gpui_macos`). The zed repo as a whole is mixed (GitHub reports `NOASSERTION`; files
+  `LICENSE-APACHE`, `LICENSE-GPL` at the repo root). Only the GPUI crates matter for the bench;
+  check `cargo tree` for GPL crates is not needed because the git dependency pulls only the gpui
+  crates (not verified).
+- Activity: repo `pushed_at` 2026-12-04; 100+ commits touching `crates/gpui` since 2026-09-04
+  (`gh api "repos/zed-industries/zed/commits?path=crates/gpui&since=2026-09-04..."` returned 100,
+  the page cap). Stars: 96k (GitHub API).
+- Releases: GPUI crates.io 0.2.2 (2025-10-22) is the last. No stable version policy: pre-1.0,
+  breaking changes expected (`crates/gpui/README.md:5`). The crate layout changed after 0.2.2
+  (platform backends moved to `gpui_macos`/`gpui_linux`/`gpui_windows`,
+  `gpui_platform::application()` replaced `Application::new()`).
+- Docs: README, module docs (`_ownership_and_data_flow`, `_accessibility`),
+  `crates/gpui/docs/contexts.md` and `key_dispatch.md`, 40+ examples in `crates/gpui/examples/`
+  (list: `ls crates/gpui/examples`). No book; README says "the best way to learn is to read the Zed
+  source code" (`crates/gpui/README.md`, last paragraph). Docs site `https://gpui.rs` (from
+  `Cargo.toml:11`).
+- Widgets: GPUI has primitives only (`div`, `uniform_list`, `list`, `img`, `svg`, `canvas`, ...). No
+  button, text input, or table widget. A text input must be written against `EntityInputHandler`
+  (`examples/input.rs`, 912 lines) or taken from third-party kits (for example `gpui-component`
+  0.12.0 on crates.io, repo `longbridge/gpui-kit`; its compatibility with a git rev of `gpui` is
+  unverified, its manifest mentions "gpui-pre-*" snapshots).
+- Profiling support is built in: feature `profiler` (`crates/gpui/Cargo.toml:41`), see "first frame"
+  and "frame times" below.
+
+## Notes for the bench app
+
+### Pin
+
+See "Version/commit": `gpui = "=0.2.2"` with `runtime_shaders`. `Cargo.lock` is committed. All
+dependencies in `apps/gpui-bench/Cargo.toml` use exact `=x.y.z` versions.
+
+### Startup and app skeleton
+
+```rust
+use gpui::{App, Bounds, WindowBounds, WindowOptions, px, size, prelude::*};
+
+fn main() {
+    let t0 = std::time::Instant::now();            // process-start proxy; see below
+    gpui_platform::application().run(move |cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(1024.), px(768.)), cx);
+        cx.open_window(
+            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            |window, cx| cx.new(|cx| MainView::new(window, cx)),
+        ).unwrap();
+        cx.activate(true);
+    });
+}
+```
+
+Names verified in `crates/gpui_platform/src/gpui_platform.rs:14` (`application()`),
+`crates/gpui/src/app.rs:317` (`Application::run`), `crates/gpui/src/platform.rs:2750`
+(`WindowOptions`), `examples/hello_world.rs:83-100`. Set
+`Application::with_quit_mode(QuitMode::LastWindowClosed)` if the exit semantics should be the same
+on all platforms; call `cx.quit()` for `--exit-after-first-frame` and scenario end.
+
+### First frame detection (startup metric)
+
+- Window API: `Window::on_next_frame(callback)` runs the closure "directly after the current frame
+  is rendered" (doc, `crates/gpui/src/window.rs:3306-3313`). Source order matters: in the platform
+  frame request handler the pending next-frame callbacks run **before** the draw/present of that
+  request (`window.rs:2271-2287`, then `draw` + `present` at `2292-2316`). Also `open_window`
+  already calls `window.draw` once before returning (`app.rs:1802`), and that frame is not
+  necessarily on screen yet.
+- Recommended robust measure (conservative, up to one extra refresh interval, 8-16 ms on a 120/60 Hz
+  display): inside the `open_window` build closure do
+  `window.on_next_frame(move |window, _| window.on_next_frame(move |_, cx| { print; cx.quit(); }))`,
+  printing `FIRST_FRAME_MS=...` inside the inner callback
+  The inner callback runs at the start of the following frame request, so the first frame has been
+  presented. The one-callback variant gives a lower bound (the first present has been requested, not
+  necessarily completed).
+- Precise alternative: enable feature `profiler` on `gpui` (`crates/gpui/Cargo.toml:41`) and use
+  `gpui::profiler::FrameTimingCollector::new().collect_unseen()`
+  (`crates/gpui/src/profiler.rs:1635-1660`) returning `FrameEvent`s; `FrameTiming` has
+  `draw_start/draw_end/signal_at` and `PresentTiming` has `present_start/present_end`
+  (`profiler.rs:790-810`, `951-962`). Note enabling `profiler` adds overhead and deps
+  (`hdrhistogram`), so use it only for the frame-time scenarios, not for cold start/memory runs, or
+  document it.
+- Process-launch time: `std::time::Instant` at the first line of `main` ignores dyld/runtime init
+  before `main`. The bench harness (`hyperfine`) measures full process time anyway; the in-app
+  `FIRST_FRAME_MS` is measured from `main`. Say which in the report.
+
+### Virtual list (10,000 rows)
+
+- `gpui::uniform_list(id, item_count, |range, window, cx| -> Vec<impl IntoElement>)`
+  (`crates/gpui/src/elements/uniform_list.rs:22-26`). Renders only the visible range; rows must have
+  the same height. In a view use `cx.processor(|this, range, window, cx| ...)` to get `&mut Self`
+  (`examples/uniform_list.rs:19-39`). Give the container a definite height:
+  `div().size_full().child(uniform_list(...).h_full())`.
+- Programmatic scroll for the scroll scenario: `UniformListScrollHandle::new()` +
+  `.track_scroll(&handle)` (`uniform_list.rs:679`) and
+  `handle.scroll_to_item(ix, ScrollStrategy::Top)` (`uniform_list.rs:150`), called from a timer task
+  and followed by `cx.notify()`. A true wheel event simulation is not provided; use `scroll_to_item`
+  each frame (document this).
+- There is also a variable-height `list` element (`crates/gpui/examples/list_example.rs`), not
+  needed.
+- Filtering: change `item_count` and the closure data when search results arrive.
+
+### Background work and SQLite (record this pattern)
+
+Pattern: **framework executor** (`BackgroundExecutor`, a platform thread pool) with results
+delivered to the foreground via `cx.spawn` + `WeakEntity::update`. Optional alternative: std
+thread + channel.
+
+- `cx.background_spawn(future)` (trait `AppContext`, `crates/gpui/src/app/async_context.rs:131`)
+  runs a `Send + 'static` future on a background thread; `cx.background_executor().spawn(...)` is
+  the same (`crates/gpui/src/executor.rs:120`). It returns a `Task<R>`: dropping it cancels, so
+  store it in the view or `.detach()` it.
+
+- `cx.spawn(async move |this: WeakEntity<T>, cx: &mut AsyncApp| { ... })` on `Context<T>`
+  (`crates/gpui/src/app/context.rs:225-235`) runs on the foreground (main) thread; use
+  `this.update(cx, |this, cx| { ...; cx.notify(); })` (`WeakEntity::update`,
+  `crates/gpui/src/app/entity_map.rs:886`) to mutate state. `spawn_in(window, ...)` / `update_in`
+  also give `&mut Window` (`context.rs:649`).
+
+- Concrete shape for "Load":
+
+  ```rust
+  fn load(&mut self, cx: &mut Context<Self>) {
+      let path = self.db_path.clone();
+      self._load = Some(cx.spawn(async move |this, cx| {
+          let rows = cx.background_executor().spawn(async move {
+              let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+              /* query, return Vec<Row> (or chunks via a channel for "first rows visible") */
+              anyhow::Ok(rows)
+          }).await;
+          this.update(cx, |this, cx| { this.rows = rows.unwrap_or_default(); cx.notify(); }).ok();
+      }));
+  }
+  ```
+
+  For "first rows visible" send the first chunk (for example 200 rows) through an `async_channel`
+  and `recv().await` in the foreground task, updating the entity per chunk; the background query
+  keeps running.
+
+- A long blocking query occupies one thread of the background pool; this is fine for the bench (the
+  generic `ThreadedDispatcher` sizes its pool with `available_parallelism`,
+  `crates/gpui/src/platform/threaded_dispatcher.rs:130-131`; which dispatcher macOS uses, probably
+  GCD in `gpui_apple`, was not checked: unverified), but do not run many blocking queries
+  concurrently. If an exclusive thread is preferred (stable timing), use `std::thread::spawn` +
+  `async_channel` and await the receiver in `cx.spawn`; record which one was used.
+  `rusqlite::Connection` is `Send` but not `Sync`: open it inside the task.
+
+- Writes: "Insert 10k" in one transaction with `conn.transaction()` inside `background_spawn`, then
+  update on completion.
+
+- Search: debounce is up to the app; for keystroke-to-update time, record `Instant::now()` in the
+  input handler and compare in the `this.update` closure after results arrive. Cancel the previous
+  query by dropping its `Task` (cooperative: the blocking rusqlite call cannot be interrupted unless
+  `Connection::get_interrupt_handle` is used).
+
+- Optional tokio: crate `gpui_tokio` (`crates/gpui_tokio/src/gpui_tokio.rs:11-25`,
+  `Tokio::spawn(cx, fut)`) bridges a tokio runtime (2 worker threads) into GPUI tasks; not needed
+  for rusqlite and it adds dependencies, so skip it.
+
+- Text input: GPUI has no text-input widget. The search box needs a custom view implementing
+  `EntityInputHandler` + `ElementInputHandler` (copy the pattern from `examples/input.rs`) or a
+  small stub that handles `on_key_down` for ASCII. Record this as a gap/extra work in the report.
+
+### Child windows
+
+```rust
+cx.open_window(
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(400.), px(300.)), cx))),
+        kind: WindowKind::Floating,        // repeatable x5; WindowKind::Dialog = modal (macOS sheet)
+        ..Default::default()
+    },
+    |_, cx| cx.new(|_| ChildView { shared: shared_state.clone() }),
+)
+```
+
+- Keep `Vec<WindowHandle<ChildView>>` in the app state to implement "closes with parent"
+  (`window.remove_window()` for each) and counting up to 5.
+- Share state with an `Entity<SharedState>` cloned into each child, with
+  `cx.observe(&shared, |_, _, cx| cx.notify())`.
+- Multi-window scenario metrics: RSS after opening; time via `Instant` around `open_window` and the
+  first-frame callback of the last child.
+
+### Tray
+
+- Create the tray inside the `Application::run` closure (main thread, after launch). Forward
+  `MenuEvent` / `TrayIconEvent` through an `async_channel` into a `cx.spawn` task as described in
+  "System tray". Hold the `TrayIcon` in a struct stored via `cx.set_global`. Needs a PNG/RGBA icon
+  (`tray_icon::Icon::from_rgba`).
+- If tray proves unreliable on a platform, keep the app working without it and write the gap here.
+  Do not fake it.
+
+### Known pitfalls
+
+- crates.io 0.2.2 and git main are different APIs; examples online using `Application::new()` are
+  stale.
+- README of main references unpublished crates. `gpui_macos` on crates.io is unrelated.
+- No built-in tray, text input, button, or window hide/show.
+- macOS: `QuitMode::Default` = `Explicit`, so closing the main window does not quit; call
+  `cx.quit()`.
+- macOS `Dialog` windows attach to `mainWindow` as sheets; with none (app hidden or tray-triggered)
+  it is a plain panel.
+- Frame rate: windows throttle when inactive (about 30 fps) and in Low Power Mode
+  (`WindowOptions::inactive_frame_interval`, `low_power_frame_interval`,
+  `crates/gpui/src/platform.rs:2786-2802`), which can distort frame-time numbers. Keep the window
+  focused, laptop on AC power, or set these options to `None` in the bench (and say so in the
+  report). Rendering is demand-driven: an idle window draws no frames, which helps idle CPU; an
+  `on_next_frame` callback is needed to force a frame.
+- Unverified in this research: actual build success of the git dependency, build time, binary size,
+  dependency count, runtime tray behavior, `Floating` window behavior when the main window is
+  minimized or closed.
+
+## Bench app implementation
+
+Crate: `apps/gpui-bench` (binary `gpui-bench`, about 4,500 lines of Rust incl. 220 lines of tests).
+Modules: `main.rs` (CLI, launch, tray/hotkey wiring), `ui.rs` (views, theme, layout), `ops.rs`
+(background operations), `scenario.rs` (scenario drivers and screenshot states), `db.rs`, `net.rs`,
+`bench.rs` (metrics), `actions.rs` (actions, keymap, menus), `text_input.rs`, `tray.rs`, `fonts.rs`,
+`platform.rs` (objc2 code), `tests.rs`. Numbers below are single runs on the dev machine (macOS
+arm64, 60 Hz display) to show that each path works. They are not benchmark results.
+
+### CLI and output
+
+- `--exit-after-first-frame` prints `FIRST_FRAME_MS=<float>`; every start prints `PID=<pid>`; every
+  opened window prints `WINDOW_ID=<NSWindow.windowNumber> NAME=<main|child-N|fonts>`.
+- `--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|http-load|http-concurrent|http-slow|update-check>`
+  prints one JSON object. Common fields: `scenario`, `first_frame_ms`, `first_frame_origin`.
+- Other flags: `--duration=<s>` (idle, scroll; default 10), `--db=<path>`, `--http-base=<url>`
+  (default `http://127.0.0.1:8787`), `--http-client=ureq|native`, `--update-url=<url>`,
+  `--update-pubkey=<base64>`, `--no-embedded-fonts`, `--native-titlebar`, `--keymap=<file.json>`,
+  `--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context>`, `--theme=light|dark`.
+  `--state` prints `STATE_READY` and keeps running.
+
+### Metric definitions (other apps must match)
+
+- **FIRST_FRAME_MS**: milliseconds from process creation to the first presented frame. Process start
+  comes from `proc_pidinfo(PROC_PIDTBSDINFO).pbi_start_tvsec/usec` (macOS, microsecond resolution,
+  set at fork), so it includes dyld and runtime init. The app prints `first_frame_origin`
+  (`process_start`, or `main_entry` where the start time is unavailable). "First frame presented" is
+  detected with two chained `Window::on_next_frame` callbacks created in the root view builder: the
+  outer one runs at the start of the first frame request (before that frame is presented), the inner
+  one at the start of the next request, by which time the first present has been issued. The
+  timestamp is taken in the inner callback. It can be up to one refresh interval (16.7 ms at 60 Hz)
+  later than the actual present.
+- **Frame time**: the interval between the starts of two consecutive frame requests of the main
+  window while a recorded phase runs. In a recorded phase every request draws (the view calls
+  `cx.notify()` each frame) and presents, so this is the interval between consecutive presented
+  frames. Reported: `frames`, `frame_ms_mean/p50/p95/p99/max` (nearest-rank percentiles),
+  `dropped_frames`, `refresh_interval_ms`, `dropped_threshold_ms`, `frame_window_ms`.
+- **Dropped frame**: an interval longer than 2x the display refresh interval. GPUI 0.2.2 cannot
+  report the refresh interval, but its macOS display link requests a frame at every vsync even when
+  nothing is dirty, so the app measures it: median gap between 31 idle `on_next_frame` callbacks,
+  taken before each recorded phase. Result here: 16.67 ms.
+- **idle**: wait 5 s after the first frame (`settle_s`), sample RSS (`ps -o rss= -p <pid>`), then
+  measure CPU for `duration_s` seconds with `getrusage(RUSAGE_SELF)` user+system time
+  (`idle_cpu_percent`). Fields: `rss_bytes`, `idle_cpu_percent`. Result: about 105 MB, 0.5 % CPU
+  (the display link keeps ticking, so GPUI is not at 0 % when idle).
+- **scroll**: for `duration_s` seconds the list scrolls by wall-clock time at 2,000 rows/s with
+  `UniformListScrollHandle::scroll_to_item(row, Top)` once per frame (no wheel events are
+  simulated).
+- **multiwindow**: 1 s after the first frame record RSS, open 5 children in one update, wait for
+  each child's first presented frame (`open_ms` from the first `open_window` to the last child's
+  frame), wait 1 s, record RSS again. Fields: `children`, `open_ms`, `rss_main_only_bytes`,
+  `rss_with_children_bytes`. Result: about 150 ms; RSS 106 MB main only.
+- **db-load**: trigger Load (100,000 rows) with recording on. `first_rows_ms`: trigger to the first
+  200 rows presented; `total_ms`: trigger to all rows applied and presented; `query_ms`: time inside
+  the background thread. Recording continues until 1 s after the trigger so the frame statistics
+  have enough samples. Result: first rows 32 ms, total 82 ms.
+- **db-search**: types `delta-05` one character at a time through the text input's input-method path
+  (`replace_text_in_range`); each keystroke starts a LIKE query (`%term%` on `name`, no debounce,
+  the previous query is cancelled). Per keystroke: `first_rows_ms` and `total_ms` measured from the
+  keystroke to the presented frame. Result: p50 key-to-first-rows 30 ms.
+- **db-write**: Insert 10k in one transaction on a background thread, recording frames for at least
+  1 s. Fields: `insert_ms` (background thread), `write_ms` (trigger to presented), `total_rows`.
+  Result: insert 10 ms, write 33 ms, 0 dropped frames.
+- **http-load / http-slow / http-concurrent**: fetch `items.json` (10,000 rows), the same with
+  `?delay_ms=2000` plus frame recording, and 100 small requests on a fixed pool of 8 threads.
+  Result: load total 68 ms; slow: p99 frame 28.6 ms; concurrent: 65 ms.
+- **update-check**: fetch and parse the manifest (see "Application update"). Result: 170-280 ms.
+
+### Background work pattern (answers the SQLite rule)
+
+Framework executor plus channel. The blocking work (rusqlite, ureq) is a closure run with
+`cx.background_spawn(...)` (GCD-backed thread pool on macOS). It streams chunks (first 200 rows,
+then 5,000) into an `async_channel::unbounded()`. A foreground task started with
+`cx.spawn_in(window, async move |this, cx| ...)` drains the channel and applies each chunk with
+`WeakEntity::update_in`, then waits for the next presented frame with the `on_next_frame` pair. The
+`Task` is stored in the view, so replacing it cancels the old one, and a `CancelGuard` (an
+`AtomicBool` set on drop) stops the blocking side; dropping the view when its window closes cancels
+whatever is running. No tokio. `rusqlite::Connection` is opened inside the closure.
+
+### Other implementation notes
+
+- List: `uniform_list` with 10,000 synthetic rows, row height fixed (24 px), selection state,
+  context menu built by hand (`deferred(anchored())`).
+- Text input: GPUI has no text input widget. `text_input.rs` (700 lines) is the 0.2.2
+  `examples/input.rs` plus change events, undo/redo, theme colors and focus handling.
+- Tray (`tray-icon 0.28`): created in the `Application::run` closure; events cross into GPUI with an
+  `async_channel` awaited by a `cx.spawn` task. Menu: Show, Hide, Open child, Check for updates,
+  Quit; the Open child label updates with the child count (dynamic menu update), clicks are counted.
+  Hide uses `cx.hide()` on macOS (whole app) and minimize elsewhere. GPUI has no per-window hide.
+  Icons: `assets/tray/macos/trayTemplate@2x.png` (36 px, scale factor 2, template image via
+  `TrayIconBuilder::with_icon_templated`), swapped for `trayBusyTemplate@2x.png` while a DB write or
+  HTTP fetch runs (`TrayIcon::set_icon_templated`); other platforms use
+  `assets/tray/color/tray-32.png` (not tested; the Windows `.ico` is not used). PNGs are decoded
+  with the `png` crate because `tray-icon` only takes RGBA or a file path. Verified in a screenshot
+  of the menu bar: normal icon, and the busy badge during `http-slow`. Only the dark menu bar was
+  checked; the light variant was not (changing the system appearance was out of scope). Menu clicks
+  were not exercised.
+- Global hotkey Ctrl+Opt+Cmd+B (`global-hotkey 0.11`): registers without error on this machine. The
+  first choice, Ctrl+Opt+Space, failed with `HotKey already registered` because macOS reserves it
+  for "Select next input source". The key press itself (show/hide) was not triggered by hand.
+- Cold start: single runs of `--exit-after-first-frame`, 8 runs each, median-ish values: 515-527 ms
+  with embedded fonts, 485-491 ms with `--no-embedded-fonts` (about 30 ms for registering 6 font
+  files; noisy, and includes `runtime_shaders` compile). Release binary after strip: 12 MB (includes
+  about 1.6 MB of font data). `cargo tree --prefix none -e normal | sort -u | wc -l`: 585 lines.
+  Incremental release build after a one-line change: about 27 s (`lto = "thin"`).
+
+## Fonts
+
+Verdict: system fonts by family name work; embedded fonts work, including Allo's static CFF `.otf`.
+
+- System fonts: `div().font_family("Helvetica Neue")` and `"Menlo"` render (Fonts window
+  screenshot). `".SystemUIFont"` selects the system UI font and is used for `--no-embedded-fonts`.
+- Embedding: `include_bytes!("../../../assets/fonts/...")` and
+  `cx.text_system().add_fonts(Vec<Cow<'static, [u8]>>)` (`gpui-0.2.2/src/text_system.rs:104`),
+  called before the first window opens. Family names after registration: `Allo`, `Obel Mono`.
+- CFF `.otf` (Allo Regular/Medium/Bold) loads on macOS: no error, three distinct weights drawn.
+  `AlloVariable.ttf` is therefore not embedded (it would add 2.4 MB). Windows and Linux were not
+  tested; on Linux GPUI 0.2.2 uses cosmic-text, which was not checked for CFF.
+- Weights: `font_weight(FontWeight::NORMAL | MEDIUM | BOLD)` picks the matching static face.
+  Helvetica Neue Medium looked the same as Regular in the screenshot (the system family has no
+  distinct Medium face in this selection; not investigated further).
+- Fallback: CJK (`漢字`) and emoji in the sample line render through CoreText fallback without extra
+  code, although Allo and Obel Mono have no such glyphs.
+- Cost: six files, about 1.6 MB of the 12 MB binary. Cold start about 30 ms slower than
+  `--no-embedded-fonts` (see "Other implementation notes"; single noisy runs).
+
+## HTTP
+
+- `gpui 0.2.2` has a non-optional dependency on `gpui_http_client 0.2.2` (zed-reqwest). It exposes
+  the trait `HttpClient` plus `FakeHttpClient` and `BlockedHttpClient`, and `App::http_client()` /
+  `Application::with_http_client` (`gpui-0.2.2/src/app.rs:165,1166`). No concrete network client is
+  published: the default client is a private `NullHttpClient` whose `send` fails with
+  `No HttpClient available` (`app.rs:2343`). Zed's concrete client lives in the unpublished
+  `reqwest_client` crate. Evidence: `--http-client=native --scenario=http-load` exits with
+  `HttpLoad failed: No HttpClient available`.
+- So only the shared client path is measurable: `ureq 3.5.2` (default rustls) on a fixed pool of 8
+  `std::thread::scope` threads inside one `cx.background_spawn` job. The `native` path stays in the
+  app as a working call into `cx.http_client()` and fails the way shown above.
+- UI integration: same channel pattern as SQLite. "Fetch" streams the parsed rows (first 200, then
+  the rest); "Fetch 100" sends a progress message per completed request, shown as
+  `Fetch 100: n/100`. Cancellation: replacing the operation or closing the window drops the
+  `CancelGuard`, which stops the workers between requests (an in-flight blocking `ureq` call is not
+  interrupted).
+- Dependency difference (ureq vs gpui's own client): not measurable, because the native client has
+  no implementation to link. `gpui_http_client` is in the dependency tree anyway.
+
+## Application update
+
+- Updater: `cargo-packager-updater 0.2.3` (default `rustls-tls`; it brings `reqwest 0.12` blocking).
+  Use: `UpdaterBuilder::new(version, Config { endpoints, pubkey, windows }).build()?.check()` on a
+  background thread (`ops::start_update_check`, `net::check_update`). It reads the static manifest
+  format (`version`, `notes`, `pub_date`, `platforms."macos-aarch64".{url, signature, format}`).
+- Fixtures: `scripts/update-fixtures.sh` (random minisign key, `latest.json`, `current.json`,
+  `tampered.json`). The public key is passed with `--update-pubkey=<base64>`; the app embeds a
+  separate default test key (`src/update-test.pub`).
+- Results (`--scenario=update-check`): `latest.json` gives `update_available: true`, `current.json`
+  (version 0.1.0) gives `false`, check time 170-280 ms including building the HTTP client.
+- Limit: `Updater::check()` does not verify any signature. `tampered.json` (wrong signature) is
+  reported as "update available". Verification happens inside `Update::download*`, which needs a
+  real signed bundle (packaging stage). `build()` worked outside an `.app` bundle on macOS.
+- Binary size added by the updater: not measured (a build without it was not made).
+- GPUI itself has no updater; Zed's is in `crates/auto_update`, tied to Zed's servers.
+
+## Testing
+
+Verdict: good support. The harness is behind the `test-support` feature (dev-dependency
+`gpui = { version = "=0.2.2", features = ["runtime_shaders", "test-support"] }`).
+
+- Tools: `#[gpui::test]` with `TestAppContext`; `VisualTestContext::from_window(handle.into(), cx)`
+  for window-level input: `simulate_click(point, modifiers)`, `simulate_input("text")`,
+  `simulate_keystrokes("down down up")`, `simulate_event(ScrollWheelEvent)`; `run_until_parked()` to
+  drive the foreground and background executors (including `background_spawn` work and channel
+  wakes); `cx.windows()`, `handle.read_with`, `handle.update`. Also `debug_bounds(selector)` with
+  `.debug_selector(...)`, but that records selectors only in debug builds
+  (`gpui-0.2.2/src/elements/div.rs:904`), so under `cargo test --release` it returns nothing. The
+  tests click at fixed coordinates computed from the layout constants in `ui::layout` instead.
+- Headless: yes. The test platform has no window server; the tests ran from a plain shell and opened
+  no visible window. Limit: test windows have no native window, so raw-window-handle based code
+  panics (`not implemented: Test Windows are not backed by a real platform window`,
+  `gpui-0.2.2/src/platform/test/window.rs:41`). `platform::hide_traffic_lights` is compiled out
+  under `cfg(test)` for that reason.
+- Not available in 0.2.2: snapshot/visual tests of rendered pixels, and an accessibility tree for
+  external end-to-end tools (not checked on main).
+- The app records the rendered range from inside `uniform_list` (`last_visible`) so a test can
+  assert that row 9,999 was laid out after a scroll.
+- Cases (8 tests, 222 lines in `src/tests.rs`, none ignored): filter returns matching rows; insert
+  updates the count; click Open child opens a window (and stops at 5); closing main closes children;
+  typing in the search box filters the list; scrolling to the end renders row 9,999; arrow keys move
+  the list selection; a keymap override rebinds an action.
+- Timing (`cargo test --release`): first test build 77 s, incremental 28 s, wall time with
+  build about 29-50 s, test run 0.02-0.11 s.
+
+## Window customization
+
+Evidence is from `gpui-0.2.2/src` and from screenshots of the running app (macOS 27 arm64).
+
+| Capability                           | macOS                                                                                                                                                                                                                                                                | Windows / Linux                                                                                          |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Hide native titlebar, draw into it   | built in: `TitlebarOptions { appears_transparent: true, .. }` (`platform/mac/window.rs:612,756`). Screenshot confirms.                                                                                                                                               | Windows: same option (not tested). Linux: client-side decorations via `window_decorations` (not tested). |
+| Keep and reposition traffic lights   | built in: `traffic_light_position` (`window.rs:426`); set to (14, 13) for the 40 px bar                                                                                                                                                                              | none (no such buttons)                                                                                   |
+| Drag region                          | not built in for a 40 px bar. Needs objc2: `[NSWindow performWindowDragWithEvent:[NSApp currentEvent]]` from the mouse-down handler (`platform.rs`). Not verified by hand (no pointer automation).                                                                   | `WindowControlArea::Drag` (Windows hit test), `Window::start_window_move()` (Wayland/X11)                |
+| Double-click to zoom                 | built in: `Window::titlebar_double_click()` reads `AppleActionOnDoubleClick` (`mac/window.rs:1501`). Not verified by hand.                                                                                                                                           | n/a                                                                                                      |
+| Frameless window with custom buttons | `titlebar: None` still gives a titled window with traffic lights. Hiding them needs objc2 (`standardWindowButton:` then `setHidden:`) through `raw-window-handle` (`platform.rs`). Custom buttons call `remove_window()` / `minimize_window()`. Screenshot confirms. | frameless is native there (not tested)                                                                   |
+| Rounded corners                      | native on macOS; the view also draws a 12 px rounded border                                                                                                                                                                                                          | draw them in the view with a transparent window (not tested)                                             |
+| Translucent/blur                     | built in: `window_background: WindowBackgroundAppearance::Blurred` plus a translucent root fill (`mac/window.rs:1257`). Screenshot confirms.                                                                                                                         | `Transparent`/`Blurred` exist; support varies (docs: "Not always supported")                             |
+| Shadow                               | native                                                                                                                                                                                                                                                               | `window_shadow` example uses client shadow (not tested)                                                  |
+| Min size, resizable, fullscreen      | `window_min_size`, `is_resizable`, `Window::toggle_fullscreen()`                                                                                                                                                                                                     | same API                                                                                                 |
+| Always on top                        | `WindowKind::PopUp` / `Floating` (children use `Floating`)                                                                                                                                                                                                           | same API                                                                                                 |
+| Light/dark following the system      | `Window::appearance()` and `observe_window_appearance` (`window.rs:1321,1711`); the app switches live                                                                                                                                                                | same API                                                                                                 |
+| Forcing light/dark in the app        | not available: no API to set the window appearance. The app keeps its own override (View > Toggle Dark Mode) and its own theme struct.                                                                                                                               | same                                                                                                     |
+| Custom cursors                       | `CursorStyle` enum only (pointer, I-beam, ...); no image cursors found in 0.2.2                                                                                                                                                                                      | same                                                                                                     |
+
+Theme: `ui::Theme` (11 colors) chosen per render from `UiState::is_dark()`. No built-in theme
+system. Open child windows share the 12 px rounding and a translucent fill; the main window is
+opaque.
+
+## Application menu
+
+Verdict: partial. Menus are native and shortcuts come from the keymap; several system features and
+state indicators are missing in 0.2.2. Evidence: `gpui-0.2.2/src/platform/app_menu.rs`,
+`platform/mac/platform.rs`.
+
+- Built in: `cx.set_menus(Vec<Menu>)`;
+  `MenuItem::{action, os_action, submenu, separator, os_submenu(Services)}`.
+  `OsAction::{Cut, Copy, Paste, SelectAll}` map to the responder selectors `cut:` `copy:` `paste:`
+  `selectAll:`; GPUI turns them into the action dispatched to the focused element, so Edit works in
+  the custom text input (handlers on `text_input::Cut/Copy/Paste/SelectAll`). `OsAction::Undo/Redo`
+  are always routed through `handleGPUIMenuItem:` (comment in `platform.rs:347`: no NSTextView to
+  enable them), so the app handles its own `Undo`/`Redo` actions.
+- Shortcuts shown in menus: taken from the same keymap (`keymap.bindings_for_action`,
+  `platform.rs:312`). With `--keymap` overrides the menu shows the new shortcut (the override is
+  applied before `set_menus`).
+- Window menu: a `Menu` named `"Window"` is registered as NSApp's windows menu (`platform.rs:271`),
+  which gives the window list. "Bring All to Front" has no GPUI API; the app calls `arrangeInFront:`
+  through objc2. "Help": no special type; the app registers the submenu titled `Help` with
+  `setHelpMenu:` via objc2 (not verified by opening the menu).
+- Not available: checkmark and radio items, enabled flags, relabeling in place, per-window menus,
+  context menus, the `Help` and `Window` system menu types, About panel. Workarounds in the app: the
+  dark-mode checkmark is a text prefix and the whole menu is rebuilt with `set_menus` when state
+  changes; "Recent" is a rebuilt submenu of inert items; enablement follows
+  `App::is_action_available`, so "Insert 10k rows" is disabled by not registering its handler while
+  a write runs (only effective while the main window is focused); About calls
+  `orderFrontStandardAboutPanel:` via objc2; the row context menu is a hand-built `deferred` +
+  `anchored` element.
+- App menu title: macOS shows the process name (`gpui-bench`), because the binary is not in a
+  bundle; the menu itself is named "GPUI Bench" in code. A bundled app would show the bundle name.
+- Services, Hide, Hide Others, Show All, Quit: `os_submenu(Services)`, `cx.hide()`,
+  `cx.hide_other_apps()`, `cx.unhide_other_apps()`, `cx.quit()`.
+- Not verified at runtime: opening the menus, the Services content, the Help search field, dictation
+  and emoji items (no pointer automation here). On Windows and Linux `set_menus` only stores the
+  menus (`platform/linux/platform.rs:474`, `platform/windows/platform.rs:516`) and `cx.get_menus()`
+  returns them; nothing draws a menu bar, so an app has to draw its own from that data.
+
+## Keyboard shortcuts
+
+- Scopes: `cx.bind_keys` with an optional key context. Contexts used: none (app-wide), `RowList`
+  (the list container, set with `.key_context()`), `TextInput`, `Child`. The deepest focused context
+  wins, so Cmd+A/Cmd+Z/arrows go to the text input when the search box is focused, and
+  Down/Up/Home/End go to the list when it is focused (test `ui_arrow_keys_move_the_list_selection`).
+- Chords: `KeyBinding::new("cmd-k cmd-t", ToggleDarkMode, None)` works as a multi-keystroke binding.
+  Not typed by hand; no automated test for the chord.
+- Rebinding: `--keymap=<file.json>` with `{"open_child": "cmd-j"}`; the app clears and rebinds
+  (`cx.clear_key_bindings`) and warns on unknown names. Test `keymap_override_rebinds_an_action`.
+- List navigation: Up/Down/PageUp/PageDown/Home/End, Enter opens the row in a child, Cmd+C copies
+  (`text_input::Copy` handled by the list), Escape closes a focused child, Tab/Shift+Tab call
+  `window.focus_next()/focus_prev()` (GPUI has no default Tab binding; they must be bound), with
+  `tab_index` on buttons and the list.
+- Global hotkey while unfocused: not built in. Used `global-hotkey 0.11`; registration of
+  Ctrl+Opt+Cmd+B succeeds here (Ctrl+Opt+Space is reserved by macOS). The key press was not
+  triggered by hand.
+- Layout independence (AZERTY/Dvorak): not tested. GPUI matches keystrokes by the produced key, not
+  the physical key (unverified).
+
+## Hot reload
+
+Verdict: no working hot reload (see the result at the end of this section). GPUI 0.2.2 has no hot
+reload of its own (searched `gpui-0.2.2` for `hot_reload`/`hotreload`: no hits; main has a
+`gpui_hot_reload` cfg hook, not published). The tool that can work with a plain Rust binary is
+Dioxus's `subsecond` (`dx serve --hotpatch`).
+
+- Setup in the app: cargo feature `hotpatch` (optional deps `subsecond =0.7.10`,
+  `dioxus-devtools =0.7.10`), `subsecond::call` around the main window render, a handler that calls
+  `refresh_windows()` after a patch, and `dioxus_devtools::connect_subsecond()`. Release builds do
+  not include any of it. `dx` itself: `cargo install dioxus-cli --locked` (0.7.10), about 10 minutes
+  of compile on this machine.
+
+## DX notes
+
+Friction log from building `apps/gpui-bench`. Times are rough, taken from the order of work; no
+stopwatch was used.
+
+| What I tried                                                           | What went wrong                                                                                                                                                                                                                                                                               | Fix and cost                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Git dependency on zed `main` (planned in the research)                 | Not built in the end: the decision changed to crates.io `=0.2.2` before the first successful build. Fetching the zed git repo alone took 2 min 56 s.                                                                                                                                          | Switched. About 20 call sites changed (list under "Version/commit").                                                                                                                                          |
+| First build of 0.2.2 after the switch                                  | `failed to select a version for core-foundation` (stale `Cargo.lock` from the git attempt)                                                                                                                                                                                                    | `cargo generate-lockfile`. 1 minute.                                                                                                                                                                          |
+| `cargo build --release` on a machine with Xcode but no Metal toolchain | `error: cannot execute tool 'metal' due to missing Metal Toolchain; use: xcodebuild -downloadComponent MetalToolchain` from `gpui`'s `build.rs`. The README lists Xcode as a requirement, not the separate component.                                                                         | Feature `runtime_shaders`, which costs start-up time. Needed a decision about what to install.                                                                                                                |
+| Reading API from `vendor/gpui` (it is `main`) while depending on 0.2.2 | Guessed wrong on `Window::refresh_interval`, `WindowOptions::inactive_frame_interval`, `on_window_closed(\|cx, window_id\|)`, `EntityInputHandler::set_selected_text_range`, `WindowKind::Dialog`, `gpui_platform::application()`. Each showed up as a compile error, not a runtime surprise. | Re-read the 0.2.2 source for each. About 15 minutes in total. For an AI assistant this is the main hazard: GPUI has no docs site per version, and training data and `main` disagree with the published crate. |
+| Text input                                                             | No widget. Copied `examples/input.rs` (main version first: 5 trait errors, then the 0.2.2 version) and added events, undo/redo, theming and focus.                                                                                                                                            | 700 lines of code, about 1 hour including the rework.                                                                                                                                                         |
+| `cx.background_spawn`, `cx.new`, `update_global`                       | `no method named ... found`; the compiler suggested the right trait import (`AppContext`, `BorrowAppContext`).                                                                                                                                                                                | 1 minute each, but non-obvious for a newcomer: methods live on traits that are not in the prelude.                                                                                                            |
+| `uniform_list(...).track_scroll(&handle)`                              | `expected UniformListScrollHandle, found &UniformListScrollHandle`; the method shadows the `StatefulInteractiveElement` one.                                                                                                                                                                  | Pass by value (clone).                                                                                                                                                                                        |
+| `tray-icon` event handler                                              | `MenuEvent::set_event_handler` takes `Option<Arc<dyn Fn>>`, `TrayIconEvent`'s takes a closure. Not GPUI, but cost a build cycle.                                                                                                                                                              | Wrapped in `Arc`.                                                                                                                                                                                             |
+| Tray plus global hotkey                                                | `global hotkey Ctrl+Opt+Space not registered: HotKey already registered` (reserved by macOS input-source switching).                                                                                                                                                                          | Moved to Ctrl+Opt+Cmd+B, which registers.                                                                                                                                                                     |
+| Frameless child window                                                 | `titlebar: None` still shows the three native buttons; there is no option to hide them.                                                                                                                                                                                                       | objc2 + `raw-window-handle` (about 30 lines in `platform.rs`).                                                                                                                                                |
+| Custom 40 px titlebar drag                                             | No built-in drag for a transparent titlebar region on macOS (`start_window_move` is Wayland/X11 only).                                                                                                                                                                                        | objc2 `performWindowDragWithEvent:`. Unverified by hand.                                                                                                                                                      |
+| Menus                                                                  | No checkmarks, enable flags or context menus.                                                                                                                                                                                                                                                 | Rebuilt menus on state change; hand-built context menu. About 150 lines of workaround code.                                                                                                                   |
+| `on_next_frame` for "first frame"                                      | On 0.2.2 it does not request a frame. It works anyway on macOS because the display link ticks at every vsync; this would need a re-check on Linux/Windows.                                                                                                                                    | Documented definition under "Bench app implementation".                                                                                                                                                       |
+| Tests with `--release`                                                 | `debug_selector`/`debug_bounds` are compiled out without `debug_assertions`. Raw window handle panics in test windows.                                                                                                                                                                        | Fixed click coordinates from layout constants; `cfg(test)` guard. About 20 minutes.                                                                                                                           |
+| `subsecond::call` around `render`                                      | `captured variable cannot escape FnMut closure body` (the `impl IntoElement` return borrows `self`).                                                                                                                                                                                          | `.into_any_element()` inside the closure.                                                                                                                                                                     |
+| `cargo-packager-updater`                                               | `Updater::check()` does not verify signatures, so a tampered manifest passes the check.                                                                                                                                                                                                       | Recorded; verification only exists in the download path.                                                                                                                                                      |
+
+Scores and proxies (to be finalized with the other apps):
+
+- API ergonomics: entity/context model is consistent (`cx.spawn_in`, `update_in`, `observe`,
+  `subscribe_in`) and layout code is compact (Tailwind-like). Cost: many things are hand-built (text
+  input, menus state, context menu, drag). Lines of app code: about 4,500 including tests.
+- Documentation: README plus examples; I needed the source for every non-trivial question (about 25
+  lookups). No per-version API docs beyond docs.rs for 0.2.2.
+- Learning curve: window plus list plus button was quick once the 0.2.2 examples were used
+  (`hello_world`, `uniform_list`, `input`, `window`); async + window-bound updates took the longest.
+- AI-assistant fit: poor on API recall (main and 0.2.2 differ; many names guessed wrong), good on
+  fixing from compiler errors (suggestions were accurate).
+- Architecture fit: foreground-only entities with explicit background tasks suit the channel
+  pattern; the demand-driven draw model needed extra work for continuous measurements
+  (`on_next_frame` chains).
+
+Result (time-boxed attempt, failed):
+`dx serve --hotpatch --bin gpui-bench --features hotpatch --platform macos --interactive false`
+accepts a plain Rust binary and starts a "fat" build with its own link step, but that link fails.
+First `Undefined symbols for architecture arm64: "_IOSurfaceCreate"` (and the other `_IOSurface*`
+symbols from the `io_surface` crate that GPUI uses), then, after passing the frameworks explicitly
+from a `build.rs`, `"_sqlite3_step"` and other `_sqlite3_*` symbols from the bundled SQLite static
+library. So `dx` drops the native link inputs that build scripts and `#[link]` attributes declare.
+Each further workaround would be an app-specific linker patch, so the attempt stopped there. `dx`
+printed `Ignoring patch rebuild for BuildId(0) since there is no existing build`, so no patch was
+ever applied.
+
+- What kinds of change apply live: none observed. No label or color change was patched into a
+  running app. Does state survive: not tested. Edit-to-screen time with hot reload: not measured.
+- Setup cost: installing `dx` (about 10 minutes of compile), the `hotpatch` feature,
+  `subsecond::call` around `render`, and the linker problem above.
+- Baseline without hot reload: `scripts/bench-iterate.sh gpui` (debug incremental build plus launch
+  to first frame). A debug build with `--features hotpatch` completed
+  (`cargo build --features hotpatch`). The debug binary runs `--exit-after-first-frame`.
+- Not tried: GPUI on `main` has a `gpui_hot_reload` cfg hook (`app.rs`, `hot_reload::init`), not
+  available in 0.2.2.
