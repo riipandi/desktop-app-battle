@@ -6,6 +6,7 @@ mod bench;
 mod db;
 mod http;
 mod keymap;
+mod platform;
 #[cfg(test)]
 mod tests;
 mod tray;
@@ -87,6 +88,7 @@ fn parse_cli() -> Result<Cli, String> {
             }
             "--dev-open-windows" => cli.dev_open_windows = true,
             "--native-titlebar" => cli.config.native_titlebar = true,
+            "--tray-only" => cli.config.tray_only = true,
             "--scenario" => {
                 let name = need(value)?;
                 cli.scenario = Some(Scenario::parse(&name).ok_or_else(|| {
@@ -133,6 +135,16 @@ fn report_first_frame(ms: f64) -> bool {
 
 /// Ctrl+Opt+Cmd+B (rebindable) shows or hides the main window while the app is in the
 /// background: Rune's built-in global shortcuts (Carbon hot keys on macOS).
+/// Shows the main window and brings the app to the front, also in tray-only mode.
+pub fn show_window(handle: &rune::AppHandle<State>) {
+    handle.open();
+    handle.update(|s, _| {
+        if s.hide_dock {
+            platform::activate();
+        }
+    });
+}
+
 fn register_global_hotkey(handle: &rune::AppHandle<State>) {
     let spec = keymap::spec("global_hotkey");
     if spec.is_empty() {
@@ -147,7 +159,7 @@ fn register_global_hotkey(handle: &rune::AppHandle<State>) {
         if toggle.is_visible() {
             toggle.hide();
         } else {
-            toggle.open();
+            show_window(&toggle);
         }
     }) {
         eprintln!("rune-bench: global hotkey unavailable: {e}");
@@ -216,9 +228,13 @@ fn main() -> ExitCode {
     if let Some(theme) = theme {
         application = application.color_scheme(theme);
     }
+    if config.tray_only {
+        // macOS: start with the accessory activation policy (no Dock icon, not in Cmd+Tab).
+        application = application.accessory();
+    }
     let handle = application.handle();
 
-    for item in app::menu_items(false, false, &[]) {
+    for item in app::menu_items(false, false, config.tray_only, &[]) {
         application = application.menu_item(item);
     }
 
@@ -226,6 +242,7 @@ fn main() -> ExitCode {
     let init_cfg = config.clone();
     let presented_handle = handle.clone();
     let ready_handle = handle.clone();
+    let tray_only = config.tray_only;
     let (startup_a, startup_b) = (startup.clone(), startup);
 
     application
@@ -270,7 +287,7 @@ fn main() -> ExitCode {
                 }
             });
             register_global_hotkey(&handle);
-            tray::create(handle);
+            tray::create(handle, tray_only);
         })
         .run();
     ExitCode::SUCCESS

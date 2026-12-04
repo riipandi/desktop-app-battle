@@ -34,6 +34,8 @@ pub struct Config {
     pub duration_s: f64,
     /// `--native-titlebar`: the standard titlebar instead of the custom 40 px bar.
     pub native_titlebar: bool,
+    /// `--tray-only`: start as an accessory app (no Dock icon, not in Cmd+Tab).
+    pub tray_only: bool,
 }
 
 /// Height of the custom titlebar of the main window.
@@ -48,6 +50,7 @@ impl Default for Config {
             update_pubkey: update::DEFAULT_PUBKEY.to_string(),
             duration_s: 10.0,
             native_titlebar: false,
+            tray_only: false,
         }
     }
 }
@@ -111,6 +114,10 @@ pub struct State {
     pub state_run: Option<bench::StateRun>,
     /// Whether the tray currently shows the busy icon.
     pub tray_busy: bool,
+    /// "Hide from Dock": the app runs with the accessory activation policy (macOS).
+    pub hide_dock: bool,
+    /// The checkmark the tray menu was last drawn with.
+    pub tray_hide_dock: bool,
 }
 
 pub fn synthetic_rows() -> Vec<Row> {
@@ -124,6 +131,7 @@ pub fn synthetic_rows() -> Vec<Row> {
 
 impl State {
     pub fn new(cfg: Arc<Config>, handle: Option<AppHandle<State>>) -> State {
+        let hide_dock = cfg.tray_only;
         State {
             cfg,
             handle,
@@ -161,6 +169,8 @@ impl State {
             menu_sig: String::new(),
             state_run: None,
             tray_busy: false,
+            hide_dock,
+            tray_hide_dock: hide_dock,
         }
     }
 
@@ -611,6 +621,7 @@ impl State {
             "find" => tx.focus("search", true),
             "toggle_dark" => self.toggle_dark(tx),
             "show_fonts" => self.open_fonts(tx),
+            "hide_dock" => self.set_hide_dock(!self.hide_dock),
             "zoom_in" => self.zoom = (self.zoom * 1.1).min(2.0),
             "zoom_out" => self.zoom = (self.zoom / 1.1).max(0.6),
             "zoom_reset" => self.zoom = 1.0,
@@ -620,6 +631,16 @@ impl State {
             }
             "quit" => tx.quit(),
             _ => {}
+        }
+    }
+
+    /// Switches between a regular app and a tray-only app (macOS activation policy Regular and
+    /// Accessory) with Rune's `AppHandle::set_dock_icon`; windows, the tray and the global hotkey
+    /// stay. The menu and tray checkmarks follow in `poll`.
+    pub fn set_hide_dock(&mut self, hide: bool) {
+        self.hide_dock = hide;
+        if let Some(handle) = &self.handle {
+            handle.set_dock_icon(!hide);
         }
     }
 
@@ -780,7 +801,13 @@ impl State {
     // ---- native menu ------------------------------------------------------------------------
 
     fn menu_signature(&self) -> String {
-        format!("{}|{}|{:?}", self.dark_now(), self.writing, self.recent)
+        format!(
+            "{}|{}|{}|{:?}",
+            self.dark_now(),
+            self.writing,
+            self.hide_dock,
+            self.recent
+        )
     }
 
     /// Rebuilds the native menu when something it shows changed (checkmark, enabled state,
@@ -792,7 +819,12 @@ impl State {
         }
         self.menu_sig = sig;
         if let Some(handle) = &self.handle {
-            let _ = handle.set_menu(menu_items(self.dark_now(), self.writing, &self.recent));
+            let _ = handle.set_menu(menu_items(
+                self.dark_now(),
+                self.writing,
+                self.hide_dock,
+                &self.recent,
+            ));
         }
     }
 }
@@ -811,7 +843,12 @@ fn menu_action(title: &str, action: &'static str) -> MenuItem<State> {
 /// The application menu bar. On macOS the app-name menu (About, Services, Hide, Quit, ...), Edit,
 /// Window and Help already exist (Rune builds them), custom items are added into them by name.
 /// Elsewhere the app-menu items move into File and Help.
-pub fn menu_items(dark: bool, writing: bool, recent: &[String]) -> Vec<MenuItem<State>> {
+pub fn menu_items(
+    dark: bool,
+    writing: bool,
+    hide_dock: bool,
+    recent: &[String],
+) -> Vec<MenuItem<State>> {
     let mac = cfg!(target_os = "macos");
     let app_menu = |item: MenuItem<State>, other: &str| if mac { item } else { item.menu(other) };
     let mut items = vec![
@@ -869,6 +906,13 @@ pub fn menu_items(dark: bool, writing: bool, recent: &[String]) -> Vec<MenuItem<
             .menu("View"),
     );
     items.push(menu_action("Show Fonts Window", "show_fonts").menu("View"));
+    if mac {
+        items.push(
+            menu_action("Hide from Dock", "hide_dock")
+                .checked(hide_dock)
+                .menu("View"),
+        );
+    }
     items.push(menu_action("Zoom In", "zoom_in").menu("View"));
     items.push(menu_action("Zoom Out", "zoom_out").menu("View"));
     items.push(menu_action("Actual Size", "zoom_reset").menu("View"));
@@ -910,6 +954,10 @@ pub fn on_main_close(s: &mut State, _tx: &mut Tx) {
 /// Called every frame of the main window.
 pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     s.sync_menu();
+    if s.hide_dock != s.tray_hide_dock {
+        s.tray_hide_dock = s.hide_dock;
+        crate::tray::set_hide_dock(s.hide_dock);
+    }
     let busy = s.writing || s.fetching;
     if busy != s.tray_busy {
         s.tray_busy = busy;

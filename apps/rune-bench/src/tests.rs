@@ -332,10 +332,10 @@ fn default_bindings_parse_and_keymap_file_overrides() {
 
 #[test]
 fn menu_reflects_state() {
-    let items = app::menu_items(true, true, &["Load from DB".into()]);
+    let items = app::menu_items(true, true, true, &["Load from DB".into()]);
     assert!(items.len() > 10);
     // Building the menu twice (as the runtime rebuild does) must be valid.
-    let _ = app::menu_items(false, false, &[]);
+    let _ = app::menu_items(false, false, false, &[]);
 }
 
 // ---- scenario output schema ---------------------------------------------------------------
@@ -379,4 +379,17 @@ fn scenario_json_has_every_common_field() {
         assert_eq!(object["first_frame_ms"], 123.46);
         assert!(object["notes"].is_string(), "notes explain every deviation");
     }
+}
+
+#[test]
+fn tray_only_flag_starts_hidden_from_dock() {
+    let cfg = Config {
+        tray_only: true,
+        ..Config::default()
+    };
+    let mut s = State::new(Arc::new(cfg), None);
+    assert!(s.hide_dock && s.tray_hide_dock);
+    s.set_hide_dock(false);
+    assert!(!s.hide_dock);
+    assert!(!State::new(Arc::default(), None).hide_dock);
 }

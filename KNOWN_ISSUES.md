@@ -61,10 +61,11 @@ Limits of the framework at the pinned version. They count against the framework 
 
 Wired in the apps but not exercised, because it needs a real click, key press, or display setting.
 
-| ID     | Framework  | Item                                                                                                   |
-| ------ | ---------- | ------------------------------------------------------------------------------------------------------ |
-| KI-040 | cpui, gpui | Tray menu clicks (gpui: scripted only), Services submenu, Help search, titlebar drag and double-click. |
-| KI-041 | all        | Tray template icon on a light menu bar (rune: verified, see KI-023).                                   |
-| KI-042 | cpui, gpui | Pressing the global hotkey (registration succeeds; the toggle was not triggered).                      |
-| KI-043 | rune       | A system light/dark switch while the app runs.                                                         |
-| KI-044 | gpui       | Tray-only mode: scripted "Show" did not raise the window; hotkey held by another process.              |
+| ID     | Framework  | Item                                                                                                                                                                                                                                                                                                |
+| ------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| KI-040 | cpui, gpui | Tray menu clicks (gpui: scripted only), Services submenu, Help search, titlebar drag and double-click.                                                                                                                                                                                              |
+| KI-041 | all        | Tray template icon on a light menu bar (rune: verified, see KI-023).                                                                                                                                                                                                                                |
+| KI-042 | cpui, gpui | Pressing the global hotkey (registration succeeds; the toggle was not triggered).                                                                                                                                                                                                                   |
+| KI-043 | rune       | A system light/dark switch while the app runs.                                                                                                                                                                                                                                                      |
+| KI-044 | gpui       | Tray-only mode: scripted "Show" did not raise the window; hotkey held by another process.                                                                                                                                                                                                           |
+| KI-045 | rune       | Tray-only mode: the Regular to Accessory switch is verified (View menu, policy 1, window and tray stay), but the tray menu picks, activation after a tray click, and the global hotkey in that mode were not (synthetic clicks do not open the status menu; the hotkey is held by another process). |

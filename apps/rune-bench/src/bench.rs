@@ -942,6 +942,7 @@ pub const STATES: &[&str] = &[
     "menu-file",
     "tray",
     "context",
+    "tray-only",
 ];
 
 pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
@@ -955,6 +956,7 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
             }
         }
         "fonts" => s.open_fonts(tx),
+        "tray-only" => s.set_hide_dock(true),
         // Native menus and the tray menu cannot be opened from app code: the state is the main
         // window ready, and the script clicks the menu bar / tray item.
         "menu-app" | "menu-file" | "tray" => settle = Duration::from_millis(600),

@@ -45,32 +45,51 @@ thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
 }
 
+fn menu(hide_dock: bool) -> Vec<TrayItem> {
+    let mut items = vec![
+        TrayItem::action("show", "Show"),
+        TrayItem::action("hide", "Hide"),
+        TrayItem::action("child", "Open child"),
+        TrayItem::action("update", "Check for updates"),
+        TrayItem::Separator,
+    ];
+    if cfg!(target_os = "macos") {
+        items.push(TrayItem::check("hide_dock", "Hide from Dock", hide_dock));
+        items.push(TrayItem::Separator);
+    }
+    items.push(TrayItem::action("quit", "Quit"));
+    items
+}
+
+/// Re-draws the tray menu with the current "Hide from Dock" checkmark. UI thread only.
+pub fn set_hide_dock(hide_dock: bool) {
+    TRAY.with(|t| {
+        if let Some(tray) = t.borrow().as_ref() {
+            tray.set_menu(menu(hide_dock));
+        }
+    });
+}
+
 /// Creates the tray (UI thread, after the first frame). A failure is logged and the app runs on
 /// without a tray.
-pub fn create(handle: AppHandle<State>) {
+pub fn create(handle: AppHandle<State>, hide_dock: bool) {
     let icon = match icon(false) {
         Ok(icon) => icon,
         Err(e) => return eprintln!("rune-bench: tray icon: {e}"),
     };
     let spec = TraySpec::new("dev.bench.rune", "Rune Bench", icon)
         .tooltip("Rune Bench")
-        .menu(vec![
-            TrayItem::action("show", "Show"),
-            TrayItem::action("hide", "Hide"),
-            TrayItem::action("child", "Open child"),
-            TrayItem::action("update", "Check for updates"),
-            TrayItem::Separator,
-            TrayItem::action("quit", "Quit"),
-        ]);
+        .menu(menu(hide_dock));
     let result = Tray::new(spec, move |event| match event {
-        TrayEvent::Activate { .. } => handle.open(),
+        TrayEvent::Activate { .. } => crate::show_window(&handle),
         TrayEvent::Menu(id) => match id.as_str() {
-            "show" => handle.open(),
+            "show" => crate::show_window(&handle),
             "hide" => handle.hide(),
             "child" => handle.update(|s, tx| {
                 s.open_child(tx);
             }),
             "update" => handle.update(|s, _| s.start_update_check()),
+            "hide_dock" => handle.update(|s, _| s.set_hide_dock(!s.hide_dock)),
             "quit" => handle.quit(),
             _ => {}
         },
