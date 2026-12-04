@@ -17,10 +17,44 @@ const CHUNK: usize = 5_000;
 /// Rows written by "Insert 10k".
 pub const INSERT_ROWS: usize = 10_000;
 
-/// One list row. Both columns are formatted on the background thread.
+/// One grid row. Typed values, so the grid can sort on them; the cells are formatted when a row
+/// is drawn.
+#[derive(Clone)]
 pub struct Row {
-    pub id: SharedString,
-    pub text: SharedString,
+    pub id: i64,
+    pub name: SharedString,
+    pub category: SharedString,
+    pub price: f64,
+    pub created_at: SharedString,
+}
+
+impl Row {
+    pub fn price_text(&self) -> String {
+        format!("{:.2}", self.price)
+    }
+
+    /// Tab-separated, as copied by Cmd+C.
+    pub fn tab_separated(&self) -> String {
+        format!(
+            "{}\t{}\t{}\t{}\t{}",
+            self.id,
+            self.name,
+            self.category,
+            self.price_text(),
+            self.created_at
+        )
+    }
+
+    pub fn json(&self) -> String {
+        serde_json::json!({
+            "id": self.id,
+            "name": self.name.as_ref(),
+            "category": self.category.as_ref(),
+            "price": self.price,
+            "created_at": self.created_at.as_ref(),
+        })
+        .to_string()
+    }
 }
 
 pub enum QueryMessage {
@@ -37,16 +71,20 @@ pub enum QueryMessage {
 
 pub fn format_row(id: i64, name: &str, category: &str, price: f64, created_at: &str) -> Row {
     Row {
-        id: format!("{id}").into(),
-        text: format!("{name}   {category}   {price:.2}   {created_at}").into(),
+        id,
+        name: name.to_string().into(),
+        category: category.to_string().into(),
+        price,
+        created_at: created_at.to_string().into(),
     }
 }
 
-/// Streams `SELECT ... FROM items [WHERE name LIKE ?] ORDER BY id` to `sender` in chunks.
-/// `pattern` is the full LIKE pattern (for example `%alpha%`).
+/// Streams `SELECT ... FROM items [WHERE name LIKE ?] ORDER BY id [LIMIT n]` to `sender` in
+/// chunks. `pattern` is the full LIKE pattern (for example `%alpha%`).
 pub fn stream_items(
     path: &Path,
     pattern: Option<&str>,
+    limit: Option<usize>,
     cancel: &AtomicBool,
     sender: &async_channel::Sender<QueryMessage>,
 ) {
@@ -56,12 +94,16 @@ pub fn stream_items(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        let sql = if pattern.is_some() {
+        let mut sql = if pattern.is_some() {
             "SELECT id, name, category, price, created_at FROM items WHERE name LIKE ?1 ORDER BY id"
         } else {
             "SELECT id, name, category, price, created_at FROM items ORDER BY id"
-        };
-        let mut statement = connection.prepare(sql)?;
+        }
+        .to_string();
+        if let Some(limit) = limit {
+            sql.push_str(&format!(" LIMIT {limit}"));
+        }
+        let mut statement = connection.prepare(&sql)?;
         let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Row> {
             Ok(format_row(
                 row.get::<_, i64>(0)?,

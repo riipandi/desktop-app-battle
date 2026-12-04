@@ -18,7 +18,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | #   | Item (AGENTS.md "Test app")                     | rune           | cpui                  | gpui           |
 | --- | ----------------------------------------------- | -------------- | --------------------- | -------------- |
 | 1   | Main window, custom titlebar, 10,000-row list   | done           | done                  | done           |
-| 1b  | Data grid (sortable, resizable columns)         | todo           | todo                  | todo           |
+| 1b  | Data grid (sortable, resizable columns)         | todo           | todo                  | done           |
 | 1c  | Design spec applied (`docs/design.md`)          | todo           | todo                  | todo           |
 | 2   | Child windows (frameless, vibrancy), live theme | partial KI-020 | done                  | done           |
 | 3a  | Tray with template icons                        | done           | done                  | done           |

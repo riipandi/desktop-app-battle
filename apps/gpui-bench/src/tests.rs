@@ -48,7 +48,7 @@ fn make_db(name: &str, rows: usize) -> PathBuf {
 fn collect(path: &std::path::Path, pattern: Option<&str>) -> (usize, usize) {
     let (sender, receiver) = async_channel::unbounded();
     let cancel = AtomicBool::new(false);
-    db::stream_items(path, pattern, &cancel, &sender);
+    db::stream_items(path, pattern, None, &cancel, &sender);
     let mut rows = 0;
     let mut total = 0;
     while let Ok(message) = receiver.try_recv() {
@@ -107,6 +107,15 @@ fn open_main(
     (main, visual)
 }
 
+/// A main window over a database of `rows` rows, with the initial load finished.
+fn open_main_with_rows<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    rows: usize,
+) -> (WindowHandle<MainView>, &'a mut VisualTestContext) {
+    open_main(cx, Some(make_db(name, rows)))
+}
+
 #[gpui::test]
 fn ui_click_open_child_opens_a_window(cx: &mut TestAppContext) {
     let (_main, visual) = open_main(cx, None);
@@ -158,7 +167,7 @@ fn ui_typing_in_search_filters_the_list(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn ui_scrolling_to_the_last_row_renders_it(cx: &mut TestAppContext) {
-    let (main, visual) = open_main(cx, None);
+    let (main, visual) = open_main_with_rows(cx, "scroll", 10_000);
     assert!(
         main.read_with(visual, |view, _| view.last_visible.end < 100)
             .expect("read")
@@ -182,7 +191,7 @@ fn ui_scrolling_to_the_last_row_renders_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn ui_arrow_keys_move_the_list_selection(cx: &mut TestAppContext) {
-    let (main, visual) = open_main(cx, None);
+    let (main, visual) = open_main_with_rows(cx, "arrows", 100);
     visual.simulate_click(layout::list(), Modifiers::none());
     let start = main
         .read_with(visual, |view, _| view.selected)
@@ -197,7 +206,7 @@ fn ui_arrow_keys_move_the_list_selection(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn keymap_override_rebinds_an_action(cx: &mut TestAppContext) {
-    let (main, visual) = open_main(cx, None);
+    let (main, visual) = open_main_with_rows(cx, "keymap", 100);
     visual.update(|_, cx| {
         let overrides = [("select_next".to_string(), "j".to_string())]
             .into_iter()
@@ -343,4 +352,93 @@ fn about_framework_version_matches_cargo_toml() {
         "update about::FRAMEWORK_VERSION to the pinned gpui version"
     );
     assert!(crate::about::version_info().contains("GPUI 0.2.2"));
+}
+
+fn price_column(main: WindowHandle<MainView>, visual: &mut VisualTestContext) -> Vec<f64> {
+    main.read_with(visual, |view, _| {
+        (0..view.rows.len())
+            .filter_map(|ix| view.row_at(ix).map(|row| row.price))
+            .collect()
+    })
+    .expect("read")
+}
+
+#[gpui::test]
+fn ui_header_click_sorts_ascending_then_descending(cx: &mut TestAppContext) {
+    use crate::grid::Column;
+    let (main, visual) = open_main_with_rows(cx, "sort", 500);
+    assert_eq!(price_column(main, visual).len(), 500);
+    for (clicks, ascending) in [(1, true), (1, false)] {
+        for _ in 0..clicks {
+            main.update(visual, |view, window, cx| {
+                view.on_header_click(Column::Price, window, cx)
+            })
+            .expect("click");
+            visual.run_until_parked();
+        }
+        let prices = price_column(main, visual);
+        assert!(
+            prices.windows(2).all(|pair| if ascending {
+                pair[0] <= pair[1]
+            } else {
+                pair[0] >= pair[1]
+            }),
+            "prices must be sorted (ascending: {ascending})"
+        );
+    }
+}
+
+#[gpui::test]
+fn ui_sort_keeps_the_selected_row_selected(cx: &mut TestAppContext) {
+    use crate::grid::Column;
+    let (main, visual) = open_main_with_rows(cx, "sortsel", 200);
+    main.update(visual, |view, _, cx| view.select(7, cx))
+        .expect("select");
+    let id = main
+        .read_with(visual, |view, _| view.selected_id())
+        .expect("read");
+    main.update(visual, |view, window, cx| {
+        view.on_header_click(Column::Name, window, cx)
+    })
+    .expect("sort");
+    visual.run_until_parked();
+    let after = main
+        .read_with(visual, |view, _| view.selected_id())
+        .expect("read");
+    assert_eq!(id, after, "the same row stays selected after sorting");
+}
+
+#[gpui::test]
+fn ui_dragging_a_header_border_resizes_the_column(cx: &mut TestAppContext) {
+    use crate::grid::Column;
+    let (main, visual) = open_main_with_rows(cx, "resize", 100);
+    let before = main
+        .read_with(visual, |view, _| view.column_width(Column::Name))
+        .expect("read");
+    // The right border of the first column, in the header row.
+    let border = point(
+        px(layout::PAD_GRID + crate::grid::DEFAULT_WIDTHS[0] - 2.0),
+        px(layout::header_y()),
+    );
+    visual.simulate_mouse_down(border, gpui::MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(
+        border + point(px(30.0), px(0.0)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    visual.simulate_mouse_up(
+        border + point(px(30.0), px(0.0)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    let after = main
+        .read_with(visual, |view, _| {
+            (
+                view.column_width(Column::Id),
+                view.column_width(Column::Name),
+            )
+        })
+        .expect("read");
+    assert_eq!(after.0, crate::grid::DEFAULT_WIDTHS[0] + 30.0);
+    assert_eq!(after.1, before, "only the dragged column changes");
 }

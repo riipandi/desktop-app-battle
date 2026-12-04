@@ -8,6 +8,7 @@ use gpui::{AsyncWindowContext, WeakEntity, Window};
 use serde_json::{Map, Value, json};
 
 use crate::bench::{FrameStats, cpu_seconds, percentile, r2, rss_bytes};
+use crate::grid::Column;
 use crate::net;
 use crate::ops::{OpReport, elapsed_ms};
 use crate::platform;
@@ -18,6 +19,8 @@ use crate::ui::{MAX_CHILDREN, MainView, RecordMode, SCROLL_ROWS_PER_SECOND, meas
 const IDLE_SETTLE_SECONDS: f64 = 5.0;
 /// Seconds every other scenario waits after the first frame (docs/scenario-schema.md).
 const SETTLE_SECONDS: f64 = 1.0;
+/// Seconds the `table-resize` column resize lasts.
+const RESIZE_SECONDS: f64 = 1.0;
 /// Text typed one character at a time by `db-search`.
 const SEARCH_TEXT: &str = "delta-05";
 
@@ -29,6 +32,8 @@ pub enum Scenario {
     DbLoad,
     DbSearch,
     DbWrite,
+    TableSort,
+    TableResize,
     HttpLoad,
     HttpConcurrent,
     HttpSlow,
@@ -45,6 +50,8 @@ impl Scenario {
             "db-load" => Self::DbLoad,
             "db-search" => Self::DbSearch,
             "db-write" => Self::DbWrite,
+            "table-sort" => Self::TableSort,
+            "table-resize" => Self::TableResize,
             "http-load" => Self::HttpLoad,
             "http-concurrent" => Self::HttpConcurrent,
             "http-slow" => Self::HttpSlow,
@@ -62,6 +69,8 @@ impl Scenario {
             Self::DbLoad => "db-load",
             Self::DbSearch => "db-search",
             Self::DbWrite => "db-write",
+            Self::TableSort => "table-sort",
+            Self::TableResize => "table-resize",
             Self::HttpLoad => "http-load",
             Self::HttpConcurrent => "http-concurrent",
             Self::HttpSlow => "http-slow",
@@ -79,7 +88,17 @@ impl Scenario {
     }
 
     pub fn needs_db(self) -> bool {
-        matches!(self, Self::DbLoad | Self::DbSearch | Self::DbWrite)
+        // The grid shows rows of the `items` table, so every scenario that needs rows needs
+        // the database (the app has no in-app data generator).
+        matches!(
+            self,
+            Self::Scroll
+                | Self::DbLoad
+                | Self::DbSearch
+                | Self::DbWrite
+                | Self::TableSort
+                | Self::TableResize
+        )
     }
 }
 
@@ -382,6 +401,47 @@ pub async fn run(
                  change the list"
                     .into(),
             );
+            probe.end(&this, cx)?
+        }
+        Scenario::TableSort => {
+            // 100,000 rows first (not measured), then the click on the `price` header.
+            run_op(&this, cx, |view, window, cx| view.start_load(window, cx)).await?;
+            sleep(cx, SETTLE_SECONDS / 2.0).await;
+            let rows = this.update(cx, |view, _| view.rows.len())?;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let report = run_op(&this, cx, |view, window, cx| {
+                view.on_header_click(Column::Price, window, cx)
+            })
+            .await?;
+            extra.insert("rows".into(), json!(rows));
+            extra.insert("column".into(), json!(Column::Price.title()));
+            extra.insert("sort_done_ms".into(), json!(r2(done_ms(&report))));
+            extra.insert("rows_visible_ms".into(), json!(r2(visible_ms(&report))));
+            notes.push(
+                "the load of 100,000 rows before the click is not part of the window; sort_done_ms \
+                 includes copying the keys out on the UI thread"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::TableResize => {
+            let from = this.update(cx, |view, _| view.column_width(Column::Name))?;
+            let to = from + 200.0;
+            let probe = Probe::begin(
+                &this,
+                cx,
+                &refresh,
+                RecordMode::Resize {
+                    column: Column::Name,
+                    from,
+                    to,
+                    seconds: RESIZE_SECONDS,
+                },
+            )?;
+            sleep(cx, RESIZE_SECONDS).await;
+            extra.insert("column".into(), json!(Column::Name.title()));
+            extra.insert("from_px".into(), json!(from));
+            extra.insert("to_px".into(), json!(to));
             probe.end(&this, cx)?
         }
         Scenario::HttpLoad => {

@@ -25,6 +25,7 @@ pub enum OpKind {
     DbLoad,
     DbSearch,
     DbWrite,
+    TableSort,
     HttpLoad,
     HttpMany,
     UpdateCheck,
@@ -36,6 +37,7 @@ impl OpKind {
             OpKind::DbLoad => "Load",
             OpKind::DbSearch => "Search",
             OpKind::DbWrite => "Insert 10k",
+            OpKind::TableSort => "Sort",
             OpKind::HttpLoad => "Fetch",
             OpKind::HttpMany => "Fetch 100",
             OpKind::UpdateCheck => "Update check",
@@ -131,13 +133,19 @@ impl MainView {
         path
     }
 
+    /// "Load": up to 100,000 rows from `items`.
     pub fn start_load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_load_limit(crate::ui::LOAD_ROWS, window, cx);
+    }
+
+    /// Loads the first `limit` rows of `items` (also used for the 10,000 rows at start).
+    pub fn start_load_limit(&mut self, limit: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.db_path(cx) else { return };
         self.start_stream(
             OpKind::DbLoad,
             Instant::now(),
             true,
-            move |cancel, sender, _| db::stream_items(&path, None, cancel, sender),
+            move |cancel, sender, _| db::stream_items(&path, None, Some(limit), cancel, sender),
             window,
             cx,
         );
@@ -157,7 +165,7 @@ impl MainView {
             OpKind::DbSearch,
             origin,
             true,
-            move |cancel, sender, _| db::stream_items(&path, like.as_deref(), cancel, sender),
+            move |cancel, sender, _| db::stream_items(&path, like.as_deref(), None, cancel, sender),
             window,
             cx,
         );
@@ -239,9 +247,9 @@ impl MainView {
                         received += rows.len();
                         let presented = this.update_in(cx, |this, window, cx| {
                             if first && replace_rows {
-                                this.rows = rows;
+                                this.replace_rows(rows);
                             } else {
-                                this.rows.extend(rows);
+                                this.append_rows(rows);
                             }
                             this.status = format!("{}: {} rows", kind.label(), received).into();
                             cx.notify();
@@ -277,7 +285,9 @@ impl MainView {
                 this.update(cx, |_, cx| tray::end_work(cx)).ok();
             }
             if let (Ok((0, ..)), true) = (&outcome, replace_rows)
-                && this.update(cx, |this, _| this.rows.clear()).is_err()
+                && this
+                    .update(cx, |this, _| this.replace_rows(Vec::new()))
+                    .is_err()
             {
                 return;
             }
@@ -354,6 +364,67 @@ impl MainView {
                 },
             };
             finish(&this, cx, finished).await;
+        }));
+    }
+
+    /// Sorts the loaded rows by `column`. The keys are copied out on the UI thread, the sort runs
+    /// on the background executor, and the UI swaps in the finished order.
+    pub fn start_sort(
+        &mut self,
+        column: crate::grid::Column,
+        ascending: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let started = Instant::now();
+        let version = self.data_version;
+        let keys = crate::grid::extract_keys(&self.rows, column);
+        self.status = format!("Sort by {}: running", column.title()).into();
+        cx.notify();
+        let work = cx.background_spawn(async move {
+            let order = crate::grid::sort_order(&keys, ascending);
+            (order, Instant::now())
+        });
+        self.sort_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let (order, done_at) = work.await;
+            let rows = order.len();
+            let applied = this
+                .update(cx, |this, cx| {
+                    if this.data_version != version {
+                        return false;
+                    }
+                    // Keep the selected row selected: find where it went.
+                    let selected = this.selected.and_then(|ix| this.underlying(ix));
+                    this.selected =
+                        selected.and_then(|row| order.iter().position(|ix| *ix as usize == row));
+                    this.order = order;
+                    this.sort = Some((column, ascending));
+                    this.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            let direction = if ascending { "ascending" } else { "descending" };
+            let status = if applied {
+                format!("Sort by {} {direction}: {rows} rows", column.title())
+            } else {
+                "Sort dropped: the rows changed while sorting".to_string()
+            };
+            finish(
+                &this,
+                cx,
+                Finished {
+                    kind: OpKind::TableSort,
+                    started,
+                    first_visible: None,
+                    rows,
+                    done_at,
+                    status,
+                    extra: Map::new(),
+                    error: None,
+                },
+            )
+            .await;
         }));
     }
 

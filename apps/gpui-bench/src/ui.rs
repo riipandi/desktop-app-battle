@@ -22,7 +22,10 @@ use crate::platform;
 use crate::text_input::{TextInput, TextInputEvent};
 
 pub const MAX_CHILDREN: usize = 5;
-pub const SYNTHETIC_ROWS: usize = 10_000;
+/// Rows the grid shows at start (the first rows of `items`).
+pub const INITIAL_ROWS: usize = 10_000;
+/// Rows "Load" brings in.
+pub const LOAD_ROWS: usize = 100_000;
 pub const ROW_HEIGHT: f32 = 24.0;
 /// Rows per second the scroll phases advance (time based, so slow frames skip rows).
 pub const SCROLL_ROWS_PER_SECOND: f64 = 2_000.0;
@@ -122,6 +125,16 @@ pub mod layout {
         center(1, PAD, OPEN_CHILD_WIDTH)
     }
 
+    /// Left edge of the grid (it has no horizontal padding).
+    #[cfg(test)]
+    pub const PAD_GRID: f32 = 0.0;
+
+    /// Vertical middle of the grid header (titlebar plus three control rows).
+    #[cfg(test)]
+    pub fn header_y() -> f32 {
+        ROW * 4.0 + crate::grid::HEADER_HEIGHT / 2.0
+    }
+
     #[cfg(test)]
     pub fn list() -> Point<Pixels> {
         point(px(500.0), px(ROW * 4.0 + 200.0))
@@ -153,15 +166,33 @@ pub struct Endpoints {
 }
 
 /// How a measured window records frames.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum RecordMode {
     /// Redraw at every vsync and scroll the list at `SCROLL_ROWS_PER_SECOND` (`scroll`).
     Scroll,
     /// Redraw at every vsync without scrolling, so a blocked UI thread shows up as long
     /// frames (every scenario except `idle` and `scroll`).
     Redraw,
+    /// Redraw at every vsync while one column is resized from `from` to `to` px over
+    /// `seconds` (`table-resize`).
+    Resize {
+        column: crate::grid::Column,
+        from: f32,
+        to: f32,
+        seconds: f64,
+    },
     /// Do not force anything; count the frames the app draws by itself (`idle`).
     Passive,
+}
+
+/// A programmatic column resize that runs while frames are recorded.
+#[derive(Clone, Copy)]
+pub struct ResizeAnim {
+    column: crate::grid::Column,
+    from: f32,
+    to: f32,
+    seconds: f64,
+    started: Instant,
 }
 
 /// Resolves when the next frame after `window` was created or invalidated has been presented:
@@ -213,6 +244,14 @@ pub struct MainView {
     pub(crate) shared: Entity<Shared>,
     pub(crate) endpoints: Endpoints,
     pub(crate) rows: Vec<Row>,
+    /// Display order after a sort (indices into `rows`); empty while unsorted.
+    pub(crate) order: Vec<u32>,
+    pub(crate) sort: Option<(crate::grid::Column, bool)>,
+    pub(crate) col_widths: [f32; 5],
+    pub(crate) resizing: Option<crate::grid::ResizeDrag>,
+    pub(crate) sort_task: Option<Task<()>>,
+    /// Bumped whenever the rows change, so a finished sort can tell its input is stale.
+    pub(crate) data_version: u64,
     pub(crate) scroll: UniformListScrollHandle,
     pub(crate) last_visible: Range<usize>,
     pub(crate) search: Entity<TextInput>,
@@ -224,25 +263,13 @@ pub struct MainView {
     pub(crate) recorder: FrameRecorder,
     pub(crate) recording: bool,
     pub(crate) scroll_started: Option<Instant>,
+    pub(crate) resize_anim: Option<ResizeAnim>,
     pub(crate) startup_task: Option<Task<()>>,
     pub(crate) selected: Option<usize>,
     pub(crate) context_menu: Option<(usize, Point<Pixels>)>,
     root_focus: FocusHandle,
-    list_focus: FocusHandle,
+    pub(crate) list_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
-}
-
-fn synthetic_rows() -> Vec<Row> {
-    (1..=SYNTHETIC_ROWS)
-        .map(|id| Row {
-            id: format!("{id}").into(),
-            text: format!(
-                "synthetic-{id:06}   sample   {:.2}   2024-01-01 00:00:00",
-                1.0 + (id % 9_990) as f64 / 100.0
-            )
-            .into(),
-        })
-        .collect()
 }
 
 impl MainView {
@@ -268,10 +295,16 @@ impl MainView {
                 },
             ),
         ];
-        Self {
+        let mut view = Self {
             shared,
             endpoints,
-            rows: synthetic_rows(),
+            rows: Vec::new(),
+            order: Vec::new(),
+            sort: None,
+            col_widths: crate::grid::DEFAULT_WIDTHS,
+            resizing: None,
+            sort_task: None,
+            data_version: 0,
             scroll: UniformListScrollHandle::new(),
             last_visible: 0..0,
             search,
@@ -283,13 +316,17 @@ impl MainView {
             recorder: FrameRecorder::default(),
             recording: false,
             scroll_started: None,
+            resize_anim: None,
             startup_task: None,
             selected: None,
             context_menu: None,
             root_focus: cx.focus_handle(),
             list_focus: cx.focus_handle().tab_index(20).tab_stop(true),
             _subscriptions: subscriptions,
-        }
+        };
+        // The grid starts with the first rows of the database, loaded off the UI thread.
+        view.start_load_limit(INITIAL_ROWS, window, cx);
+        view
     }
 
     /// Opens a child window (up to `MAX_CHILDREN`). The receiver resolves when the child's
@@ -435,6 +472,21 @@ impl MainView {
             .start(refresh_ms, matches!(mode, RecordMode::Passive));
         self.recording = true;
         self.scroll_started = matches!(mode, RecordMode::Scroll).then(Instant::now);
+        self.resize_anim = match mode {
+            RecordMode::Resize {
+                column,
+                from,
+                to,
+                seconds,
+            } => Some(ResizeAnim {
+                column,
+                from,
+                to,
+                seconds,
+                started: Instant::now(),
+            }),
+            _ => None,
+        };
         if !matches!(mode, RecordMode::Passive) {
             cx.on_next_frame(window, |this, window, cx| this.frame_tick(window, cx));
         }
@@ -442,6 +494,9 @@ impl MainView {
 
     pub fn end_recording(&mut self) {
         self.recording = false;
+        if let Some(resize) = self.resize_anim.take() {
+            self.set_column_width(resize.column, resize.to);
+        }
     }
 
     /// Runs at the start of every frame request while recording: records the interval,
@@ -457,70 +512,21 @@ impl MainView {
             let row = (elapsed * SCROLL_ROWS_PER_SECOND) as usize % self.rows.len().max(1);
             self.scroll.scroll_to_item(row, ScrollStrategy::Top);
         }
+        if let Some(resize) = self.resize_anim {
+            let t = (now.duration_since(resize.started).as_secs_f64() / resize.seconds).min(1.0);
+            let width = resize.from + (resize.to - resize.from) * t as f32;
+            self.set_column_width(resize.column, width);
+        }
         cx.notify();
         cx.on_next_frame(window, |this, window, cx| this.frame_tick(window, cx));
     }
 
-    fn render_row(
-        &self,
-        ix: usize,
-        mono: &SharedString,
-        theme: Theme,
-        zoom: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let height = px(ROW_HEIGHT * zoom);
-        let Some(row) = self.rows.get(ix) else {
-            return div().h(height).into_any_element();
-        };
-        let selected = self.selected == Some(ix);
-        div()
-            .id(ix)
-            .h(height)
-            .w_full()
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_3()
-            .bg(if selected {
-                theme.accent
-            } else if ix.is_multiple_of(2) {
-                theme.row_even
-            } else {
-                theme.row_odd
-            })
-            .when(selected, |row| row.text_color(rgb(0xffffff)))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.selected = Some(ix);
-                this.context_menu = None;
-                window.focus(&this.list_focus);
-                cx.notify();
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                    this.selected = Some(ix);
-                    this.context_menu = Some((ix, event.position));
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .w(px(80.0))
-                    .flex_none()
-                    .font_family(mono.clone())
-                    .child(row.id.clone()),
-            )
-            .child(div().child(row.text.clone()))
-            .into_any_element()
-    }
-
     /// Moves the selection by `delta` rows (clamped) and scrolls it into view.
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.rows.is_empty() {
+        if self.row_count() == 0 {
             return;
         }
-        let last = self.rows.len() - 1;
+        let last = self.row_count() - 1;
         let target = match self.selected {
             Some(current) => current.saturating_add_signed(delta).min(last),
             None if delta >= 0 => 0,
@@ -530,7 +536,7 @@ impl MainView {
     }
 
     pub(crate) fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        let index = index.min(self.rows.len().saturating_sub(1));
+        let index = index.min(self.row_count().saturating_sub(1));
         self.selected = Some(index);
         self.scroll.scroll_to_item(index, ScrollStrategy::Center);
         cx.notify();
@@ -541,28 +547,19 @@ impl MainView {
     }
 
     fn selected_row(&self) -> Option<&Row> {
-        self.selected.and_then(|ix| self.rows.get(ix))
-    }
-
-    /// Row text is `name   category   price   created_at`.
-    fn row_fields(row: &Row) -> Vec<String> {
-        row.text.split("   ").map(str::to_string).collect()
+        self.selected.and_then(|ix| self.row_at(ix))
     }
 
     fn copy_row(&mut self, cx: &mut Context<Self>) {
         if let Some(row) = self.selected_row() {
-            let text = format!("{}\t{}", row.id, row.text.replace("   ", "\t"));
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.write_to_clipboard(ClipboardItem::new_string(row.tab_separated()));
             self.status = "Copied row".into();
             cx.notify();
         }
     }
 
     fn copy_name(&mut self, cx: &mut Context<Self>) {
-        if let Some(name) = self
-            .selected_row()
-            .and_then(|row| Self::row_fields(row).first().cloned())
-        {
+        if let Some(name) = self.selected_row().map(|row| row.name.to_string()) {
             cx.write_to_clipboard(ClipboardItem::new_string(name));
             self.status = "Copied name".into();
             cx.notify();
@@ -570,28 +567,18 @@ impl MainView {
     }
 
     fn copy_json(&mut self, cx: &mut Context<Self>) {
-        if let Some(row) = self.selected_row() {
-            let fields = Self::row_fields(row);
-            let field = |index: usize| fields.get(index).cloned().unwrap_or_default();
-            let json = format!(
-                "{{\"id\":{},\"name\":\"{}\",\"category\":\"{}\",\"price\":{},\"created_at\":\"{}\"}}",
-                row.id,
-                field(0),
-                field(1),
-                field(2),
-                field(3)
-            );
+        if let Some(json) = self.selected_row().map(Row::json) {
             cx.write_to_clipboard(ClipboardItem::new_string(json));
             self.status = "Copied row as JSON".into();
             cx.notify();
         }
     }
 
-    /// Removes the row from the list in memory only; the database is not touched.
+    /// Removes the row from the grid in memory only; the database is not touched.
     fn delete_row(&mut self, cx: &mut Context<Self>) {
-        if let Some(ix) = self.selected.filter(|ix| *ix < self.rows.len()) {
-            self.rows.remove(ix);
-            self.selected = (!self.rows.is_empty()).then(|| ix.min(self.rows.len() - 1));
+        if let Some(ix) = self.selected.filter(|ix| *ix < self.row_count()) {
+            self.remove_row(ix);
+            self.selected = (self.row_count() > 0).then(|| ix.min(self.row_count() - 1));
             self.status = "Deleted row from the list (database unchanged)".into();
             cx.notify();
         }
@@ -599,7 +586,7 @@ impl MainView {
 
     fn open_selected_row(&mut self, cx: &mut Context<Self>) {
         if let Some(row) = self.selected_row() {
-            let detail = format!("{} {}", row.id, row.text);
+            let detail = row.tab_separated().replace('\t', "  ");
             self.open_child_with(Some(detail), cx);
         }
     }
@@ -735,7 +722,7 @@ impl MainView {
             let shared = self.shared.read(cx);
             (shared.children.len(), shared.counter, shared.tray_clicks)
         };
-        let row_count = self.rows.len();
+        let row_count = self.row_count();
         let mono = fonts.mono.clone();
         let custom_titlebar = !self.endpoints.native_titlebar;
         let left_space = if custom_titlebar {
@@ -774,6 +761,7 @@ impl MainView {
                     .child(self.search.clone()),
             );
 
+        let header = self.render_header(theme, zoom, cx);
         let context_menu = self.render_context_menu(theme, cx);
         div()
             .id("main-root")
@@ -790,6 +778,17 @@ impl MainView {
                         cx.notify();
                     }
                 }),
+            )
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                    if this.drag_resize(event, zoom) {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.resizing = None),
             )
             .flex()
             .flex_col()
@@ -880,6 +879,8 @@ impl MainView {
             .child(
                 div()
                     .id("list")
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .track_focus(&self.list_focus)
@@ -902,7 +903,7 @@ impl MainView {
                         cx.listener(|this, _: &actions::SelectFirst, _, cx| this.select(0, cx)),
                     )
                     .on_action(cx.listener(|this, _: &actions::SelectLast, _, cx| {
-                        let last = this.rows.len().saturating_sub(1);
+                        let last = this.row_count().saturating_sub(1);
                         this.select(last, cx)
                     }))
                     .on_action(
@@ -911,19 +912,22 @@ impl MainView {
                     .on_action(
                         cx.listener(|this, _: &crate::text_input::Copy, _, cx| this.copy_row(cx)),
                     )
+                    .child(header)
                     .child(
-                        uniform_list(
-                            "rows",
-                            row_count,
-                            cx.processor(move |this, range: Range<usize>, _window, cx| {
-                                this.last_visible = range.clone();
-                                range
-                                    .map(|ix| this.render_row(ix, &mono, theme, zoom, cx))
-                                    .collect::<Vec<_>>()
-                            }),
-                        )
-                        .track_scroll(self.scroll.clone())
-                        .h_full(),
+                        div().flex_1().min_h_0().child(
+                            uniform_list(
+                                "rows",
+                                row_count,
+                                cx.processor(move |this, range: Range<usize>, _window, cx| {
+                                    this.last_visible = range.clone();
+                                    range
+                                        .map(|ix| this.render_row(ix, &mono, theme, zoom, cx))
+                                        .collect::<Vec<_>>()
+                                }),
+                            )
+                            .track_scroll(self.scroll.clone())
+                            .h_full(),
+                        ),
                     ),
             )
             .children(context_menu)

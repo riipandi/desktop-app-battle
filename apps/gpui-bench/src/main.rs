@@ -6,6 +6,7 @@ mod actions;
 mod bench;
 mod db;
 mod fonts;
+mod grid;
 mod net;
 mod ops;
 mod platform;
@@ -31,7 +32,7 @@ use crate::ui::{Endpoints, MainView, Shared, frame_presented, open_main_window};
 
 const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
-[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|http-load|http-concurrent|http-slow|update-check|tray-anim>] \
+[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
 [--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=light|dark]";
 
