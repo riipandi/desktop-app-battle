@@ -98,8 +98,9 @@ pub struct Inserted {
     pub write_ms: f64,
 }
 
-/// Inserts [`INSERT_ROWS`] rows in one transaction and returns the new row count.
-pub fn insert_rows(path: &Path) -> Result<Inserted, String> {
+/// Inserts [`INSERT_ROWS`] rows in one transaction and returns the new row count. `progress` gets
+/// the number of rows inserted so far, every 500 rows.
+pub fn insert_rows(path: &Path, progress: &dyn Fn(usize)) -> Result<Inserted, String> {
     let started = Instant::now();
     let mut conn = Connection::open(path).map_err(|e| e.to_string())?;
     let first: i64 = conn
@@ -124,6 +125,9 @@ pub fn insert_rows(path: &Path) -> Result<Inserted, String> {
                 "2025-01-01 00:00:00",
             ])
             .map_err(|e| e.to_string())?;
+            if (i + 1) % 500 == 0 {
+                progress(i as usize + 1);
+            }
         }
     }
     tx.commit().map_err(|e| e.to_string())?;

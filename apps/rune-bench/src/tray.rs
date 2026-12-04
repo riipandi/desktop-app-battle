@@ -2,12 +2,18 @@
 //!
 //! macOS uses the template images from `assets/tray/macos/` (18 pt, 1x and 2x bitmaps) marked as
 //! template so the system tints them for light, dark and highlighted menu bars. Other platforms
-//! use the colored PNGs from `assets/tray/color/`. The busy variants show while a database
-//! write or an HTTP fetch runs.
+//! use the colored PNGs from `assets/tray/color/`.
+//!
+//! Dynamic icon: while a database write or an HTTP fetch runs, the 8 animation frames play at
+//! 10 fps (template flag kept on macOS), the progress shows as tray title text (macOS) and in the
+//! tooltip; then the busy badge stays for 2 s, then the idle icon returns. The state machine
+//! (`step_mode`) is pure and unit tested; `tick` applies its effects to the tray from `poll`.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
-use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
+use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx};
 
 use crate::app::State;
 
@@ -41,8 +47,164 @@ fn icon(busy: bool) -> Result<TrayIcon, rune::TrayError> {
     TrayIcon::from_png(bytes)
 }
 
+pub const FRAMES: usize = 8;
+pub const FRAME_EVERY: Duration = Duration::from_millis(100);
+pub const BADGE_HOLD: Duration = Duration::from_secs(2);
+
+/// Animation frame `i` (`assets/tray/macos/anim/` or `color/anim/`).
+fn anim_icon(i: usize) -> Result<TrayIcon, rune::TrayError> {
+    macro_rules! frames {
+        ($($n:literal),*) => {
+            #[cfg(target_os = "macos")]
+            const ONE: [&[u8]; FRAMES] = [$(include_bytes!(concat!("../../../assets/tray/macos/anim/trayAnim", $n, "Template.png"))),*];
+            #[cfg(target_os = "macos")]
+            const TWO: [&[u8]; FRAMES] = [$(include_bytes!(concat!("../../../assets/tray/macos/anim/trayAnim", $n, "Template@2x.png"))),*];
+            #[cfg(not(target_os = "macos"))]
+            const COLOR: [&[u8]; FRAMES] = [$(include_bytes!(concat!("../../../assets/tray/color/anim/tray-anim", $n, "-32.png"))),*];
+        };
+    }
+    frames!("0", "1", "2", "3", "4", "5", "6", "7");
+    #[cfg(target_os = "macos")]
+    {
+        Ok(TrayIcon::from_png(ONE[i])?
+            .with_representation(TrayIcon::from_png(TWO[i])?)
+            .point_size(18.0, 18.0)
+            .template(true))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        TrayIcon::from_png(COLOR[i])
+    }
+}
+
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+    /// The decoded animation frames, built on the first animation.
+    static ANIM: RefCell<Vec<TrayIcon>> = const { RefCell::new(Vec::new()) };
+    static MODE: RefCell<Mode> = const { RefCell::new(Mode::Idle) };
+}
+
+/// Icon swaps done so far (the `tray_updates` field of `--scenario=tray-anim`).
+pub static UPDATES: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    Idle,
+    /// Playing; `frame` shows at `next`.
+    Animating {
+        frame: usize,
+        next: Instant,
+    },
+    /// Work finished: the busy badge stays until `until`.
+    Badge {
+        until: Instant,
+    },
+}
+
+/// What the tray must change now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Effect {
+    Frame(usize),
+    Badge,
+    Idle,
+}
+
+/// Pure state machine of the dynamic icon: the next mode and the tray change due at `now`.
+pub fn step_mode(mode: Mode, busy: bool, now: Instant) -> (Mode, Option<Effect>) {
+    match (mode, busy) {
+        (Mode::Idle, false) => (mode, None),
+        (Mode::Idle | Mode::Badge { .. }, true) => (
+            Mode::Animating {
+                frame: 1,
+                next: now + FRAME_EVERY,
+            },
+            Some(Effect::Frame(0)),
+        ),
+        (Mode::Animating { frame, next }, true) => {
+            if now < next {
+                return (mode, None);
+            }
+            // A late tick does not replay the missed frames: the next one is a full step away.
+            let due = if now > next + FRAME_EVERY {
+                now + FRAME_EVERY
+            } else {
+                next + FRAME_EVERY
+            };
+            (
+                Mode::Animating {
+                    frame: (frame + 1) % FRAMES,
+                    next: due,
+                },
+                Some(Effect::Frame(frame)),
+            )
+        }
+        (Mode::Animating { .. }, false) => (
+            Mode::Badge {
+                until: now + BADGE_HOLD,
+            },
+            Some(Effect::Badge),
+        ),
+        (Mode::Badge { until }, false) => {
+            if now >= until {
+                (Mode::Idle, Some(Effect::Idle))
+            } else {
+                (mode, None)
+            }
+        }
+    }
+}
+
+/// Drives the dynamic icon from `poll`: `busy` while work runs, `progress` in 0..=1. Schedules
+/// its own next wake-up, so an idle app draws and wakes nothing.
+pub fn tick(busy: bool, progress: f32, tx: &mut Tx) {
+    let now = Instant::now();
+    let (mode, effect) = MODE.with(|m| {
+        let (mode, effect) = step_mode(*m.borrow(), busy, now);
+        *m.borrow_mut() = mode;
+        (mode, effect)
+    });
+    if let Some(effect) = effect {
+        apply(effect, progress);
+    }
+    match mode {
+        Mode::Animating { next, .. } => tx.wake_after(next.saturating_duration_since(now)),
+        Mode::Badge { until } => tx.wake_after(until.saturating_duration_since(now)),
+        Mode::Idle => {}
+    }
+}
+
+fn apply(effect: Effect, progress: f32) {
+    TRAY.with(|t| {
+        let tray = t.borrow();
+        let Some(tray) = tray.as_ref() else { return };
+        let percent = (progress.clamp(0.0, 1.0) * 100.0).round() as u32;
+        let icon = match effect {
+            Effect::Frame(i) => ANIM.with(|a| {
+                let mut frames = a.borrow_mut();
+                if frames.is_empty() {
+                    frames.extend((0..FRAMES).filter_map(|n| anim_icon(n).ok()));
+                }
+                frames.get(i).cloned()
+            }),
+            Effect::Badge => icon(true).ok(),
+            Effect::Idle => icon(false).ok(),
+        };
+        if let Some(icon) = icon
+            && tray.set_icon(icon).is_ok()
+        {
+            UPDATES.fetch_add(1, Ordering::Relaxed);
+        }
+        // The title is macOS-only (text next to the icon); the tooltip works everywhere.
+        let (title, tooltip) = match effect {
+            Effect::Frame(_) => (format!("{percent}%"), format!("Rune Bench: {percent}%")),
+            Effect::Badge => (String::new(), "Rune Bench: done".to_string()),
+            Effect::Idle => (String::new(), "Rune Bench".to_string()),
+        };
+        if cfg!(target_os = "macos") {
+            tray.set_title(title);
+        }
+        tray.set_tooltip(tooltip);
+    });
 }
 
 fn menu(hide_dock: bool) -> Vec<TrayItem> {
@@ -101,18 +263,47 @@ pub fn create(handle: AppHandle<State>, hide_dock: bool) {
     }
 }
 
-/// Swaps the icon between idle and busy (dynamic icon update). UI thread only.
-pub fn set_busy(busy: bool) {
-    TRAY.with(|t| {
-        if let Some(tray) = t.borrow().as_ref() {
-            match icon(busy) {
-                Ok(icon) => {
-                    if let Err(e) = tray.set_icon(icon) {
-                        eprintln!("rune-bench: tray set_icon: {e}");
-                    }
-                }
-                Err(e) => eprintln!("rune-bench: tray icon: {e}"),
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animates_while_busy_then_badge_for_two_seconds_then_idle() {
+        let t0 = Instant::now();
+        let (mode, effect) = step_mode(Mode::Idle, false, t0);
+        assert_eq!((mode, effect), (Mode::Idle, None));
+        let (mode, effect) = step_mode(mode, true, t0);
+        assert_eq!(effect, Some(Effect::Frame(0)));
+        // Not due yet.
+        let (mode, effect) = step_mode(mode, true, t0 + Duration::from_millis(50));
+        assert_eq!(effect, None);
+        // One frame per 100 ms, wrapping after 8.
+        let mut mode = mode;
+        let mut now = t0;
+        for expected in 1..=FRAMES {
+            now += FRAME_EVERY;
+            let (m, effect) = step_mode(mode, true, now);
+            assert_eq!(effect, Some(Effect::Frame(expected % FRAMES)));
+            mode = m;
         }
-    });
+        let (mode, effect) = step_mode(mode, false, now);
+        assert_eq!(effect, Some(Effect::Badge));
+        let (mode, effect) = step_mode(mode, false, now + Duration::from_millis(1900));
+        assert_eq!(effect, None);
+        let (mode, effect) = step_mode(mode, false, now + BADGE_HOLD);
+        assert_eq!((mode, effect), (Mode::Idle, Some(Effect::Idle)));
+    }
+
+    #[test]
+    fn new_work_during_the_badge_restarts_the_animation() {
+        let t0 = Instant::now();
+        let (_, effect) = step_mode(
+            Mode::Badge {
+                until: t0 + BADGE_HOLD,
+            },
+            true,
+            t0,
+        );
+        assert_eq!(effect, Some(Effect::Frame(0)));
+    }
 }

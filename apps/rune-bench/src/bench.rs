@@ -44,10 +44,11 @@ pub enum Scenario {
     HttpConcurrent,
     HttpSlow,
     UpdateCheck,
+    TrayAnim,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 10] = [
+    pub const ALL: [Scenario; 11] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -58,6 +59,7 @@ impl Scenario {
         Scenario::HttpConcurrent,
         Scenario::HttpSlow,
         Scenario::UpdateCheck,
+        Scenario::TrayAnim,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -76,13 +78,17 @@ impl Scenario {
             Scenario::HttpConcurrent => "http-concurrent",
             Scenario::HttpSlow => "http-slow",
             Scenario::UpdateCheck => "update-check",
+            Scenario::TrayAnim => "tray-anim",
         }
     }
 
     /// No heartbeat: the window draws only when state changes, so frame intervals are input
     /// gaps, not frame times.
     fn event_driven(self) -> bool {
-        matches!(self, Scenario::Idle | Scenario::DbSearch)
+        matches!(
+            self,
+            Scenario::Idle | Scenario::DbSearch | Scenario::TrayAnim
+        )
     }
 
     /// What differs from the schema for this scenario, for the `notes` field.
@@ -120,6 +126,11 @@ impl Scenario {
             }
             Scenario::HttpSlow => {
                 "per-frame heartbeat (adds about one frame to rows_visible_ms, KI-004); the frame fields cover the 2,000 ms wait"
+            }
+            Scenario::TrayAnim => {
+                "event driven: the main window draws nothing, so frame_ms_* are null; each frame \
+                 swaps the icon and sets the title and tooltip, tray_updates counts the icon \
+                 swaps; progress sweeps 0-100% every 6 s"
             }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
@@ -423,6 +434,7 @@ pub struct Run {
     started: Instant,
     duration: Duration,
     rss_before: Option<u64>,
+    tray_updates_start: u64,
     first_visible: Option<Instant>,
     pause_until: Option<Instant>,
     // db-search
@@ -471,6 +483,7 @@ impl Run {
             started: Instant::now(),
             duration,
             rss_before: None,
+            tray_updates_start: 0,
             first_visible: None,
             pause_until: None,
             typed: 0,
@@ -556,6 +569,13 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         Scenario::UpdateCheck => {
             rec_start(true);
             s.start_update_check_with(true);
+        }
+        Scenario::TrayAnim => {
+            rec_start(false);
+            run.tray_updates_start =
+                crate::tray::UPDATES.load(std::sync::atomic::Ordering::Relaxed);
+            s.tray_forced = true;
+            tx.wake_after(Duration::ZERO);
         }
     }
 }
@@ -681,6 +701,30 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             false
         }
         Scenario::Multiwindow => multiwindow_step(s, tx, run),
+        Scenario::TrayAnim => {
+            let elapsed = run.started.elapsed();
+            if elapsed < run.duration {
+                s.progress = (elapsed.as_secs_f32() % 6.0) / 6.0;
+                tx.wake_after(crate::tray::FRAME_EVERY);
+                return false;
+            }
+            s.tray_forced = false;
+            let updates = crate::tray::UPDATES.load(std::sync::atomic::Ordering::Relaxed)
+                - run.tray_updates_start;
+            let secs = elapsed.as_secs_f64();
+            let mut f = rec_stop();
+            f.insert("duration_s".into(), json!(round2(secs)));
+            f.insert("animation_fps_target".into(), json!(10));
+            f.insert("animation_fps".into(), json!(round2(updates as f64 / secs)));
+            f.insert("tray_updates".into(), json!(updates));
+            f.insert("rss_start_bytes".into(), json!(run.rss_before));
+            let growth = rss_bytes()
+                .zip(run.rss_before)
+                .map(|(a, b)| a as i64 - b as i64);
+            f.insert("rss_growth_bytes".into(), json!(growth));
+            emit(run.scenario, f, tx);
+            true
+        }
         Scenario::DbLoad => {
             if run.load_finished.is_some() && run.first_visible.is_some() {
                 let mut f = rec_stop();

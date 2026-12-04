@@ -112,8 +112,10 @@ pub struct State {
     /// What the native menu was last built from; it is rebuilt when this changes.
     pub menu_sig: String,
     pub state_run: Option<bench::StateRun>,
-    /// Whether the tray currently shows the busy icon.
-    pub tray_busy: bool,
+    /// Progress of the running DB write or HTTP fetch, 0..=1 (tray title and tooltip).
+    pub progress: f32,
+    /// `--scenario=tray-anim`: keep the tray animating without real work.
+    pub tray_forced: bool,
     /// "Hide from Dock": the app runs with the accessory activation policy (macOS).
     pub hide_dock: bool,
     /// The checkmark the tray menu was last drawn with.
@@ -172,7 +174,8 @@ impl State {
             settings_open: false,
             menu_sig: String::new(),
             state_run: None,
-            tray_busy: false,
+            progress: 0.0,
+            tray_forced: false,
             hide_dock,
             tray_hide_dock: hide_dock,
             about: None,
@@ -261,9 +264,14 @@ impl State {
         };
         self.writing = true;
         self.status = "Inserting 10,000 rows...".into();
+        self.progress = 0.0;
         let trigger = Instant::now();
         let result = rune::task::spawn("db-write", move || {
-            let result = db::insert_rows(&path);
+            let progress_handle = handle.clone();
+            let result = db::insert_rows(&path, &|n| {
+                let p = n as f32 / db::INSERT_ROWS as f32;
+                progress_handle.update(move |s, _| s.progress = p);
+            });
             let done_ms = trigger.elapsed().as_secs_f64() * 1000.0;
             handle.update(move |s, tx| {
                 tx.instant();
@@ -366,8 +374,12 @@ impl State {
         self.http_status = "Fetching items.json...".into();
         let cancel = self.cancel.clone();
         let started = Instant::now();
+        self.progress = 0.0;
         let result = rune::task::spawn("http-fetch", move || {
-            let result = http::fetch_items(&base, delay_ms);
+            let progress_handle = handle.clone();
+            let result = http::fetch_items(&base, delay_ms, &|p| {
+                progress_handle.update(move |s, _| s.progress = p);
+            });
             let took = started.elapsed();
             if cancel.load(Ordering::Relaxed) {
                 return;
@@ -415,6 +427,7 @@ impl State {
         };
         self.fetching = true;
         self.http_done = 0;
+        self.progress = 0.0;
         self.http_status = format!("Fetching 0/{}", http::MANY);
         let trigger = Instant::now();
         let progress: Arc<dyn Fn(http::Progress) + Send + Sync> = Arc::new(move |p| {
@@ -422,6 +435,7 @@ impl State {
             handle.update(move |s, tx| {
                 tx.instant();
                 s.http_done = p.done;
+                s.progress = p.done as f32 / http::MANY as f32;
                 if p.finished {
                     s.fetching = false;
                     s.http_status = if p.cancelled {
@@ -985,11 +999,7 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
         s.tray_hide_dock = s.hide_dock;
         crate::tray::set_hide_dock(s.hide_dock);
     }
-    let busy = s.writing || s.fetching;
-    if busy != s.tray_busy {
-        s.tray_busy = busy;
-        crate::tray::set_busy(busy);
-    }
+    crate::tray::tick(s.writing || s.fetching || s.tray_forced, s.progress, tx);
     let mut changed = s.take_answer();
     changed |= bench::state_step(s, tx);
     changed |= bench::step(s, tx);

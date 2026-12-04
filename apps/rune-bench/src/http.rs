@@ -38,22 +38,53 @@ pub fn agent() -> ureq::Agent {
 }
 
 fn get_bytes(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
+    get_bytes_with(agent, url, &|_| {})
+}
+
+/// Like `get_bytes`, reporting the fraction received when the server sent a `Content-Length`.
+fn get_bytes_with(
+    agent: &ureq::Agent,
+    url: &str,
+    progress: &dyn Fn(f32),
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
     let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
-    response
+    let total = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    let mut reader = response
         .body_mut()
         .with_config()
         .limit(64 * 1024 * 1024)
-        .read_to_vec()
-        .map_err(|e| e.to_string())
+        .reader();
+    let mut bytes = Vec::with_capacity(total.unwrap_or(0));
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut chunk).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        if let Some(total) = total.filter(|t| *t > 0) {
+            progress((bytes.len() as f32 / total as f32).min(1.0));
+        }
+    }
+    Ok(bytes)
 }
 
 /// GET `<base>/items.json[?delay_ms=n]` and parse the 10,000 rows.
-pub fn fetch_items(base: &str, delay_ms: Option<u32>) -> Result<Vec<Row>, String> {
+pub fn fetch_items(
+    base: &str,
+    delay_ms: Option<u32>,
+    progress: &dyn Fn(f32),
+) -> Result<Vec<Row>, String> {
     let url = match delay_ms {
         Some(ms) => format!("{base}/items.json?delay_ms={ms}"),
         None => format!("{base}/items.json"),
     };
-    let bytes = get_bytes(&agent(), &url)?;
+    let bytes = get_bytes_with(&agent(), &url, progress)?;
     let items: Vec<Item> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(Row::from).collect())
 }

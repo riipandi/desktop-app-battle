@@ -102,7 +102,7 @@ fn search_filters_rows_with_like() {
 fn insert_adds_ten_thousand_rows_in_one_transaction() {
     let path = temp_db("insert");
     assert_eq!(db::count(&path).unwrap(), TABLE_ROWS as u64);
-    let done = db::insert_rows(&path).expect("insert");
+    let done = db::insert_rows(&path, &|_| {}).expect("insert");
     assert_eq!(done.rows, 10_000);
     assert_eq!(done.total, TABLE_ROWS as u64 + 10_000);
     assert_eq!(db::count(&path).unwrap(), TABLE_ROWS as u64 + 10_000);
