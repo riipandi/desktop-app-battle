@@ -534,6 +534,53 @@ p50 1.6 ms, to painted p50 5 ms; db-write 18 to 25 ms; http-load 12 to 14 ms to 
 - Global hotkey, tray menu clicks and menu key equivalents: wired, not exercised.
 - Linux and Windows code paths: written to compile, never built or run.
 
+### KI-001: crash at exit in `multiwindow`
+
+`--scenario=multiwindow` died with SIGSEGV in about 1 run in 500 (two crash reports in
+`~/Library/Logs/DiagnosticReports`, both with the same stack, both after the JSON line was
+printed). The crashed thread is the main thread, inside `-[NSApplication run]`:
+
+```text
+objc_release  <-  object_cxxDestructFromClass  <-  _objc_rootDealloc  <-  -[NSResponder dealloc]
+<-  -[NSView dealloc]  <-  -[NSFrameView dealloc]  <-  -[NSTitledFrame dealloc]
+<-  -[NSThemeFrame dealloc]  <-  NSKVODeallocate  <-  autorelease pool drain
+```
+
+A strong instance variable of the frame view holds an address that is not mapped
+(`0x5b6f32ae89d0`, `0x147af53cb3c8`). The class being destroyed is `NSGlassContentFrameView`, a
+subclass of `NSThemeFrame` on macOS 26 and later. All `cpui-paint` threads were idle in
+`pthread_cond_wait`, so it was not a race with painting. No `cpui-bench` frame is above
+`NSApplication run`.
+
+What was tried to reproduce it (all on the same binary, macOS 27.2.1, Apple silicon):
+
+| Attempt                                                       | Runs | Crashes |
+| ------------------------------------------------------------- | ---- | ------- |
+| plain loop                                                    | 30   | 0       |
+| loop with 6 busy processes                                    | 80   | 1       |
+| 6 parallel workers with 4 busy processes                      | 300  | 0       |
+| 3 parallel workers with 16 busy processes                     | 75   | 0       |
+| `MallocScribble`, `MallocPreScribble`, `MallocGuardEdges`     | 30   | 0       |
+| `libgmalloc` (guard page per allocation)                      | 27   | 0       |
+| `NSZombieEnabled=YES`, grep for zombie messages               | 9    | 0       |
+| shortened waits (150 ms instead of 1 s), 4 busy processes     | 400  | 0       |
+| `--exit-after-first-frame`                                    | 300  | 0       |
+| main window closed and reopened 150 ms apart (tray Hide/Show) | 450  | 0       |
+
+So window creation and destruction on their own are fine, and so are our `objc2` helpers during
+those 450 cycles (`fit_traffic_lights` runs on every cycle). The crash needs the whole exit path
+with six windows. It is rare enough that a before and after comparison of code variants is not
+practical (about 2,000 runs per variant).
+
+Mitigation: the app now quits with `std::process::exit(0)` after `shutdown()` and the JSON line,
+so winit never drops the windows. Nothing is lost: SQLite transactions are atomic, and the OS
+closes windows and removes the status item. The check that this works is a soak of 500 runs of
+the fixed binary; its result is added below when it finishes.
+
+Whether this is a winit/cpui teardown bug or an AppKit bug on the macOS 26+ glass frame is not
+decided. The gap counts against the stack as a whole: a bench app has no way to run the normal
+`app.quit()` path 500 times in a row without risking a crash.
+
 ## Fonts
 
 - Allo static `.otf` (CFF) loads: `swash`/`skrifa` read `CFF` outlines (`font/face.rs:230` lists

@@ -1223,7 +1223,13 @@ impl App for Bench {
         }
         if outcome.quit {
             self.shutdown();
-            app.quit();
+            crate::flush_stdout();
+            // KI-001: `app.quit()` makes winit drop every window inside `-[NSApplication run]`.
+            // About 1 run in 500 of `--scenario=multiwindow` crashed there, in AppKit's dealloc of
+            // a frame view (`NSGlassContentFrameView`), with no bench code on the stack. Nothing
+            // needs the teardown (SQLite transactions are atomic and the OS closes the windows
+            // and the status item), so the process exits directly.
+            std::process::exit(0);
         }
     }
 }
