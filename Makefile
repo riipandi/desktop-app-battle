@@ -32,7 +32,7 @@ endef
 cargo_tool = if command -v cargo-binstall >/dev/null 2>&1; then $(CARGO) binstall --no-confirm $(1); else $(CARGO) install $(1) --locked; fi
 
 .PHONY: help prepare build run test check lint fmt fmt-md lint-md lint-sh
-.PHONY: icon seed fixtures fixtures-editor fixtures-images fixtures-files serve machine-info bench
+.PHONY: bundles icon seed fixtures fixtures-editor fixtures-images fixtures-files serve machine-info bench
 .PHONY: bench-startup bench-scenario bench-size bench-build bench-test bench-iterate
 .PHONY: bench-audit bench-soak health stats clean clean-results
 
@@ -97,6 +97,11 @@ serve: ## Serve HTTP fixtures on 127.0.0.1 (PORT=8787)
 
 icon: ## Rebuild app icon, tray icons, and DMG backgrounds in assets/
 	@scripts/make-icon.sh
+
+# ─── Packaging ──────────────────────────────────────────────────────────────
+
+bundles: ## Package .app and .dmg per app into dist/ (APP=...; SKIP_BUILD=1 reuses binaries)
+	@$(_check_app)scripts/package-macos.sh $(if $(filter 1,$(SKIP_BUILD)),--skip-build) $(APPS)
 
 # ─── Benchmarks ─────────────────────────────────────────────────────────────
 # Run on AC power with other heavy apps closed. Never run in parallel with builds.
