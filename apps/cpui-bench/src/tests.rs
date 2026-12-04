@@ -1483,3 +1483,42 @@ fn delete_row_removes_the_row_after_the_confirmation() {
     assert!(harness.app.pending_delete.is_none());
     assert_ne!(harness.app.row_at(2).unwrap().name(), "placeholder item 3");
 }
+
+// ---- notifications -----------------------------------------------------------------------------
+
+#[test]
+fn the_insert_notification_says_how_many_rows_and_how_long() {
+    let (title, body) = crate::alerts::insert_text(10_000, 37.4);
+    assert_eq!(title, "Insert finished");
+    assert_eq!(
+        body,
+        "10,000 rows were added in 37 ms. Click to show the list."
+    );
+    assert!(
+        crate::alerts::insert_text(10_000, 1400.0)
+            .1
+            .contains("1.4 s")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_unbundled_macos_run_keeps_the_reason_instead_of_a_notification() {
+    // The test binary is not an app bundle, so cpui-notify returns `NotBundled`.
+    let alerts = crate::alerts::Alerts::new("Battle CPUI", Waker::new(|| {}));
+    let (status, can_ask) = alerts.status();
+    assert_eq!(status, "Run the bundled app to get notifications.");
+    assert!(!can_ask);
+    let error = alerts.insert_finished(10_000, 40.0).unwrap_err();
+    assert!(error.contains("app bundle"), "{error}");
+    assert!(!alerts.clicked());
+}
+
+#[test]
+fn settings_says_when_notifications_are_not_available() {
+    let mut harness = Harness::new(bench(None));
+    harness.app.navigate(Route::Settings);
+    harness.frame();
+    assert!(harness.has_label("Notifications"));
+    assert!(harness.has_label("Not available in this run."));
+}

@@ -1319,6 +1319,37 @@ drawn in the window; no native alert, color or font picker.** Evidence: `file_di
   is not announced by VoiceOver as one (not checked). Choosing a file in the real panels was not
   exercised.
 
+## Notifications
+
+Verdict: **built in as an optional crate (`cpui-notify`, same git rev); needs an app bundle on
+macOS; a notification has a title, body and click, but no action buttons.** Evidence:
+`docs/notifications.md`, `crates/cpui-notify/src/lib.rs`.
+
+- **What the app does** (`alerts.rs`): when "Insert 10,000 Rows" finishes, one notification, "Insert
+  finished", body "10,000 rows were added in 37 ms. Click to show the list.", sent under the key
+  `insert-done` (a second insert replaces it). `show_in_front(true)` is set so it also shows while
+  the window is in front (by default cpui-notify hides a notification the window already shows). A
+  click is the "Show" action: `Notifications::clicked()` is read in `update`, and the app navigates
+  to Home and brings the main window back (reopening it if the tray hid it).
+- **Permission flow**: `permission()` is shown in Settings > Notifications (Allowed, Off,
+  Not asked yet with an "Allow Notifications" button that calls `request_permission()`). Without
+  the button the first `send` asks.
+- **No actions**: the spec asks for a "Show" action. `Notification` has `body`, `silent` and
+  `show_in_front` only, and the macOS backend registers no `UNNotificationCategory`, so there is no
+  action button; the click does what Show would do. Recorded as a gap (KI-080).
+- **Unbundled runs**: `Notifications::new` returns `Error::NotBundled`, so `cargo run` and the
+  tests cannot send. The app keeps the error text (Settings says "Run the bundled app to get
+  notifications.") and a unit test checks that on macOS. Scenarios and unit tests create no
+  `Notifications`, so a permission prompt and a notification never enter a benchmark.
+- **Checked live** with a minimal ad-hoc signed bundle (`dev.battle.cpui.notifytest`, in
+  `target/`, not committed): File > Insert 10k clicked by menu path sent without an error from
+  `send`, and Settings then read "Off. Turn them on in System Settings." That is what cpui's guide
+  says the state looks like while the system's permission question is open. The question could
+  not be answered from a script, so the banner, its click and the "Allowed" state were **not
+  seen**. The system keeps a pending permission question for that test bundle id.
+- **Cost**: the crate adds `block2` and `objc2` calls only; the binary grew by the size of the
+  UserNotifications glue (not measured separately).
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1462,6 +1493,12 @@ Friction log, in the order it happened. Times are rough.
     `is_dialog_open`. A test of the native panel is impossible (the panel is out of process): the
     tests feed `Input::file_dialog` instead. Worst error: none; `FileDialog::directory(&PathBuf)`
     compiled through `Into<PathBuf>` on the first try.
+34. **Notifications** (1 h plus the live check). The API is five methods. `cpui` is a git
+    dependency, so `cpui-notify` is a second git dependency on the same rev; adding it re-resolved
+    three unrelated lockfile edges (`getrandom`, `windows-sys`, platform-only) and no crate version
+    the other apps share. `Permission` is `non_exhaustive`, so the first `match` failed with
+    `error[E0004]: non-exhaustive patterns: `_` not covered`. The spec's "Show" action does not
+    exist; the live permission question could not be answered.
 
 ## Next steps
 

@@ -10,6 +10,7 @@ use cpui::{
 };
 
 use crate::about;
+use crate::alerts::Alerts;
 use crate::cli::Config;
 use crate::cmd::{self, Cmd, Command};
 use crate::data::{Row, Source};
@@ -389,6 +390,9 @@ pub struct Bench {
     pub pasted: Option<cpui::Bitmap>,
     /// A dialog a command asked for: the next main-window frame shows it.
     pub dialog_request: Option<DialogKind>,
+    /// System notifications; none in scenarios (they would add a permission prompt and the cost
+    /// of a notification to the numbers) and in unit tests.
+    alerts: Option<Alerts>,
     /// The row (of the sorted view) and its name that the "Delete Row" confirmation is about.
     pub pending_delete: Option<(usize, String)>,
     /// Folder chosen in Settings: where the Export dialog starts.
@@ -538,6 +542,7 @@ impl Bench {
             import_rx,
             pasted: None,
             dialog_request: None,
+            alerts: None,
             pending_delete: None,
             export_dir: None,
             layout_rtl: false,
@@ -636,6 +641,9 @@ impl Bench {
             }
             if self.cfg.tray {
                 self.create_desktop_integration(waker);
+                if self.cfg.scenario.is_none() {
+                    self.alerts = Some(Alerts::new(about::APP_NAME, waker.clone()));
+                }
             }
             self.dock_hidden = self.cfg.tray_only;
             self.refresh_ms = metrics::refresh_interval_ms();
@@ -669,6 +677,11 @@ impl Bench {
                     self.apply_cmd(other, &mut host);
                 }
             }
+        }
+        // A click on the "insert finished" notification is "Show": the window and the list.
+        if self.alerts.as_ref().is_some_and(Alerts::clicked) {
+            self.navigate(Route::Home);
+            self.show_main(main_open, &mut outcome);
         }
         if reopened && !main_open {
             self.show_main(main_open, &mut outcome);
@@ -1334,6 +1347,11 @@ impl Bench {
                     thousands(inserted),
                     format_duration(insert_ms)
                 );
+                if let Some(alerts) = &self.alerts
+                    && let Err(error) = alerts.insert_finished(inserted, insert_ms)
+                {
+                    eprintln!("cpui-bench: notification not sent: {error}");
+                }
             }
             db::Msg::Failed(error) => self.db_status = format!("database error: {error}"),
         }
@@ -2455,6 +2473,20 @@ impl Bench {
                 }
                 if ui.button("Reset").small().clicked() {
                     self.apply_cmd(Cmd::ZoomReset, ui);
+                }
+            });
+            ui.text("Notifications").font_medium();
+            ui.row().gap(8).items_center().children(|ui| {
+                let (status, can_ask) = match &self.alerts {
+                    Some(alerts) => alerts.status(),
+                    None => ("Not available in this run.".to_string(), false),
+                };
+                ui.text(status.as_str()).muted().text_sm();
+                if can_ask
+                    && ui.button("Allow Notifications").small().clicked()
+                    && let Some(alerts) = &self.alerts
+                {
+                    alerts.request_permission();
                 }
             });
             ui.text("Export folder").font_medium();
