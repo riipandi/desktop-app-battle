@@ -18,25 +18,37 @@ pub fn percentile(values: &[f64], percent: f64) -> f64 {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
-/// Frame intervals: time between the starts of two consecutive frame requests of the
-/// main window while a recorded phase is running. Every request in a recorded phase
-/// draws and presents, so this is the interval between consecutive presented frames.
+/// Frame statistics of one measured window (docs/scenario-schema.md, common fields).
+pub struct FrameStats {
+    pub frames: usize,
+    /// `None` when fewer than two frames were presented (no interval to measure).
+    pub p50: Option<f64>,
+    pub p95: Option<f64>,
+    pub p99: Option<f64>,
+    pub max: Option<f64>,
+    pub dropped: usize,
+}
+
+/// Frame intervals of the main window while a measured window is open. GPUI 0.2.2 has no
+/// present callback, so a frame is a draw request of the main window: either every vsync
+/// (`redraw` mode: the view invalidates itself, so every request draws and presents) or every
+/// call of `MainView::render` (`passive` mode, used by `idle`, which must not force redraws).
 /// A frame is dropped when its interval is longer than 2x the display refresh interval.
 #[derive(Default)]
 pub struct FrameRecorder {
     last: Option<Instant>,
+    frames: usize,
     intervals_ms: Vec<f64>,
-    started: Option<Instant>,
     refresh_ms: f64,
+    passive: bool,
 }
 
 impl FrameRecorder {
-    pub fn start(&mut self, refresh_ms: f64) {
+    pub fn start(&mut self, refresh_ms: f64, passive: bool) {
         *self = FrameRecorder {
-            last: None,
-            intervals_ms: Vec::new(),
-            started: Some(Instant::now()),
             refresh_ms,
+            passive,
+            ..Default::default()
         };
     }
 
@@ -45,40 +57,34 @@ impl FrameRecorder {
             self.intervals_ms
                 .push(now.duration_since(last).as_secs_f64() * 1000.0);
         }
+        self.frames += 1;
         self.last = Some(now);
     }
 
-    /// JSON object fragment (without braces) with the frame statistics.
-    pub fn json_fields(&self) -> String {
+    /// Called from `render`: counts a frame only in passive mode.
+    pub fn tick_render(&mut self, now: Instant) {
+        if self.passive {
+            self.tick(now);
+        }
+    }
+
+    pub fn stats(&self) -> FrameStats {
         let intervals = &self.intervals_ms;
-        let mean = if intervals.is_empty() {
-            0.0
-        } else {
-            intervals.iter().sum::<f64>() / intervals.len() as f64
-        };
-        let dropped = intervals
-            .iter()
-            .filter(|interval| **interval > self.refresh_ms * 2.0)
-            .count();
-        let window_ms = self
-            .started
-            .map(|started| started.elapsed().as_secs_f64() * 1000.0)
-            .unwrap_or(0.0);
-        format!(
-            "\"frames\":{},\"frame_window_ms\":{:.1},\"frame_ms_mean\":{:.2},\"frame_ms_p50\":{:.2},\
-             \"frame_ms_p95\":{:.2},\"frame_ms_p99\":{:.2},\"frame_ms_max\":{:.2},\
-             \"dropped_frames\":{},\"refresh_interval_ms\":{:.2},\"dropped_threshold_ms\":{:.2}",
-            intervals.len() + 1,
-            window_ms,
-            mean,
-            percentile(intervals, 50.0),
-            percentile(intervals, 95.0),
-            percentile(intervals, 99.0),
-            intervals.iter().copied().fold(0.0, f64::max),
-            dropped,
-            self.refresh_ms,
-            self.refresh_ms * 2.0,
-        )
+        let some = |value: f64| (!intervals.is_empty()).then_some(value);
+        FrameStats {
+            frames: self.frames,
+            p50: some(percentile(intervals, 50.0)),
+            p95: some(percentile(intervals, 95.0)),
+            p99: some(percentile(intervals, 99.0)),
+            max: some(intervals.iter().copied().fold(0.0, f64::max)),
+            // Passive mode only sees frames the app chose to draw; a long gap there is
+            // idleness, not a dropped frame.
+            dropped: intervals
+                .iter()
+                .filter(|_| !self.passive)
+                .filter(|interval| **interval > self.refresh_ms * 2.0)
+                .count(),
+        }
     }
 }
 
@@ -109,12 +115,13 @@ pub fn cpu_seconds() -> f64 {
     seconds(usage.ru_utime) + seconds(usage.ru_stime)
 }
 
-pub fn ms(duration: std::time::Duration) -> f64 {
-    duration.as_secs_f64() * 1000.0
+/// Two decimals, as the schema asks for times and percentages.
+pub fn r2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
 }
 
-pub fn json_opt(value: Option<u64>) -> String {
-    value.map_or_else(|| "null".to_string(), |value| value.to_string())
+pub fn ms(duration: std::time::Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
 }
 
 /// Milliseconds from the creation of this process to now. On macOS the start time comes

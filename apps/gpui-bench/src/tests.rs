@@ -220,3 +220,79 @@ fn keymap_override_rebinds_an_action(cx: &mut TestAppContext) {
     assert_eq!(after_j, Some(start + 1));
     assert_eq!(after_down, after_j, "the default Down binding was replaced");
 }
+
+/// Common fields of docs/scenario-schema.md.
+const COMMON_FIELDS: [&str; 15] = [
+    "key",
+    "scenario",
+    "schema",
+    "first_frame_ms",
+    "rss_bytes",
+    "cpu_percent",
+    "window_ms",
+    "frames",
+    "frame_ms_p50",
+    "frame_ms_p95",
+    "frame_ms_p99",
+    "frame_ms_max",
+    "dropped_frames",
+    "refresh_hz",
+    "notes",
+];
+
+fn sample_json(frames: Option<f64>) -> serde_json::Value {
+    use crate::bench::FrameStats;
+    use crate::ops::json_map;
+    use crate::scenario::{FirstFrame, Measured, report_json};
+    let measured = Measured {
+        window_ms: 1234.567,
+        cpu_percent: 12.3456,
+        frames: FrameStats {
+            frames: 60,
+            p50: frames,
+            p95: frames,
+            p99: frames,
+            max: frames,
+            dropped: 1,
+        },
+        rss: Some(100_000_000),
+    };
+    let first_frame = FirstFrame {
+        ms: 220.5,
+        origin: "process_start",
+    };
+    let extra = json_map(serde_json::json!({
+        "rows": 100_000,
+        "query_done_ms": 40.2,
+        "rows_visible_ms": 55.0,
+    }));
+    let line = report_json("db-load", &first_frame, 60.0, &measured, extra, Vec::new());
+    serde_json::from_str(&line).expect("one valid JSON object")
+}
+
+#[test]
+fn scenario_json_has_all_common_fields() {
+    let json = sample_json(Some(16.67));
+    for field in COMMON_FIELDS {
+        assert!(json.get(field).is_some(), "missing common field {field}");
+    }
+    for field in ["rows", "query_done_ms", "rows_visible_ms"] {
+        assert!(json.get(field).is_some(), "missing scenario field {field}");
+    }
+    assert_eq!(json["key"], "gpui");
+    assert_eq!(json["scenario"], "db-load");
+    assert_eq!(json["schema"], 1);
+    assert_eq!(json["window_ms"], 1234.57, "times have two decimals");
+    assert!(json["notes"].is_null(), "no deviation, so no notes");
+}
+
+#[test]
+fn scenario_json_explains_null_frame_intervals() {
+    let json = sample_json(None);
+    assert!(json["frame_ms_p50"].is_null());
+    assert!(
+        json["notes"]
+            .as_str()
+            .is_some_and(|notes| !notes.is_empty())
+    );
+}

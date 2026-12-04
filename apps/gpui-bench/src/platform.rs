@@ -31,6 +31,21 @@ mod mac {
         Some(number as i64)
     }
 
+    /// `NSScreen.maximumFramesPerSecond` of the screen the window is on.
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn refresh_hz(window: &Window) -> Option<f64> {
+        let ns_window = ns_window(window)?;
+        // SAFETY: plain getters on live AppKit objects; the screen is checked for null.
+        unsafe {
+            let screen: *mut AnyObject = msg_send![ns_window, screen];
+            if screen.is_null() {
+                return None;
+            }
+            let hz: isize = msg_send![screen, maximumFramesPerSecond];
+            (hz > 0).then_some(hz as f64)
+        }
+    }
+
     #[cfg_attr(test, allow(dead_code))]
     pub fn hide_traffic_lights(window: &Window) -> bool {
         let Some(ns_window) = ns_window(window) else {
@@ -173,6 +188,19 @@ pub fn window_number(window: &Window) -> Option<i64> {
     #[cfg(all(target_os = "macos", not(test)))]
     {
         mac::window_number(window)
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+/// Refresh rate of the display the window is on, from the system. None where unavailable.
+pub fn display_refresh_hz(window: &Window) -> Option<f64> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac::refresh_hz(window)
     }
     #[cfg(any(not(target_os = "macos"), test))]
     {

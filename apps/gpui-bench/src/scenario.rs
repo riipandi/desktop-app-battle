@@ -5,15 +5,19 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
 use gpui::{AsyncWindowContext, WeakEntity, Window};
+use serde_json::{Map, Value, json};
 
-use crate::bench::{cpu_seconds, json_opt, percentile, rss_bytes};
+use crate::bench::{FrameStats, cpu_seconds, percentile, r2, rss_bytes};
+use crate::net;
 use crate::ops::{OpReport, elapsed_ms};
-use crate::ui::{MAX_CHILDREN, MainView, SCROLL_ROWS_PER_SECOND, measure_refresh};
+use crate::platform;
+use crate::ui::{MAX_CHILDREN, MainView, RecordMode, SCROLL_ROWS_PER_SECOND, measure_refresh};
 
-/// Seconds `idle` waits after the first frame before sampling RSS and starting the CPU window.
+/// Seconds `idle` waits after the first frame before its window starts.
 const IDLE_SETTLE_SECONDS: f64 = 5.0;
+/// Seconds every other scenario waits after the first frame (docs/scenario-schema.md).
+const SETTLE_SECONDS: f64 = 1.0;
 /// Text typed one character at a time by `db-search`.
-const MIN_RECORD_SECONDS: f64 = 1.0;
 const SEARCH_TEXT: &str = "delta-05";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +82,90 @@ async fn sleep(cx: &mut AsyncWindowContext, seconds: f64) {
         .await;
 }
 
+/// Display refresh, read once during the settle time of a scenario.
+struct Refresh {
+    /// From the system (`NSScreen.maximumFramesPerSecond`); the measured value where the
+    /// system does not say.
+    hz: f64,
+    /// Median gap between idle frame callbacks (see `measure_refresh`).
+    measured_hz: f64,
+}
+
+impl Refresh {
+    fn interval_ms(&self) -> f64 {
+        1000.0 / self.hz
+    }
+}
+
+/// Waits `seconds` after the first frame (the refresh measurement runs inside that time).
+async fn settle(
+    this: &WeakEntity<MainView>,
+    cx: &mut AsyncWindowContext,
+    seconds: f64,
+) -> Result<Refresh> {
+    let started = Instant::now();
+    let receiver = this.update_in(cx, |_, window, _| measure_refresh(window))?;
+    let measured_ms = receiver
+        .recv()
+        .await
+        .context("refresh measurement was cancelled")?;
+    let system_hz = this.update_in(cx, |_, window, _| platform::display_refresh_hz(window))?;
+    sleep(cx, (seconds - started.elapsed().as_secs_f64()).max(0.0)).await;
+    let measured_hz = 1000.0 / measured_ms;
+    Ok(Refresh {
+        hz: system_hz.unwrap_or(measured_hz),
+        measured_hz,
+    })
+}
+
+/// One measured window: from the scenario's trigger to its end.
+struct Probe {
+    start: Instant,
+    cpu_start: f64,
+}
+
+/// What a finished window measured (the common fields of docs/scenario-schema.md).
+pub struct Measured {
+    pub window_ms: f64,
+    pub cpu_percent: f64,
+    pub frames: FrameStats,
+    pub rss: Option<u64>,
+}
+
+impl Probe {
+    fn begin(
+        this: &WeakEntity<MainView>,
+        cx: &mut AsyncWindowContext,
+        refresh: &Refresh,
+        mode: RecordMode,
+    ) -> Result<Self> {
+        let probe = Probe {
+            start: Instant::now(),
+            cpu_start: cpu_seconds(),
+        };
+        let interval = refresh.interval_ms();
+        this.update_in(cx, |view, window, cx| {
+            view.begin_recording(interval, mode, window, cx)
+        })?;
+        Ok(probe)
+    }
+
+    fn end(self, this: &WeakEntity<MainView>, cx: &mut AsyncWindowContext) -> Result<Measured> {
+        let wall = self.start.elapsed().as_secs_f64();
+        let cpu = cpu_seconds() - self.cpu_start;
+        let frames = this.update(cx, |view, _| {
+            view.end_recording();
+            view.recorder.stats()
+        })?;
+        Ok(Measured {
+            window_ms: wall * 1000.0,
+            cpu_percent: cpu / wall * 100.0,
+            frames,
+            rss: rss_bytes(),
+        })
+    }
+}
+
 /// Starts an operation through `start` and waits for its report.
 async fn run_op(
     this: &WeakEntity<MainView>,
@@ -99,32 +187,52 @@ async fn run_op(
     }
 }
 
-fn frame_fields(this: &WeakEntity<MainView>, cx: &mut AsyncWindowContext) -> Result<String> {
-    this.update(cx, |view, _| {
-        view.end_recording();
-        view.recorder.json_fields()
-    })
-}
-
-/// The load and write operations finish in tens of milliseconds, so recording continues until
-/// `MIN_RECORD_SECONDS` have passed since it started, to get a usable number of frames.
-async fn keep_recording(cx: &mut AsyncWindowContext, started: Instant) {
-    let remaining = MIN_RECORD_SECONDS - started.elapsed().as_secs_f64();
-    if remaining > 0.0 {
-        sleep(cx, remaining).await;
-    }
-}
-
-async fn refresh_ms(this: &WeakEntity<MainView>, cx: &mut AsyncWindowContext) -> Result<f64> {
-    let receiver = this.update_in(cx, |_, window, _| measure_refresh(window))?;
-    receiver
-        .recv()
-        .await
-        .context("refresh measurement was cancelled")
-}
-
 fn client_name(this: &WeakEntity<MainView>, cx: &mut AsyncWindowContext) -> Result<&'static str> {
     this.update(cx, |view, _| view.endpoints.fetcher.name())
+}
+
+/// Builds the one JSON line of a scenario: the common fields first, then the scenario's own
+/// (`extra`). A value that could not be measured is `null` and `notes` says why.
+pub fn report_json(
+    scenario: &str,
+    first_frame: &FirstFrame,
+    refresh_hz: f64,
+    measured: &Measured,
+    extra: Map<String, Value>,
+    mut notes: Vec<String>,
+) -> String {
+    let frames = &measured.frames;
+    if frames.p50.is_none() {
+        notes.push(
+            "fewer than two frames were drawn in the window, so frame intervals are null".into(),
+        );
+    }
+    if measured.rss.is_none() {
+        notes.push("rss_bytes could not be read".into());
+    }
+    let time = |value: Option<f64>| value.map(r2);
+    let mut report = json!({
+        "key": "gpui",
+        "scenario": scenario,
+        "schema": 1,
+        "first_frame_ms": r2(first_frame.ms),
+        "rss_bytes": measured.rss,
+        "cpu_percent": r2(measured.cpu_percent),
+        "window_ms": r2(measured.window_ms),
+        "frames": frames.frames,
+        "frame_ms_p50": time(frames.p50),
+        "frame_ms_p95": time(frames.p95),
+        "frame_ms_p99": time(frames.p99),
+        "frame_ms_max": time(frames.max),
+        "dropped_frames": frames.dropped,
+        "refresh_hz": r2(refresh_hz),
+        "notes": (!notes.is_empty()).then(|| notes.join("; ")),
+        "first_frame_origin": first_frame.origin,
+    });
+    if let Value::Object(map) = &mut report {
+        map.extend(extra);
+    }
+    report.to_string()
 }
 
 pub async fn run(
@@ -134,199 +242,205 @@ pub async fn run(
     this: WeakEntity<MainView>,
     cx: &mut AsyncWindowContext,
 ) -> Result<String> {
-    let body = match scenario {
+    let mut notes = Vec::new();
+    let mut extra = Map::new();
+    let refresh = settle(
+        &this,
+        cx,
+        if scenario == Scenario::Idle {
+            IDLE_SETTLE_SECONDS
+        } else {
+            SETTLE_SECONDS
+        },
+    )
+    .await?;
+    extra.insert("refresh_measured_hz".into(), json!(r2(refresh.measured_hz)));
+    let measured = match scenario {
         Scenario::Idle => {
-            sleep(cx, IDLE_SETTLE_SECONDS).await;
-            let rss = rss_bytes();
-            let cpu_start = cpu_seconds();
-            let window_start = Instant::now();
+            // Passive: nothing may force a redraw while idle CPU is sampled.
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Passive)?;
             sleep(cx, duration_seconds).await;
-            let cpu_percent =
-                (cpu_seconds() - cpu_start) / window_start.elapsed().as_secs_f64() * 100.0;
-            format!(
-                "\"settle_s\":{IDLE_SETTLE_SECONDS},\"duration_s\":{duration_seconds},\
-                 \"rss_bytes\":{},\"idle_cpu_percent\":{cpu_percent:.2}",
-                json_opt(rss)
-            )
+            extra.insert("duration_s".into(), json!(duration_seconds));
+            notes.push(
+                "frames are the draws the app made on its own; dropped_frames is 0 because \
+                 gaps between draws are idleness"
+                    .into(),
+            );
+            probe.end(&this, cx)?
         }
         Scenario::Scroll => {
-            let refresh = refresh_ms(&this, cx).await?;
-            this.update_in(cx, |view, window, cx| {
-                view.begin_recording(refresh, window, cx)
-            })?;
+            let rows = this.update(cx, |view, _| view.rows.len())?;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Scroll)?;
             sleep(cx, duration_seconds).await;
-            format!(
-                "\"duration_s\":{duration_seconds},\"rows_per_s\":{SCROLL_ROWS_PER_SECOND},{}",
-                frame_fields(&this, cx)?
-            )
+            extra.insert("rows".into(), json!(rows));
+            extra.insert("rows_per_s".into(), json!(SCROLL_ROWS_PER_SECOND));
+            extra.insert("duration_s".into(), json!(duration_seconds));
+            probe.end(&this, cx)?
         }
         Scenario::Multiwindow => {
-            sleep(cx, 1.0).await;
-            let rss_main = rss_bytes();
-            let opening_start = Instant::now();
-            let receivers = this.update_in(cx, |view, _, cx| {
-                (0..MAX_CHILDREN)
-                    .filter_map(|_| view.open_child(cx))
-                    .collect::<Vec<_>>()
-            })?;
-            let opened = receivers.len();
-            let mut last_frame = opening_start;
-            for receiver in receivers {
-                last_frame = last_frame.max(receiver.recv().await.context("child never drew")?);
+            let rss_before = rss_bytes();
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let first_request = Instant::now();
+            let mut last_frame = first_request;
+            let mut each = Vec::new();
+            // One window at a time: the next request starts after the previous child drew.
+            for _ in 0..MAX_CHILDREN {
+                let requested = Instant::now();
+                let presented = this
+                    .update_in(cx, |view, _, cx| view.open_child(cx))?
+                    .context("could not open a child window")?;
+                last_frame = presented.recv().await.context("child never drew")?;
+                each.push(r2(elapsed_ms(requested, last_frame)));
             }
-            let open_ms = elapsed_ms(opening_start, last_frame);
-            sleep(cx, 1.0).await;
-            let rss_all = rss_bytes();
-            format!(
-                "\"children\":{opened},\"open_ms\":{open_ms:.2},\"rss_main_only_bytes\":{},\
-                 \"rss_with_children_bytes\":{}",
-                json_opt(rss_main),
-                json_opt(rss_all)
-            )
+            let mut measured = probe.end(&this, cx)?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let rss_after = rss_bytes();
+            measured.rss = rss_after;
+            extra.insert("children".into(), json!(each.len()));
+            extra.insert("open_ms_each".into(), json!(each));
+            extra.insert(
+                "open_ms_total".into(),
+                json!(r2(elapsed_ms(first_request, last_frame))),
+            );
+            extra.insert("rss_before_bytes".into(), json!(rss_before));
+            extra.insert("rss_after_bytes".into(), json!(rss_after));
+            notes.push(
+                "frames cover the main window; the window ends at the last child's first frame, \
+                 rss_bytes is read 1 s later"
+                    .into(),
+            );
+            measured
         }
         Scenario::DbLoad => {
-            let refresh = refresh_ms(&this, cx).await?;
-            let window_start = Instant::now();
-            let report = run_op(&this, cx, move |view, window, cx| {
-                view.begin_recording(refresh, window, cx);
-                view.start_load(window, cx);
-            })
-            .await?;
-            keep_recording(cx, window_start).await;
-            format!(
-                "{},{}",
-                list_fields(&report, "query_ms"),
-                frame_fields(&this, cx)?
-            )
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let report = run_op(&this, cx, |view, window, cx| view.start_load(window, cx)).await?;
+            extra.insert("rows".into(), json!(report.rows));
+            extra.insert("query_done_ms".into(), json!(r2(done_ms(&report))));
+            extra.insert("rows_visible_ms".into(), json!(r2(first_rows_ms(&report))));
+            extra.insert("all_rows_visible_ms".into(), json!(r2(visible_ms(&report))));
+            probe.end(&this, cx)?
         }
         Scenario::DbSearch => {
-            let mut queries = Vec::new();
-            let mut typed = String::new();
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let mut reports = Vec::new();
             for character in SEARCH_TEXT.chars() {
-                typed.push(character);
                 let text = character.to_string();
                 let key_time = Instant::now();
+                // No debounce: every keystroke starts its own query at once.
                 let report = run_op(&this, cx, move |view, window, cx| {
                     view.next_origin = Some(key_time);
                     let input = view.search.clone();
                     input.update(cx, |input, cx| input.type_text(&text, window, cx));
                 })
                 .await?;
-                queries.push((typed.clone(), report));
-                sleep(cx, 0.1).await;
+                reports.push(report);
             }
-            let first_rows: Vec<f64> = queries.iter().map(|(_, r)| first_rows_ms(r)).collect();
-            let totals: Vec<f64> = queries
-                .iter()
-                .map(|(_, r)| elapsed_ms(r.started, r.done_visible))
-                .collect();
-            let detail: Vec<String> = queries
-                .iter()
-                .map(|(query, report)| {
-                    format!(
-                        "{{\"query\":\"{query}\",\"rows\":{},\"query_ms\":{:.2},\
-                         \"first_rows_ms\":{:.2},\"total_ms\":{:.2}}}",
-                        report.rows,
-                        report.work_ms,
-                        first_rows_ms(report),
-                        elapsed_ms(report.started, report.done_visible)
-                    )
-                })
-                .collect();
-            format!(
-                "\"keystrokes\":{},\"key_to_first_rows_ms_p50\":{:.2},\
-                 \"key_to_first_rows_ms_p95\":{:.2},\"key_to_first_rows_ms_max\":{:.2},\
-                 \"key_to_done_ms_p50\":{:.2},\"key_to_done_ms_p95\":{:.2},\
-                 \"key_to_done_ms_max\":{:.2},\"queries\":[{}]",
-                queries.len(),
-                percentile(&first_rows, 50.0),
-                percentile(&first_rows, 95.0),
-                percentile(&first_rows, 100.0),
-                percentile(&totals, 50.0),
-                percentile(&totals, 95.0),
-                percentile(&totals, 100.0),
-                detail.join(",")
-            )
+            let to_visible: Vec<f64> = reports.iter().map(first_rows_ms).collect();
+            let to_done: Vec<f64> = reports.iter().map(done_ms).collect();
+            extra.insert("keystrokes".into(), json!(reports.len()));
+            extra.insert("query".into(), json!(SEARCH_TEXT));
+            extra.insert(
+                "key_to_visible_ms_p50".into(),
+                json!(r2(percentile(&to_visible, 50.0))),
+            );
+            extra.insert(
+                "key_to_visible_ms_max".into(),
+                json!(r2(percentile(&to_visible, 100.0))),
+            );
+            extra.insert(
+                "key_to_done_ms_p50".into(),
+                json!(r2(percentile(&to_done, 50.0))),
+            );
+            extra.insert(
+                "final_rows".into(),
+                json!(reports.last().map_or(0, |report| report.rows)),
+            );
+            probe.end(&this, cx)?
         }
         Scenario::DbWrite => {
-            let refresh = refresh_ms(&this, cx).await?;
-            let window_start = Instant::now();
-            let report = run_op(&this, cx, move |view, window, cx| {
-                view.begin_recording(refresh, window, cx);
-                view.start_insert(window, cx);
-            })
-            .await?;
-            keep_recording(cx, window_start).await;
-            format!(
-                "\"rows_inserted\":{},\"insert_ms\":{:.2},\"write_ms\":{:.2},{},{}",
-                report.rows,
-                report.work_ms,
-                elapsed_ms(report.started, report.done_visible),
-                report.extra,
-                frame_fields(&this, cx)?
-            )
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let report =
+                run_op(&this, cx, |view, window, cx| view.start_insert(window, cx)).await?;
+            extra.insert("rows_inserted".into(), json!(report.rows));
+            extra.insert("write_done_ms".into(), json!(r2(done_ms(&report))));
+            extra.insert("rows_visible_ms".into(), json!(r2(visible_ms(&report))));
+            extra.extend(report.extra);
+            notes.push(
+                "rows_visible_ms is the frame that shows the result status; the write does not \
+                 change the list"
+                    .into(),
+            );
+            probe.end(&this, cx)?
         }
         Scenario::HttpLoad => {
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
                 view.start_http_fetch(None, window, cx)
             })
             .await?;
-            format!(
-                "\"http_client\":\"{}\",{}",
-                client_name(&this, cx)?,
-                list_fields(&report, "fetch_ms")
-            )
-        }
-        Scenario::HttpSlow => {
-            let refresh = refresh_ms(&this, cx).await?;
-            let report = run_op(&this, cx, move |view, window, cx| {
-                view.begin_recording(refresh, window, cx);
-                view.start_http_fetch(Some(crate::net::SLOW_DELAY_MS), window, cx);
-            })
-            .await?;
-            format!(
-                "\"http_client\":\"{}\",\"delay_ms\":{},{},{}",
-                client_name(&this, cx)?,
-                crate::net::SLOW_DELAY_MS,
-                list_fields(&report, "fetch_ms"),
-                frame_fields(&this, cx)?
-            )
+            extra.insert("rows".into(), json!(report.rows));
+            extra.insert("fetch_done_ms".into(), json!(r2(done_ms(&report))));
+            extra.insert("rows_visible_ms".into(), json!(r2(first_rows_ms(&report))));
+            extra.insert("all_rows_visible_ms".into(), json!(r2(visible_ms(&report))));
+            extra.insert("client".into(), json!(client_name(&this, cx)?));
+            probe.end(&this, cx)?
         }
         Scenario::HttpConcurrent => {
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
                 view.start_http_many(window, cx)
             })
             .await?;
-            format!(
-                "\"http_client\":\"{}\",\"requests\":{},\"threads\":{},\"fetch_ms\":{:.2},\"total_ms\":{:.2}",
-                client_name(&this, cx)?,
-                report.rows,
-                crate::net::HTTP_THREADS,
-                report.work_ms,
-                elapsed_ms(report.started, report.done_visible)
-            )
+            extra.insert("requests".into(), json!(report.rows));
+            extra.insert("concurrency".into(), json!(net::HTTP_THREADS));
+            extra.insert("all_done_ms".into(), json!(r2(done_ms(&report))));
+            extra.insert("client".into(), json!(client_name(&this, cx)?));
+            probe.end(&this, cx)?
+        }
+        Scenario::HttpSlow => {
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let report = run_op(&this, cx, |view, window, cx| {
+                view.start_http_fetch(Some(net::SLOW_DELAY_MS), window, cx)
+            })
+            .await?;
+            extra.insert("delay_ms".into(), json!(net::SLOW_DELAY_MS));
+            extra.insert("fetch_done_ms".into(), json!(r2(done_ms(&report))));
+            extra.insert("rows".into(), json!(report.rows));
+            extra.insert("client".into(), json!(client_name(&this, cx)?));
+            notes.push(
+                "the window ends when the result was presented, a few frames after fetch_done_ms"
+                    .into(),
+            );
+            probe.end(&this, cx)?
         }
         Scenario::UpdateCheck => {
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
                 view.start_update_check(window, cx)
             })
             .await?;
-            format!(
-                "\"check_ms\":{:.2},\"total_ms\":{:.2},{}",
-                report.work_ms,
-                elapsed_ms(report.started, report.done_visible),
-                report.extra
-            )
+            if report.extra.get("verify_ms").is_some_and(Value::is_null) {
+                notes.push(
+                    "the manifest is not newer than this app, so nothing was downloaded or \
+                     verified (verify_ms and signature_valid are null)"
+                        .into(),
+                );
+            }
+            extra.extend(report.extra);
+            probe.end(&this, cx)?
         }
     };
-    Ok(format!(
-        "{{\"scenario\":\"{}\",\"first_frame_ms\":{:.2},\"first_frame_origin\":\"{}\",{body}}}",
+    Ok(report_json(
         scenario.name(),
-        first_frame.ms,
-        first_frame.origin
+        &first_frame,
+        refresh.hz,
+        &measured,
+        extra,
+        notes,
     ))
 }
 
+/// Trigger to the first presented frame that shows rows (the whole result when it has none).
 fn first_rows_ms(report: &OpReport) -> f64 {
     elapsed_ms(
         report.started,
@@ -334,14 +448,14 @@ fn first_rows_ms(report: &OpReport) -> f64 {
     )
 }
 
-fn list_fields(report: &OpReport, work_name: &str) -> String {
-    format!(
-        "\"rows\":{},\"{work_name}\":{:.2},\"first_rows_ms\":{:.2},\"total_ms\":{:.2}",
-        report.rows,
-        report.work_ms,
-        first_rows_ms(report),
-        elapsed_ms(report.started, report.done_visible)
-    )
+/// Trigger to the end of the work on the background thread.
+fn done_ms(report: &OpReport) -> f64 {
+    elapsed_ms(report.started, report.done_at)
+}
+
+/// Trigger to the frame that shows the final state.
+fn visible_ms(report: &OpReport) -> f64 {
+    elapsed_ms(report.started, report.done_visible)
 }
 
 pub const STATES: [&str; 8] = [

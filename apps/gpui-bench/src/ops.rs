@@ -7,12 +7,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use serde_json::{Map, Value, json};
+
 use gpui::{
     AppContext as _, AsyncWindowContext, BorrowAppContext as _, Context, WeakEntity, Window,
 };
 
 use crate::actions::UiState;
-use crate::bench::ms;
+use crate::bench::{ms, r2};
 use crate::db::{self, QueryMessage};
 use crate::net;
 use crate::ui::{MainView, frame_presented};
@@ -49,10 +51,10 @@ pub struct OpReport {
     /// When the final state was presented.
     pub done_visible: Instant,
     pub rows: usize,
-    /// Time spent in the background work itself.
-    pub work_ms: f64,
-    /// Extra JSON fields (without braces), may be empty.
-    pub extra: String,
+    /// When the background work finished, taken on the background thread (`*_done_ms`).
+    pub done_at: Instant,
+    /// Scenario-specific JSON fields, may be empty.
+    pub extra: Map<String, Value>,
     pub error: Option<String>,
 }
 
@@ -81,9 +83,9 @@ struct Finished {
     started: Instant,
     first_visible: Option<Instant>,
     rows: usize,
-    work_ms: f64,
+    done_at: Instant,
     status: String,
-    extra: String,
+    extra: Map<String, Value>,
     error: Option<String>,
 }
 
@@ -109,7 +111,7 @@ async fn finish(
             first_visible: finished.first_visible,
             done_visible,
             rows: finished.rows,
-            work_ms: finished.work_ms,
+            done_at: finished.done_at,
             extra: finished.extra,
             error: finished.error,
         };
@@ -249,13 +251,17 @@ impl MainView {
                             return;
                         }
                     }
-                    QueryMessage::Done { total, work_ms } => break Ok((total, work_ms)),
+                    QueryMessage::Done {
+                        total,
+                        work_ms,
+                        done_at,
+                    } => break Ok((total, work_ms, done_at)),
                     QueryMessage::Failed(error) => break Err(error),
                 }
             };
 
             this.update(cx, |_, cx| set_tray_busy(cx, false)).ok();
-            if let (Ok((0, _)), true) = (&outcome, replace_rows)
+            if let (Ok((0, ..)), true) = (&outcome, replace_rows)
                 && this.update(cx, |this, _| this.rows.clear()).is_err()
             {
                 return;
@@ -265,14 +271,14 @@ impl MainView {
                 None => None,
             };
             let finished = match outcome {
-                Ok((total, work_ms)) => Finished {
+                Ok((total, work_ms, done_at)) => Finished {
                     kind,
                     started: origin,
                     first_visible,
                     rows: total,
-                    work_ms,
+                    done_at,
                     status: format!("{}: {total} rows in {work_ms:.0} ms", kind.label()),
-                    extra: String::new(),
+                    extra: Map::new(),
                     error: None,
                 },
                 Err(error) => Finished {
@@ -280,9 +286,9 @@ impl MainView {
                     started: origin,
                     first_visible,
                     rows: received,
-                    work_ms: 0.0,
+                    done_at: Instant::now(),
                     status: format!("{} failed: {error}", kind.label()),
-                    extra: String::new(),
+                    extra: Map::new(),
                     error: Some(error),
                 },
             };
@@ -308,12 +314,12 @@ impl MainView {
                     started,
                     first_visible: None,
                     rows: report.inserted,
-                    work_ms: report.insert_ms,
+                    done_at: report.done_at,
                     status: format!(
                         "Insert 10k: {} rows in {:.0} ms (table now has {})",
                         report.inserted, report.insert_ms, report.total_rows
                     ),
-                    extra: format!("\"total_rows\":{}", report.total_rows),
+                    extra: json_map(json!({ "total_rows": report.total_rows })),
                     error: None,
                 },
                 Err(error) => Finished {
@@ -321,9 +327,9 @@ impl MainView {
                     started,
                     first_visible: None,
                     rows: 0,
-                    work_ms: 0.0,
+                    done_at: Instant::now(),
                     status: format!("Insert 10k failed: {error}"),
-                    extra: String::new(),
+                    extra: Map::new(),
                     error: Some(error),
                 },
             };
@@ -342,22 +348,32 @@ impl MainView {
         self.op_task = Some(cx.spawn_in(window, async move |this, cx| {
             let finished = match work.await {
                 Ok(check) => {
-                    let (status, extra) = match &check.available {
-                        Some(version) => (
-                            format!("update available: {version}"),
-                            format!("\"update_available\":true,\"remote_version\":\"{version}\""),
-                        ),
-                        None => (
-                            "up to date".to_string(),
-                            "\"update_available\":false".to_string(),
-                        ),
+                    let result = if check.available.is_some() {
+                        "update_available"
+                    } else {
+                        "up_to_date"
                     };
+                    let status = match (&check.available, &check.verify) {
+                        (Some(version), Some(verify)) if verify.signature_valid => {
+                            format!("update available: {version} (signature valid)")
+                        }
+                        (Some(version), _) => {
+                            format!("update available: {version} (signature NOT valid)")
+                        }
+                        (None, _) => "up to date".to_string(),
+                    };
+                    let extra = json_map(json!({
+                        "check_ms": r2(check.check_ms),
+                        "verify_ms": check.verify.as_ref().map(|verify| r2(verify.ms)),
+                        "result": result,
+                        "signature_valid": check.verify.as_ref().map(|verify| verify.signature_valid),
+                    }));
                     Finished {
                         kind: OpKind::UpdateCheck,
                         started,
                         first_visible: None,
                         rows: 0,
-                        work_ms: check.check_ms,
+                        done_at: check.done_at,
                         status,
                         extra,
                         error: None,
@@ -368,9 +384,9 @@ impl MainView {
                     started,
                     first_visible: None,
                     rows: 0,
-                    work_ms: 0.0,
+                    done_at: Instant::now(),
                     status: format!("Update check failed: {error}"),
-                    extra: String::new(),
+                    extra: Map::new(),
                     error: Some(error),
                 },
             };
@@ -396,4 +412,12 @@ fn set_tray_busy(cx: &mut gpui::App, busy: bool) {
 
 pub fn elapsed_ms(from: Instant, to: Instant) -> f64 {
     ms(to.duration_since(from))
+}
+
+/// The object inside a `json!({...})` literal.
+pub fn json_map(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
 }

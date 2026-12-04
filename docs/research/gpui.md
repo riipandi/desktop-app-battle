@@ -454,59 +454,95 @@ arm64, 60 Hz display) to show that each path works. They are not benchmark resul
 - `--exit-after-first-frame` prints `FIRST_FRAME_MS=<float>`; every start prints `PID=<pid>`; every
   opened window prints `WINDOW_ID=<NSWindow.windowNumber> NAME=<main|child-N|fonts>`.
 - `--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|http-load|http-concurrent|http-slow|update-check>`
-  prints one JSON object. Common fields: `scenario`, `first_frame_ms`, `first_frame_origin`.
+  prints one JSON object on one line, in the schema of `docs/scenario-schema.md` (see below).
 - Other flags: `--duration=<s>` (idle, scroll; default 10), `--db=<path>`, `--http-base=<url>`
   (default `http://127.0.0.1:8787`), `--http-client=ureq|native`, `--update-url=<url>`,
   `--update-pubkey=<base64>`, `--no-embedded-fonts`, `--native-titlebar`, `--keymap=<file.json>`,
   `--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context>`, `--theme=light|dark`.
   `--state` prints `STATE_READY` and keeps running.
 
-### Metric definitions (other apps must match)
+### Metric definitions (docs/scenario-schema.md, schema 1)
 
-- **FIRST_FRAME_MS**: milliseconds from process creation to the first presented frame. Process start
+Every scenario prints the common fields of the schema (`key`, `scenario`, `schema: 1`,
+`first_frame_ms`, `rss_bytes`, `cpu_percent`, `window_ms`, `frames`, `frame_ms_p50/p95/p99/max`,
+`dropped_frames`, `refresh_hz`, `notes`) plus its own fields. Extra fields: `first_frame_origin`,
+`refresh_measured_hz`, `duration_s` (idle, scroll), `all_rows_visible_ms` (db-load, http-load),
+`total_rows` (db-write), `rows` (http-slow). Times are rounded to two decimals. The JSON is built
+by `scenario::report_json` and checked with `scripts/check-schema.sh`.
+
+- **first_frame_ms**: milliseconds from process creation to the first presented frame. Process start
   comes from `proc_pidinfo(PROC_PIDTBSDINFO).pbi_start_tvsec/usec` (macOS, microsecond resolution,
-  set at fork), so it includes dyld and runtime init. The app prints `first_frame_origin`
-  (`process_start`, or `main_entry` where the start time is unavailable). "First frame presented" is
-  detected with two chained `Window::on_next_frame` callbacks created in the root view builder: the
-  outer one runs at the start of the first frame request (before that frame is presented), the inner
-  one at the start of the next request, by which time the first present has been issued. The
-  timestamp is taken in the inner callback. It can be up to one refresh interval (16.7 ms at 60 Hz)
-  later than the actual present.
-- **Frame time**: the interval between the starts of two consecutive frame requests of the main
-  window while a recorded phase runs. In a recorded phase every request draws (the view calls
-  `cx.notify()` each frame) and presents, so this is the interval between consecutive presented
-  frames. Reported: `frames`, `frame_ms_mean/p50/p95/p99/max` (nearest-rank percentiles),
-  `dropped_frames`, `refresh_interval_ms`, `dropped_threshold_ms`, `frame_window_ms`.
-- **Dropped frame**: an interval longer than 2x the display refresh interval. GPUI 0.2.2 cannot
-  report the refresh interval, but its macOS display link requests a frame at every vsync even when
-  nothing is dirty, so the app measures it: median gap between 31 idle `on_next_frame` callbacks,
-  taken before each recorded phase. Result here: 16.67 ms.
-- **idle**: wait 5 s after the first frame (`settle_s`), sample RSS (`ps -o rss= -p <pid>`), then
-  measure CPU for `duration_s` seconds with `getrusage(RUSAGE_SELF)` user+system time
-  (`idle_cpu_percent`). Fields: `rss_bytes`, `idle_cpu_percent`. Result: about 105 MB, 0.5 % CPU
-  (the display link keeps ticking, so GPUI is not at 0 % when idle).
-- **scroll**: for `duration_s` seconds the list scrolls by wall-clock time at 2,000 rows/s with
+  set at fork), so it includes dyld and runtime init. `first_frame_origin` is `process_start`, or
+  `main_entry` where the start time is unavailable. "First frame presented" is detected with two
+  chained `Window::on_next_frame` callbacks created in the root view builder: the outer one runs at
+  the start of the first frame request (before that frame is presented), the inner one at the start
+  of the next request, by which time the first present has been issued. The timestamp is taken in
+  the inner callback, so it can be up to one refresh interval (16.7 ms at 60 Hz) later than the
+  actual present.
+- **Presented frame**: GPUI 0.2.2 has no present or frame-presented callback. A frame is a draw
+  request of the main window, taken from `on_next_frame` (start of each vsync request). In every
+  scenario except `idle`, the view calls `cx.notify()` each frame during the window (mode `Redraw`),
+  so every request draws and presents and the interval is the interval between presented frames; a
+  blocked UI thread shows up as a long interval. `scroll` also scrolls the list; no other scenario
+  does. `idle` uses mode `Passive`: nothing forces a redraw, and a frame is a call of
+  `MainView::render`. Frames of child windows are not counted.
+- **Dropped frame**: an interval longer than 2x the display refresh interval. `refresh_hz` is read
+  from the system: `NSScreen.maximumFramesPerSecond` of the main window's screen (`objc2`,
+  `platform::display_refresh_hz`). `refresh_measured_hz` is the median gap between 31 idle
+  `on_next_frame` callbacks (GPUI's display link requests a frame at every vsync even when nothing
+  is dirty), as a cross-check of what GPUI actually delivers. Both read 60 Hz here. In `idle`,
+  `dropped_frames` is 0 and the notes say why (gaps between self-initiated draws are idleness).
+- **Window**: `window_ms`, `cpu_percent` (`getrusage(RUSAGE_SELF)` user+system over wall time, all
+  threads), and the frame fields cover the same window: from the scenario's trigger to its end.
+  Short operations (db-load, db-write, http-load, http-concurrent, update-check) therefore have few
+  frames (3 to 20), and their percentiles are coarse. `rss_bytes` is read with `ps -o rss= -p <pid>`
+  when the window ends.
+- **Settle**: the scenario starts 1 s after the first frame (5 s for `idle`). The refresh
+  measurement runs inside that time.
+- **`*_done_ms` and `*_visible_ms`**: `done` is an `Instant` taken on the background thread when the
+  work ends (`QueryMessage::Done { done_at }`, `InsertReport::done_at`, `UpdateCheck::done_at`);
+  `visible` is the instant of the inner `on_next_frame` callback after the view applied the result.
+  Both start at the instant the scenario calls the operation (the synthetic click).
+- **idle**: 5 s settle, then a passive window of `--duration` seconds. No other fields.
+- **scroll**: for `--duration` seconds the list scrolls by wall-clock time at 2,000 rows/s with
   `UniformListScrollHandle::scroll_to_item(row, Top)` once per frame (no wheel events are
-  simulated).
-- **multiwindow**: 1 s after the first frame record RSS, open 5 children in one update, wait for
-  each child's first presented frame (`open_ms` from the first `open_window` to the last child's
-  frame), wait 1 s, record RSS again. Fields: `children`, `open_ms`, `rss_main_only_bytes`,
-  `rss_with_children_bytes`. Result: about 150 ms; RSS 106 MB main only.
-- **db-load**: trigger Load (100,000 rows) with recording on. `first_rows_ms`: trigger to the first
-  200 rows presented; `total_ms`: trigger to all rows applied and presented; `query_ms`: time inside
-  the background thread. Recording continues until 1 s after the trigger so the frame statistics
-  have enough samples. Result: first rows 32 ms, total 82 ms.
+  simulated). `rows` is the list length (10,000).
+- **multiwindow**: record RSS (`rss_before_bytes`), then open 5 children one at a time: each
+  request starts after the previous child's first frame was presented. `open_ms_each[i]` is request
+  to that child's first presented frame; `open_ms_total` is the first request to the last frame.
+  The window ends at the last child's frame; after 1 more second RSS is read again
+  (`rss_after_bytes`, also `rss_bytes`).
+- **db-load**: Load (100,000 rows). `query_done_ms`: trigger to the end of the query thread;
+  `rows_visible_ms`: trigger to the frame that presented the first 200 rows; `all_rows_visible_ms`:
+  trigger to the frame after the last chunk was applied.
 - **db-search**: types `delta-05` one character at a time through the text input's input-method path
-  (`replace_text_in_range`); each keystroke starts a LIKE query (`%term%` on `name`, no debounce,
-  the previous query is cancelled). Per keystroke: `first_rows_ms` and `total_ms` measured from the
-  keystroke to the presented frame. Result: p50 key-to-first-rows 30 ms.
-- **db-write**: Insert 10k in one transaction on a background thread, recording frames for at least
-  1 s. Fields: `insert_ms` (background thread), `write_ms` (trigger to presented), `total_rows`.
-  Result: insert 10 ms, write 33 ms, 0 dropped frames.
-- **http-load / http-slow / http-concurrent**: fetch `items.json` (10,000 rows), the same with
-  `?delay_ms=2000` plus frame recording, and 100 small requests on a fixed pool of 8 threads.
-  Result: load total 68 ms; slow: p99 frame 28.6 ms; concurrent: 65 ms.
-- **update-check**: fetch and parse the manifest (see "Application update"). Result: 170-280 ms.
+  (`replace_text_in_range`), each key sent after the previous result was presented, with no pause
+  and no debounce; each keystroke starts a LIKE query (`%term%` on `name`) and cancels the previous
+  one. Per keystroke: `key_to_visible_ms` (first rows presented) and `key_to_done_ms` (query thread
+  done); the output has the p50 and max of the first and the p50 of the second, and `final_rows`.
+- **db-write**: Insert 10k in one transaction on a background thread. `write_done_ms`: trigger to
+  the commit (before the follow-up `count(*)`); `rows_visible_ms`: the frame that shows the result
+  status (the list does not change), with a note in `notes`.
+- **http-load / http-concurrent / http-slow**: fetch `items.json` (10,000 rows; `fetch_done_ms` is
+  fetch plus JSON parse plus row formatting), 100 small requests on a fixed pool of 8 threads
+  (`all_done_ms`), and `items.json?delay_ms=2000` with the frame fields covering the wait (the
+  window ends when the result is presented, a few frames after `fetch_done_ms`). `client` is `ureq`
+  or `native` (`--http-client`).
+- **update-check**: `check_ms`: build the updater and fetch and parse the manifest
+  (`Updater::check`, which verifies nothing, KI-032). `verify_ms`: download the artifact the
+  manifest names (8 KiB fixture) and verify its minisign signature with `Update::download`; the
+  public API gives no way to split the two. `signature_valid` is true when it verifies, false on a
+  minisign/base64 error, and a network error fails the scenario. When the manifest is not newer
+  (`current.json`), nothing is downloaded: `verify_ms` and `signature_valid` are null and `notes`
+  says so. The tampered-manifest path (`signature_valid: false`) is wired but was not run.
+
+Single-run results on the dev machine (60 Hz, load average about 26 from other builds, so
+timings are noisy): idle 0.4 % CPU, 105 MB, 0 frames; scroll p50 16.67 ms, p99 19.0 ms, 1 dropped in
+598 frames; multiwindow 296 ms for 5 children (80, 65, 48, 50, 51 ms); db-load query done 59 ms,
+first rows visible 32 ms; db-search key-to-visible p50 31 ms; db-write done 11 ms, visible 33 ms;
+http-load fetch done 7 ms, visible 26 ms; http-concurrent 22 ms; http-slow fetch done 2,034 ms with
+p99 frame 20.9 ms; update-check check 118 ms, verify 109 ms. These show each path works. They are
+not benchmark results.
 
 ### Background work pattern (answers the SQLite rule)
 

@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::SharedString;
+
+use crate::bench::ms;
 use rusqlite::{Connection, OpenFlags, params};
 
 /// Rows in the first chunk sent to the UI, so the first rows show up quickly.
@@ -24,7 +26,12 @@ pub struct Row {
 pub enum QueryMessage {
     Rows(Vec<Row>),
     Progress(usize),
-    Done { total: usize, work_ms: f64 },
+    /// `done_at` is taken on the background thread, before any UI work.
+    Done {
+        total: usize,
+        work_ms: f64,
+        done_at: Instant,
+    },
     Failed(String),
 }
 
@@ -90,15 +97,22 @@ pub fn stream_items(
         }
         Ok(total)
     })();
-    let work_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let done_at = Instant::now();
+    let work_ms = ms(done_at.duration_since(started));
     let message = match result {
-        Ok(total) => QueryMessage::Done { total, work_ms },
+        Ok(total) => QueryMessage::Done {
+            total,
+            work_ms,
+            done_at,
+        },
         Err(error) => QueryMessage::Failed(error.to_string()),
     };
     sender.send_blocking(message).ok();
 }
 
 pub struct InsertReport {
+    /// Taken right after the commit, on the background thread.
+    pub done_at: Instant,
     pub inserted: usize,
     pub total_rows: i64,
     pub insert_ms: f64,
@@ -125,10 +139,12 @@ pub fn insert_items(path: &Path) -> Result<InsertReport, String> {
             }
         }
         transaction.commit()?;
-        let insert_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let done_at = Instant::now();
+        let insert_ms = ms(done_at.duration_since(started));
         let total_rows =
             connection.query_row("SELECT count(*) FROM items", [], |row| row.get(0))?;
         Ok(InsertReport {
+            done_at,
             inserted: INSERT_ROWS,
             total_rows,
             insert_ms,

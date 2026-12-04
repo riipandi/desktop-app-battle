@@ -151,6 +151,18 @@ pub struct Endpoints {
     pub native_titlebar: bool,
 }
 
+/// How a measured window records frames.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RecordMode {
+    /// Redraw at every vsync and scroll the list at `SCROLL_ROWS_PER_SECOND` (`scroll`).
+    Scroll,
+    /// Redraw at every vsync without scrolling, so a blocked UI thread shows up as long
+    /// frames (every scenario except `idle` and `scroll`).
+    Redraw,
+    /// Do not force anything; count the frames the app draws by itself (`idle`).
+    Passive,
+}
+
 /// Resolves when the next frame after `window` was created or invalidated has been presented:
 /// the outer callback runs at the start of the first frame request (just before that frame is
 /// presented), the inner one at the start of the following request, so the first present has
@@ -374,13 +386,17 @@ impl MainView {
     pub fn begin_recording(
         &mut self,
         refresh_ms: f64,
+        mode: RecordMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.recorder.start(refresh_ms);
+        self.recorder
+            .start(refresh_ms, matches!(mode, RecordMode::Passive));
         self.recording = true;
-        self.scroll_started = Some(Instant::now());
-        cx.on_next_frame(window, |this, window, cx| this.frame_tick(window, cx));
+        self.scroll_started = matches!(mode, RecordMode::Scroll).then(Instant::now);
+        if !matches!(mode, RecordMode::Passive) {
+            cx.on_next_frame(window, |this, window, cx| this.frame_tick(window, cx));
+        }
     }
 
     pub fn end_recording(&mut self) {
@@ -653,6 +669,9 @@ fn titlebar_drag(area: Div) -> Stateful<Div> {
 
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.recording {
+            self.recorder.tick_render(Instant::now());
+        }
         // With `--features hotpatch`, `dx serve --hotpatch` can swap the code behind this call.
         #[cfg(feature = "hotpatch")]
         {

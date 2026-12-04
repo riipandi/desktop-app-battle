@@ -122,9 +122,14 @@ pub fn fetch_items(
         }
         Ok(total)
     })();
-    let work_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let done_at = Instant::now();
+    let work_ms = done_at.duration_since(started).as_secs_f64() * 1000.0;
     let message = match result {
-        Ok(total) => QueryMessage::Done { total, work_ms },
+        Ok(total) => QueryMessage::Done {
+            total,
+            work_ms,
+            done_at,
+        },
         Err(error) => QueryMessage::Failed(error),
     };
     sender.send_blocking(message).ok();
@@ -164,11 +169,13 @@ pub fn fetch_many(
             });
         }
     });
-    let work_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let done_at = Instant::now();
+    let work_ms = done_at.duration_since(started).as_secs_f64() * 1000.0;
     let message = match failed.load(Ordering::Relaxed) {
         0 => QueryMessage::Done {
             total: completed.load(Ordering::Relaxed),
             work_ms,
+            done_at,
         },
         count => QueryMessage::Failed(format!("{count} of {CONCURRENT_REQUESTS} requests failed")),
     };
@@ -177,10 +184,22 @@ pub fn fetch_many(
 
 pub struct UpdateCheck {
     pub available: Option<String>,
+    /// Fetch and parse the manifest (`Updater::check`, which verifies nothing).
     pub check_ms: f64,
+    /// Download the artifact named by the manifest and verify its minisign signature
+    /// (`Update::download`, the only place the updater verifies). `None` when up to date:
+    /// there is nothing to verify.
+    pub verify: Option<Verification>,
+    pub done_at: Instant,
 }
 
-/// Fetches and parses the update manifest with `cargo-packager-updater`.
+pub struct Verification {
+    pub ms: f64,
+    pub signature_valid: bool,
+}
+
+/// Fetches the update manifest and, when an update is offered, downloads and verifies it,
+/// all with `cargo-packager-updater`.
 pub fn check_update(url: &str, pubkey: &str) -> Result<UpdateCheck, String> {
     let started = Instant::now();
     let current = env!("CARGO_PKG_VERSION")
@@ -198,8 +217,31 @@ pub fn check_update(url: &str, pubkey: &str) -> Result<UpdateCheck, String> {
         .build()
         .map_err(|error| error.to_string())?;
     let update = updater.check().map_err(|error| error.to_string())?;
+    let checked = Instant::now();
+    let verify = match &update {
+        None => None,
+        Some(update) => {
+            let signature_valid = match update.download() {
+                Ok(_) => true,
+                // Bad key or signature: a result, not a failure of the check.
+                Err(
+                    cargo_packager_updater::Error::Minisign(_)
+                    | cargo_packager_updater::Error::Base64(_)
+                    | cargo_packager_updater::Error::SignatureUtf8(_),
+                ) => false,
+                Err(error) => return Err(format!("download failed: {error}")),
+            };
+            Some(Verification {
+                ms: Instant::now().duration_since(checked).as_secs_f64() * 1000.0,
+                signature_valid,
+            })
+        }
+    };
+    let done_at = Instant::now();
     Ok(UpdateCheck {
         available: update.map(|update| update.version),
-        check_ms: started.elapsed().as_secs_f64() * 1000.0,
+        check_ms: checked.duration_since(started).as_secs_f64() * 1000.0,
+        verify,
+        done_at,
     })
 }
