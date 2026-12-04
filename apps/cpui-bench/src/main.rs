@@ -33,6 +33,7 @@ mod motion;
 mod platform;
 mod router;
 mod scenario;
+mod scrollbar;
 mod term_input;
 mod terminal;
 mod terminal_ui;

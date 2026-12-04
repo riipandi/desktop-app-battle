@@ -1038,6 +1038,9 @@ impl Bench {
         if self.frame_count >= self.reduce_polled + 30 {
             self.reduce_polled = self.frame_count;
             self.reduce_motion = None;
+            if self.cfg.tray {
+                crate::scrollbar::set_legacy(platform::scrollers_always_visible());
+            }
         }
         let reduce = self.reduce_now();
         if reduce != self.reduce_applied {
@@ -2095,6 +2098,10 @@ impl Bench {
         let fraction = if busy { self.work_fraction() } else { None };
         let banner = self.banner();
         let empty = self.empty_state();
+        // The page is as wide as the window leaves it (a wider toolbar is cut, not allowed to widen
+        // the page), and the grid needs about 800 px before it scrolls sideways.
+        let content_w = (ui.window_size().0 - sidebar_before - 5.0).max(200.0);
+        let grid_w = content_w.max(780.0);
         // Animations of this pass (docs/design.md "Motion"): a banner slides down and fades in,
         // rows fade in when a list replaces the empty state. Reduce Motion drops the slide and
         // keeps a short fade.
@@ -2215,7 +2222,7 @@ impl Bench {
                         if shown != current.section() {
                             go_to = Some(shown);
                         }
-                        ui.column().w_fill().h_fill().children(|ui| {
+                        ui.column().w(content_w).h_fill().children(|ui| {
                             self.crash_banner(ui);
                             if self.images.in_main {
                                 images::show(ui, &mut self.images, sidebar_before + 5.0);
@@ -2243,50 +2250,49 @@ impl Bench {
                             match current {
                                 Route::Home => {
                                     // Toolbar (44 px): database, network and windows, 8 px inside a group, 16 between.
-                                    ui.row()
-                                        .w_fill()
-                                        .h(44)
-                                        .px(16)
-                                        .gap(16)
-                                        .items_center()
-                                        .children(|ui| {
-                                            ui.row().gap(8).items_center().children(|ui| {
-                                                if ui.button("Load from Database").clicked() {
-                                                    commands.push(Cmd::LoadDb);
-                                                }
-                                                if ui
-                                                    .button(if insert_busy {
-                                                        "Inserting\u{2026}"
-                                                    } else {
-                                                        "Insert 10,000 Rows"
-                                                    })
-                                                    .loading(insert_busy)
-                                                    .clicked()
-                                                {
-                                                    commands.push(Cmd::InsertRows);
-                                                }
-                                            });
-                                            ui.row().gap(8).items_center().children(|ui| {
-                                                if ui.button("Fetch from Server").clicked() {
-                                                    commands.push(Cmd::FetchHttp);
-                                                }
-                                                if ui.button("Fetch 100 Requests").clicked() {
-                                                    commands.push(Cmd::FetchMany);
-                                                }
-                                            });
-                                            ui.row().gap(8).items_center().children(|ui| {
-                                                if ui
-                                                    .button("Open Window")
-                                                    .disabled(free_child.is_none())
-                                                    .clicked()
-                                                {
-                                                    commands.push(Cmd::OpenChild);
-                                                }
-                                                if ui.button("Check for Updates…").clicked() {
-                                                    commands.push(Cmd::CheckUpdate);
-                                                }
-                                            });
-                                        });
+                                    // Narrower than the six buttons need (about 970 px), it scrolls sideways.
+                                    ui.scroll().flex_row().w(content_w).h(44).children(|ui| {
+                                        ui.row().h(44).px(16).gap(16).items_center().children(
+                                            |ui| {
+                                                ui.row().gap(8).items_center().children(|ui| {
+                                                    if ui.button("Load from Database").clicked() {
+                                                        commands.push(Cmd::LoadDb);
+                                                    }
+                                                    if ui
+                                                        .button(if insert_busy {
+                                                            "Inserting\u{2026}"
+                                                        } else {
+                                                            "Insert 10,000 Rows"
+                                                        })
+                                                        .loading(insert_busy)
+                                                        .clicked()
+                                                    {
+                                                        commands.push(Cmd::InsertRows);
+                                                    }
+                                                });
+                                                ui.row().gap(8).items_center().children(|ui| {
+                                                    if ui.button("Fetch from Server").clicked() {
+                                                        commands.push(Cmd::FetchHttp);
+                                                    }
+                                                    if ui.button("Fetch 100 Requests").clicked() {
+                                                        commands.push(Cmd::FetchMany);
+                                                    }
+                                                });
+                                                ui.row().gap(8).items_center().children(|ui| {
+                                                    if ui
+                                                        .button("Open Window")
+                                                        .disabled(free_child.is_none())
+                                                        .clicked()
+                                                    {
+                                                        commands.push(Cmd::OpenChild);
+                                                    }
+                                                    if ui.button("Check for Updates…").clicked() {
+                                                        commands.push(Cmd::CheckUpdate);
+                                                    }
+                                                });
+                                            },
+                                        );
+                                    });
                                     if let Some((message, action)) = banner {
                                         ui.row()
                                             .w_fill()
@@ -2331,129 +2337,182 @@ impl Bench {
                                             }
                                         });
                                     } else {
-                                        ui.column().w_fill().h_fill().opacity(rows_t).children(
+                                        // Narrower than the columns need (about 800 px), the grid scrolls
+                                        // sideways instead of squeezing the columns.
+                                        ui.scroll().flex_row().w(content_w).h_fill().children(
                                             |ui| {
-                                                let mut columns: Vec<TableColumn> = (0
-                                                    ..grid::TITLES.len())
-                                                    .map(|column| {
-                                                        let base =
-                                                            TableColumn::new(grid::TITLES[column])
+                                                ui.column()
+                                                    .w(grid_w)
+                                                    .h_fill()
+                                                    .opacity(rows_t)
+                                                    .children(|ui| {
+                                                        let mut columns: Vec<TableColumn> = (0
+                                                            ..grid::TITLES.len())
+                                                            .map(|column| {
+                                                                let base = TableColumn::new(
+                                                                    grid::TITLES[column],
+                                                                )
                                                                 .sortable()
                                                                 .resizable();
-                                                        let base = match grid::WIDTHS.get(column) {
-                                                            Some(width) => base.w(*width),
-                                                            None => base.w_fill(),
-                                                        };
-                                                        // ID and Price are numbers: right-aligned.
-                                                        if column == 0
-                                                            || column == grid::PRICE_COLUMN
+                                                                let base = match grid::WIDTHS
+                                                                    .get(column)
+                                                                {
+                                                                    Some(width) => base.w(*width),
+                                                                    None => base.w_fill(),
+                                                                };
+                                                                // ID and Price are numbers: right-aligned.
+                                                                if column == 0
+                                                                    || column == grid::PRICE_COLUMN
+                                                                {
+                                                                    base.align(Align::End)
+                                                                } else {
+                                                                    base
+                                                                }
+                                                            })
+                                                            .collect();
+                                                        columns.insert(
+                                                            grid::TREND_COLUMN,
+                                                            TableColumn::new("Trend").w(64),
+                                                        );
+                                                        self.charts.set_waker(ui.waker());
+                                                        self.charts.ensure_metrics();
+                                                        let metrics = self.charts.metrics.clone();
+                                                        let accent = theme.accent;
+                                                        // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
+                                                        // showed puts that row at the bottom edge, which restores the scroll position;
+                                                        // then the real selection returns (it is inside that view, so nothing moves).
+                                                        if let Some((frames, real)) =
+                                                            self.home_restore
                                                         {
-                                                            base.align(Align::End)
-                                                        } else {
-                                                            base
-                                                        }
-                                                    })
-                                                    .collect();
-                                                columns.insert(
-                                                    grid::TREND_COLUMN,
-                                                    TableColumn::new("Trend").w(120),
-                                                );
-                                                self.charts.set_waker(ui.waker());
-                                                self.charts.ensure_metrics();
-                                                let metrics = self.charts.metrics.clone();
-                                                let accent = theme.accent;
-                                                // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
-                                                // showed puts that row at the bottom edge, which restores the scroll position;
-                                                // then the real selection returns (it is inside that view, so nothing moves).
-                                                if let Some((frames, real)) = self.home_restore {
-                                                    match (frames, self.home_saved) {
-                                                        (0, _) | (_, None) => {
-                                                            self.selected = real;
-                                                            self.home_restore = None;
-                                                        }
-                                                        (frames, Some(saved)) => {
-                                                            let last =
-                                                                self.source.len().saturating_sub(1);
-                                                            self.selected = Some(saved.min(last));
-                                                            self.home_restore =
-                                                                Some((frames - 1, real));
-                                                            ui.request_repaint();
-                                                        }
-                                                    }
-                                                }
-                                                let (source, order) =
-                                                    (&self.source, self.order.as_deref());
-                                                let len = source.len();
-                                                let mut built = (usize::MAX, 0usize);
-                                                let table = ui
-                                                    .table(&columns, len)
-                                                    .row_height(ROW_HEIGHT)
-                                                    .h_fill()
-                                                    .selected(&mut self.selected)
-                                                    .sort(&mut self.sort)
-                                                    .column_widths(&mut self.col_widths)
-                                                    .show(|cells, view| {
-                                                        let data = match order {
-                                                            Some(order) if order.len() == len => {
-                                                                order[view] as usize
+                                                            match (frames, self.home_saved) {
+                                                                (0, _) | (_, None) => {
+                                                                    self.selected = real;
+                                                                    self.home_restore = None;
+                                                                }
+                                                                (frames, Some(saved)) => {
+                                                                    let last = self
+                                                                        .source
+                                                                        .len()
+                                                                        .saturating_sub(1);
+                                                                    self.selected =
+                                                                        Some(saved.min(last));
+                                                                    self.home_restore =
+                                                                        Some((frames - 1, real));
+                                                                    ui.request_repaint();
+                                                                }
                                                             }
-                                                            _ => view,
-                                                        };
-                                                        built =
-                                                            (built.0.min(view), built.1.max(view));
-                                                        let Some(row) = source.row(data) else {
-                                                            return;
-                                                        };
-                                                        cells.text(row.id).mono();
-                                                        cells.text(row.name());
-                                                        cells.text(row.category());
-                                                        cells
-                                                            .text(format_args!("{:.2}", row.price));
-                                                        let spark = metrics
-                                                            .as_ref()
-                                                            .and_then(|m| m.spark(row.id));
-                                                        cells.cell(|ui| {
-                                                            charts_ui::sparkline(ui, spark, accent)
-                                                        });
-                                                        cells.text(grid::format_created(
-                                                            row.created_at(),
-                                                        ));
+                                                        }
+                                                        let (source, order) =
+                                                            (&self.source, self.order.as_deref());
+                                                        let len = source.len();
+                                                        let mut built = (usize::MAX, 0usize);
+                                                        let table = ui
+                                                            .table(&columns, len)
+                                                            .row_height(ROW_HEIGHT)
+                                                            .h_fill()
+                                                            .selected(&mut self.selected)
+                                                            .sort(&mut self.sort)
+                                                            .column_widths(&mut self.col_widths)
+                                                            .show(|cells, view| {
+                                                                let data = match order {
+                                                                    Some(order)
+                                                                        if order.len() == len =>
+                                                                    {
+                                                                        order[view] as usize
+                                                                    }
+                                                                    _ => view,
+                                                                };
+                                                                built = (
+                                                                    built.0.min(view),
+                                                                    built.1.max(view),
+                                                                );
+                                                                let Some(row) = source.row(data)
+                                                                else {
+                                                                    return;
+                                                                };
+                                                                cells.text(row.id).mono();
+                                                                cells.text(row.name());
+                                                                cells.text(row.category());
+                                                                cells.text(format_args!(
+                                                                    "{:.2}",
+                                                                    row.price
+                                                                ));
+                                                                let spark = metrics
+                                                                    .as_ref()
+                                                                    .and_then(|m| m.spark(row.id));
+                                                                cells.cell(|ui| {
+                                                                    charts_ui::sparkline(
+                                                                        ui, spark, accent,
+                                                                    )
+                                                                });
+                                                                cells.text(grid::format_created(
+                                                                    row.created_at(),
+                                                                ));
+                                                            });
+                                                        self.table_rect =
+                                                            Some(table.response().rect());
+                                                        self.selected_seen = self.selected;
+                                                        if built.0 != usize::MAX
+                                                            && self.home_restore.is_none()
+                                                        {
+                                                            self.home_rows = Some(built.1);
+                                                        }
+                                                        if table.sort_changed() {
+                                                            sort_clicked = true;
+                                                        }
+                                                        if let Some(view) = table.activated() {
+                                                            // A double click opens the detail route; Enter opens a child window.
+                                                            if ui
+                                                                .input()
+                                                                .keys
+                                                                .contains(&cpui::Key::Enter)
+                                                            {
+                                                                activated_row = Some(view);
+                                                            } else {
+                                                                detail_row = Some(view);
+                                                            }
+                                                        }
+                                                        let selection = self.selected;
+                                                        ui.context_menu(&table.response())
+                                                            .children(|ui| {
+                                                                if ui
+                                                                    .menu_item("Copy Name")
+                                                                    .clicked()
+                                                                {
+                                                                    row_action =
+                                                                        selection.map(|view| {
+                                                                            (
+                                                                                view,
+                                                                                RowAction::CopyName,
+                                                                            )
+                                                                        });
+                                                                }
+                                                                if ui
+                                                                    .menu_item("Copy as JSON")
+                                                                    .clicked()
+                                                                {
+                                                                    row_action =
+                                                                        selection.map(|view| {
+                                                                            (
+                                                                                view,
+                                                                                RowAction::CopyJson,
+                                                                            )
+                                                                        });
+                                                                }
+                                                                if ui
+                                                                    .menu_item("Delete Row")
+                                                                    .clicked()
+                                                                {
+                                                                    row_action =
+                                                                        selection.map(|view| {
+                                                                            (
+                                                                                view,
+                                                                                RowAction::Delete,
+                                                                            )
+                                                                        });
+                                                                }
+                                                            });
                                                     });
-                                                self.table_rect = Some(table.response().rect());
-                                                self.selected_seen = self.selected;
-                                                if built.0 != usize::MAX
-                                                    && self.home_restore.is_none()
-                                                {
-                                                    self.home_rows = Some(built.1);
-                                                }
-                                                if table.sort_changed() {
-                                                    sort_clicked = true;
-                                                }
-                                                if let Some(view) = table.activated() {
-                                                    // A double click opens the detail route; Enter opens a child window.
-                                                    if ui.input().keys.contains(&cpui::Key::Enter) {
-                                                        activated_row = Some(view);
-                                                    } else {
-                                                        detail_row = Some(view);
-                                                    }
-                                                }
-                                                let selection = self.selected;
-                                                ui.context_menu(&table.response()).children(|ui| {
-                                                    if ui.menu_item("Copy Name").clicked() {
-                                                        row_action = selection.map(|view| {
-                                                            (view, RowAction::CopyName)
-                                                        });
-                                                    }
-                                                    if ui.menu_item("Copy as JSON").clicked() {
-                                                        row_action = selection.map(|view| {
-                                                            (view, RowAction::CopyJson)
-                                                        });
-                                                    }
-                                                    if ui.menu_item("Delete Row").clicked() {
-                                                        row_action = selection
-                                                            .map(|view| (view, RowAction::Delete));
-                                                    }
-                                                });
                                             },
                                         );
                                     }

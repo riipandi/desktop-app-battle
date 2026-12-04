@@ -68,6 +68,7 @@ pub struct TerminalState {
     /// The first row painted after the latest resize.
     pub resize_visible: Option<Instant>,
     pub probe: Option<EchoProbe>,
+    bar: crate::scrollbar::BarState,
     /// The engine reported the child's exit and the pass after it refreshed the grid; the first
     /// row painted after that shows the final screen.
     pub final_refreshed: bool,
@@ -114,6 +115,7 @@ impl TerminalState {
             resized_from: None,
             resize_visible: None,
             probe: None,
+            bar: crate::scrollbar::BarState::default(),
             final_refreshed: false,
             final_visible: None,
             final_marker_seen: false,
@@ -168,9 +170,19 @@ impl TerminalState {
             .is_some_and(|(area, term)| {
                 x >= area.x
                     && y >= area.y
-                    && x < area.x + term.cols as f32 * self.cell_w
+                    && x < area.x + term.cols as f32 * self.cell_w - bar_width(term.history)
                     && y < area.y + term.lines as f32 * CELL_HEIGHT
             })
+    }
+}
+
+/// The part of the grid's right edge that the scrollbar covers (there is one once there is
+/// scrollback), so a press there is not a selection.
+fn bar_width(history: usize) -> f32 {
+    if history > 0 {
+        crate::scrollbar::BAR
+    } else {
+        0.0
     }
 }
 
@@ -330,10 +342,37 @@ pub fn show(ui: &mut Ui<'_>, state: &mut TerminalState, left: f32, commands: &mu
             state.focused = area.focused();
         });
     });
+    scrollback_bar(ui, state, &theme);
     if copy {
         copy_selection(ui, state);
     }
     let _ = commands;
+}
+
+/// The scrollback's scrollbar at the right edge of the grid: the top of the track is the oldest
+/// line, so the offset counts from there.
+fn scrollback_bar(ui: &mut Ui<'_>, state: &mut TerminalState, theme: &cpui::Theme) {
+    let (Some(area), Some(term)) = (state.area, state.term.as_ref()) else {
+        return;
+    };
+    let (history, offset, lines) = (term.history, term.display_offset, term.lines);
+    let track = Rect::new(area.x, area.y, area.w + PAD, lines as f32 * CELL_HEIGHT);
+    let extent = (history + lines) as f32 * CELL_HEIGHT;
+    let from_top = (history - offset.min(history)) as f32 * CELL_HEIGHT;
+    let moved = crate::scrollbar::vertical(
+        ui,
+        "terminal",
+        &mut state.bar,
+        track,
+        (from_top, extent, lines as f32 * CELL_HEIGHT),
+        theme,
+    );
+    if let Some(top) = moved
+        && let Some(term) = state.term.as_mut()
+    {
+        let wanted = history as i32 - (top / CELL_HEIGHT).round() as i32;
+        term.scroll(wanted - offset as i32);
+    }
 }
 
 fn color_bits(color: Color) -> u32 {

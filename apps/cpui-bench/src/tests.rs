@@ -2268,3 +2268,55 @@ fn a_child_window_opens_with_a_fade_that_ends_at_full_opacity() {
     );
     assert!(harness.has_label("Close Window"));
 }
+
+// ---- scrollbars ------------------------------------------------------------------------------
+
+#[test]
+fn the_terminal_scrollbar_pages_when_the_track_is_clicked_and_drags_the_scrollback() {
+    let mut harness = terminal_harness(
+        "/bin/sh",
+        &[
+            "-c",
+            "i=0; while [ $i -lt 200 ]; do echo line$i; i=$((i+1)); done; sleep 5",
+        ],
+    );
+    harness.wait_for("the output", |app| {
+        app.terminal.term.as_ref().is_some_and(|t| t.history > 100)
+    });
+    harness.frame();
+    let area = harness.app.terminal_area().expect("the grid was painted");
+    let bar_x = area.x + area.w + 8.0 - 7.0;
+    assert_eq!(
+        harness.app.terminal.term.as_ref().unwrap().display_offset,
+        0
+    );
+    // A click on the track above the thumb (which sits at the bottom) pages up.
+    harness.click_at((bar_x, area.y + 6.0));
+    harness.frame();
+    let paged = harness.app.terminal.term.as_ref().unwrap().display_offset;
+    let lines = harness.app.terminal.term.as_ref().unwrap().lines;
+    assert!(paged >= lines / 2, "paged {paged} lines of {lines}");
+    // Dragging the thumb to the very top shows the oldest line.
+    let term = harness.app.terminal.term.as_ref().unwrap();
+    let (rows, history, offset) = (term.lines as f32 * 18.0, term.history, term.display_offset);
+    let extent = (history as f32 + term.lines as f32) * 18.0;
+    let from_top = (history - offset) as f32 * 18.0;
+    let (len, top) = crate::scrollbar::thumb(rows, rows, extent, from_top).unwrap();
+    let thumb_y = area.y + top + len / 2.0;
+    harness.ctx.input.pointer = Some((bar_x, thumb_y));
+    (harness.ctx.input.pressed, harness.ctx.input.down) = (true, true);
+    harness.frame();
+    harness.ctx.input.pressed = false;
+    harness.ctx.input.pointer = Some((bar_x, area.y - 20.0));
+    harness.frame();
+    harness.frame();
+    (harness.ctx.input.released, harness.ctx.input.down) = (true, false);
+    harness.frame();
+    let term = harness.app.terminal.term.as_ref().unwrap();
+    assert!(
+        term.display_offset >= term.history - 2,
+        "{} of {}",
+        term.display_offset,
+        term.history
+    );
+}

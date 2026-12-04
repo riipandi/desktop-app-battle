@@ -55,6 +55,7 @@ struct Loaded {
 }
 
 pub struct EditorState {
+    pub bar: crate::scrollbar::BarState,
     pub tab: Tab,
     pub load: Load,
     pub plain: String,
@@ -91,6 +92,7 @@ impl EditorState {
             code: None,
             highlighter: None,
             scroll: 0.0,
+            bar: crate::scrollbar::BarState::default(),
             rect: None,
             focused: false,
             dragging: false,
@@ -325,10 +327,16 @@ fn code_view(ui: &mut Ui<'_>, state: &mut EditorState) {
     let measure = |text: &str| fonts.measure(font, text);
     let input = ui.input();
     let pointer = input.pointer;
+    // The scrollbar's grab area at the right edge is not the text.
+    let bar = if max_scroll > 0.0 {
+        crate::scrollbar::BAR
+    } else {
+        0.0
+    };
     let inside = state
         .rect
         .zip(pointer)
-        .is_some_and(|(r, (x, y))| r.contains(x, y));
+        .is_some_and(|(r, (x, y))| r.contains(x, y) && x < r.x + r.w - bar);
     let extend = input.shift;
     let hit = |code: &Editor, rect: Rect, x: f32, y: f32, scroll: f32| {
         let line = (((y - rect.y + scroll) / LINE_HEIGHT).floor().max(0.0)) as usize;
@@ -535,19 +543,21 @@ fn code_view(ui: &mut Ui<'_>, state: &mut EditorState) {
                 );
                 p.ime_caret(Rect::new(caret_x, caret_y, 2.0, LINE_HEIGHT));
             }
-            // Scroll bar.
-            let total = lines as f32 * LINE_HEIGHT;
-            if total > h {
-                let thumb = (h / total * h).max(24.0);
-                let top = scroll / (total - h + LINE_HEIGHT).max(1.0) * (h - thumb);
-                p.rounded(
-                    Rect::new(w - 8.0, top, 5.0, thumb),
-                    2.5,
-                    theme.muted_foreground.alpha(0.4),
-                );
-            }
         });
     state.rect = Some(response.rect());
+    // The scrollbar (overlay or legacy, drag and click-to-page): see `scrollbar.rs`.
+    let rect = response.rect();
+    let extent = lines as f32 * LINE_HEIGHT + LINE_HEIGHT;
+    if let Some(offset) = crate::scrollbar::vertical(
+        ui,
+        "editor",
+        &mut state.bar,
+        rect,
+        (state.scroll, extent, rect.h),
+        &theme,
+    ) {
+        state.scroll = offset.clamp(0.0, max_scroll);
+    }
     state.focused = response.focused();
     state.seen = version;
     state.code_drawn = true;

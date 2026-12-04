@@ -455,6 +455,16 @@ mod mac {
         }
     }
 
+    /// `NSScroller.preferredScrollerStyle` is legacy (0): System Settings > "Show scroll bars" is
+    /// "Always", or "Automatic" with a mouse connected.
+    pub fn scrollers_always_visible() -> bool {
+        // SAFETY: a class method returning an integer.
+        unsafe {
+            let style: isize = msg_send![class!(NSScroller), preferredScrollerStyle];
+            style == 0
+        }
+    }
+
     pub fn window_number(title: &str) -> Option<i64> {
         // SAFETY: as above.
         unsafe {
@@ -644,6 +654,14 @@ pub fn add_vibrancy(title: &str, radius: f64) -> bool {
         let _ = (title, radius);
         false
     }
+}
+
+/// The system's "Show scroll bars" setting says scrollbars stay visible (macOS; false elsewhere).
+pub fn scrollers_always_visible() -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::scrollers_always_visible();
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// The address of the content `NSView` of the window with this title (macOS, main thread).

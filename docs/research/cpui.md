@@ -1678,6 +1678,37 @@ everything else is hand-built from `animate_with` or a timer.** `motion.rs`; the
   animations did not drop a frame in either.
 - **Effort**: about 2.5 h.
 
+## Scrollbars
+
+Verdict: **cpui draws an overlay scrollbar for its scroll containers; the missing parts, and the
+views cpui does not scroll, are hand-built.** `scrollbar.rs`; the spec is `docs/design.md`
+"Scrollbars".
+
+- **Built in** (`ui/scroll.rs`): every `ui.scroll()` area, `ui.list` and `ui.table` shows a thumb
+  on overflow (vertical, or horizontal after `flex_row`) at the pointer's hover, while it is
+  scrolled or dragged, and fades it out; the thumb is proportional (24 px minimum), can be dragged,
+  and is 6 px wide at 30 % of the text color (50 % under the pointer). No code is needed: the Files
+  Markdown list, the CSV table, the Images grid, the data grid, the About credits and the layout
+  demo get it. Not there: a track to click (paging, Option-click), an always-visible style that
+  follows System Settings, a thumb that widens under the pointer, and theme tokens for the
+  thumb (KI-123).
+- **Hand-built** (`scrollbar.rs`, one function and a small state): used where cpui scrolls
+  nothing, the terminal's scrollback (one area per row, so the offset is `display_offset`) and the
+  code editor (its own `scroll` offset). Overlay mode shows the thumb while the content scrolls, is
+  dragged or hovered, and fades it over 0.4 s after 0.9 s (`animate_with`); legacy mode
+  (`NSScroller.preferredScrollerStyle` is 0, read through `objc2` about twice a second) keeps a
+  track and the thumb; the thumb is 7 px and 11 px under the pointer; a click on the track pages
+  (90 % of the view), Option-click jumps to the spot; the colors are the theme's `text_muted` at
+  50 % and 70 %. The bar and its track are `ui.overlay` boxes, the pointer is read raw from `Input`,
+  and the views leave its 14 px grab area out of their own mouse handling. Thumb and offset math
+  has unit tests.
+- **Horizontal**: the CSV table and the Home grid sit in `ui.scroll().flex_row()` inside a column as
+  wide as the columns, so their horizontal bar is cpui's; the Home toolbar is the same. cpui's
+  `Table` has no horizontal scroll of its own (KI-095).
+- **Side effect** (KI-124): giving the page an explicit width so a wide toolbar cannot widen it,
+  and fitting six columns into 1024 px, changed the Home grid's Category and Price widths.
+- **Effort**: about 3 h, of which the horizontal-scroll layout of the Home page was half.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1909,23 +1940,35 @@ Friction log, in the order it happened. Times are rough.
     `Theme::motion` is one number for colour and movement alike. A wrong guess: reading the
     theme's motion back from `Context` (there is no accessor), so the app records the value it
     handed over.
+49. **Scrollbars** (3 h). cpui already drew bars for its containers, so the work was the views it
+    does not scroll and the gaps (track paging, legacy style, hover widening). The Home grid cost
+    the most: the page column was as wide as the toolbar (966 px), so nothing ever scrolled
+    sideways and the window clipped it; fixing the width exposed that six columns at the design's
+    widths do not fit 1024 px (a truncated `Jan 1, 2...` date showed it), found by screenshot.
+    A test that dragged the thumb failed because it pressed where the thumb had been before the
+    page click moved it (my test, not the bar).
 
 ## Next steps
 
-Phase 2 batch B is done for cpui: items 1 to 8 (editor, layout, images, accessibility, IME,
-clipboard and drag and drop, dialogs, notifications), 14 (crash handling), 15 and 15b (routing and
-the collapsible sidebar) and 17 (themes) are built, tested and in the ledger. What is left in batch
-B needs a person at the machine, and each has a KNOWN_ISSUES entry:
+Phase 2 batch C is built for cpui, with tests, scenarios and ledger cells: Files window (16),
+Charts (18), Terminal (19), Web view (13), single instance and deep links (9), Dock badge, Dock
+menu and launch at login (10), Keychain (11), animation (12), and scrollbars (1d). What needs a
+person at the machine or the bundle, each with a KNOWN_ISSUES entry:
 
-- VoiceOver reading the windows, and IME composition with a real input source (KI-071);
-- a real file drop from Finder, and a real mouse drag of the sidebar divider (KI-076, KI-087);
-- answering the notification permission question to see the banner and its click (KI-081), and
-  choosing a file in the native Save and Open panels (KI-079);
-- Reduce Motion turned on in System Settings (KI-087).
+- real input: a Finder drop and the Open panel for the Files window (KI-096), typing into the real
+  shell and IME in the terminal (KI-107), the Dock menu clicked and the badge seen (KI-115), a real
+  mouse on the scrollbars and the "Always show scroll bars" setting (KI-125), shortcuts while the
+  web view has focus (KI-110);
+- the bundle: `battle://` links through the system's URL event (KI-114), which needs
+  `CFBundleURLTypes` at the packaging stage.
 
-Not built because cpui has no API: dragging a row out as a file (KI-075), action buttons on
-notifications (KI-080), a named data grid and sidebar divider for screen readers (KI-070, KI-086).
-A panic on the main thread was not tried (see "Crash handling").
+Known gaps recorded rather than faked: Markdown rows are wrapped by hand and cannot be selected
+(KI-094), Table has no horizontal scroll (KI-095), the live chart runs at about 18 frames per
+second on cpui's CPU rasterizer and there is no gradient or pinch (KI-102), the terminal draws no
+IME preedit and no grapheme clusters (KI-106), the web view is a native view above cpui's layer
+(KI-109), the motion layer has no transforms (KI-119), and cpui's own scrollbars lack a track and
+an always-visible style (KI-123). The Home grid's Category and Price columns are narrower than the
+design to fit the Trend column (KI-124).
 
-Batch C for cpui, not started: single instance and deep links, Dock badge and autostart, Keychain,
-animation (the sidebar already uses `animate_with`), web view, Files window, charts, terminal.
+Not started: nothing from batch C. Batch D (packaging, screenshots, measurement) needs the user:
+`make bundles`, the states in `docs/screenshots/`, and the sudo measurements.
