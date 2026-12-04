@@ -430,6 +430,11 @@ pub struct Bench {
 
     update_tx: Sender<update::Report>,
     update_rx: Receiver<update::Report>,
+    install_tx: Sender<update::InstallResult>,
+    install_rx: Receiver<update::InstallResult>,
+    /// A verified download that "Install and Relaunch" can install.
+    update_pending: Option<update::Pending>,
+    update_installing: bool,
     pub update_status: String,
     pub update_requested: Option<Instant>,
     pub update_report: Option<(Instant, update::Report)>,
@@ -597,6 +602,7 @@ impl Bench {
             Source::rows(Vec::new())
         };
         let (update_tx, update_rx) = channel();
+        let (install_tx, install_rx) = channel();
         let (cmd_tx, cmd_rx) = channel();
         let (sort_tx, sort_rx) = channel();
         let (import_tx, import_rx) = channel();
@@ -631,6 +637,10 @@ impl Bench {
             http_error: None,
             update_tx,
             update_rx,
+            install_tx,
+            install_rx,
+            update_pending: None,
+            update_installing: false,
             update_status: "updates: not checked".into(),
             update_requested: None,
             update_report: None,
@@ -1315,6 +1325,7 @@ impl Bench {
                 self.start_update_check();
                 self.note_recent("Check for Updates", command);
             }
+            Cmd::InstallUpdate => self.start_update_install(),
             Cmd::Quit => host.quit(),
             Cmd::Settings => self.navigate(Route::Settings),
             Cmd::LoadDb => {
@@ -1472,10 +1483,23 @@ impl Bench {
         }
         let reports: Vec<update::Report> = self.update_rx.try_iter().collect();
         for report in reports {
+            self.update_pending = report.pending.clone();
             self.update_status = report.status.label();
             self.last_op = report.status.message();
             self.update_visible = None;
             self.update_report = Some((now, report));
+        }
+        let installs: Vec<update::InstallResult> = self.install_rx.try_iter().collect();
+        for result in installs {
+            self.update_installing = false;
+            match result {
+                // The new app starts when this process has exited.
+                Ok(()) => self.want_quit = true,
+                Err(error) => {
+                    self.update_status = format!("update install failed: {error}");
+                    self.last_op = "Could not install the update.".into();
+                }
+            }
         }
     }
 
@@ -1837,6 +1861,23 @@ impl Bench {
         self.nudge();
     }
 
+    /// Installs the verified download over this app and relaunches it.
+    pub fn start_update_install(&mut self) {
+        let (Some(pending), Some(waker)) = (self.update_pending.clone(), self.waker.clone()) else {
+            return;
+        };
+        if self.update_installing {
+            return;
+        }
+        self.update_installing = true;
+        self.update_status = "updates: installing...".into();
+        self.last_op = "Installing the update\u{2026}".into();
+        if let Err(error) = update::spawn_install(pending, self.install_tx.clone(), waker) {
+            self.update_installing = false;
+            self.update_status = format!("update install could not start: {error}");
+        }
+    }
+
     pub fn start_update_check(&mut self) {
         let Some(url) = self.cfg.update_url.clone() else {
             self.update_status = "updates: pass --update-url=<url>".into();
@@ -2063,6 +2104,8 @@ impl Bench {
         }
         let mut go_to: Option<Route> = None;
         let free_child = next_free_child(|window| ui.is_window_open(window));
+        let update_ready = self.update_pending.is_some();
+        let update_installing = self.update_installing;
         let insets = ui.title_bar_insets();
         let insert_busy = self.insert_busy();
         let busy = self.busy();
@@ -2288,6 +2331,14 @@ impl Bench {
                                                     }
                                                     if ui.button("Check for Updates…").clicked() {
                                                         commands.push(Cmd::CheckUpdate);
+                                                    }
+                                                    if update_ready
+                                                        && ui
+                                                            .button("Install and Relaunch")
+                                                            .disabled(update_installing)
+                                                            .clicked()
+                                                    {
+                                                        commands.push(Cmd::InstallUpdate);
                                                     }
                                                 });
                                             },

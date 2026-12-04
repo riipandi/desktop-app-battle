@@ -17,6 +17,8 @@ pub enum Cmd {
     ToggleMain,
     OpenChild,
     CheckUpdate,
+    /// "Install and Relaunch" after a verified update was found.
+    InstallUpdate,
     Quit,
     /// A left click on the tray icon itself.
     IconClicked,

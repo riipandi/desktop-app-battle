@@ -65,6 +65,15 @@ fn main() {
     };
     println!("PID={}", std::process::id());
     flush_stdout();
+    // The update flow has no window: it replaces this bundle, reports, and relaunches.
+    if config.scenario == Some(cli::Scenario::UpdateInstall) {
+        let Some(url) = &config.update_url else {
+            eprintln!("cpui-bench: --scenario=update-install needs --update-url=<url>");
+            std::process::exit(2);
+        };
+        let pubkey = config.update_pubkey.as_deref().unwrap_or_default();
+        std::process::exit(update::run_install_scenario(url, pubkey));
+    }
     #[cfg(feature = "hot-reload")]
     dioxus_devtools::connect_subsecond();
     let keymap = match load_keymap(&config) {
