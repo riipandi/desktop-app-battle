@@ -13,6 +13,9 @@ mod text_input;
 mod tray;
 mod ui;
 
+#[cfg(test)]
+mod tests;
+
 use std::path::PathBuf;
 use std::time::Instant;
 

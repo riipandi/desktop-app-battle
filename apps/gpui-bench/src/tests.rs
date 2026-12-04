@@ -1,0 +1,222 @@
+//! Tests with GPUI's own harness (`#[gpui::test]`, `TestAppContext`, `VisualTestContext`).
+//! The test platform is headless: no window server or display is needed.
+
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+
+use gpui::{
+    AppContext as _, Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
+    VisualTestContext, WindowHandle, point, px,
+};
+
+use crate::actions::{self, UiState};
+use crate::db::{self, QueryMessage};
+use crate::fonts::Fonts;
+use crate::net::Fetcher;
+use crate::ui::{Endpoints, MainView, Shared, layout, open_main_window};
+
+/// Creates a small copy of the benchmark schema with `rows` rows named `<word>-<n>`.
+fn make_db(name: &str, rows: usize) -> PathBuf {
+    let path =
+        std::env::temp_dir().join(format!("gpui-bench-test-{}-{name}.db", std::process::id()));
+    std::fs::remove_file(&path).ok();
+    let mut connection = rusqlite::Connection::open(&path).expect("create db");
+    connection
+        .execute_batch(
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, category TEXT, price REAL, created_at TEXT);",
+        )
+        .expect("schema");
+    let transaction = connection.transaction().expect("transaction");
+    {
+        let words = ["alpha", "bravo", "charlie", "delta", "echo"];
+        let mut insert = transaction
+            .prepare("INSERT INTO items (id, name, category, price, created_at) VALUES (?1, ?2, 'tools', 1.5, '2024-01-01 00:00:00')")
+            .expect("prepare");
+        for id in 1..=rows {
+            insert
+                .execute(rusqlite::params![
+                    id as i64,
+                    format!("{}-{id:06}", words[id % words.len()])
+                ])
+                .expect("insert");
+        }
+    }
+    transaction.commit().expect("commit");
+    path
+}
+
+fn collect(path: &std::path::Path, pattern: Option<&str>) -> (usize, usize) {
+    let (sender, receiver) = async_channel::unbounded();
+    let cancel = AtomicBool::new(false);
+    db::stream_items(path, pattern, &cancel, &sender);
+    let mut rows = 0;
+    let mut total = 0;
+    while let Ok(message) = receiver.try_recv() {
+        match message {
+            QueryMessage::Rows(chunk) => rows += chunk.len(),
+            QueryMessage::Done { total: done, .. } => total = done,
+            QueryMessage::Failed(error) => panic!("query failed: {error}"),
+            QueryMessage::Progress(_) => {}
+        }
+    }
+    (rows, total)
+}
+
+#[test]
+fn state_filter_returns_only_matching_rows() {
+    let path = make_db("filter", 1000);
+    // names cycle through 5 words, so each word matches 200 rows
+    assert_eq!(collect(&path, Some("%delta%")), (200, 200));
+    assert_eq!(collect(&path, Some("%delta-000003%")), (1, 1));
+    assert_eq!(collect(&path, Some("%zzz%")), (0, 0));
+    assert_eq!(collect(&path, None), (1000, 1000));
+}
+
+#[test]
+fn state_insert_updates_the_count() {
+    let path = make_db("insert", 1000);
+    let report = db::insert_items(&path).expect("insert");
+    assert_eq!(report.inserted, db::INSERT_ROWS);
+    assert_eq!(report.total_rows, 1000 + db::INSERT_ROWS as i64);
+    assert_eq!(collect(&path, None).1, 1000 + db::INSERT_ROWS);
+}
+
+fn open_main(
+    cx: &mut TestAppContext,
+    db: Option<PathBuf>,
+) -> (WindowHandle<MainView>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        cx.set_global(Fonts::system());
+        cx.set_global(UiState::default());
+        actions::bind_keys(cx, &Default::default());
+    });
+    let endpoints = Endpoints {
+        db,
+        http_base: "http://127.0.0.1:1".into(),
+        fetcher: Fetcher::ureq(),
+        update_url: "http://127.0.0.1:1/update/latest.json".into(),
+        update_pubkey: String::new(),
+        native_titlebar: false,
+    };
+    let main = cx.update(|cx| {
+        let shared = cx.new(|_| Shared::default());
+        open_main_window(cx, shared, endpoints).expect("open main window")
+    });
+    let visual = VisualTestContext::from_window(main.into(), cx).into_mut();
+    visual.run_until_parked();
+    (main, visual)
+}
+
+#[gpui::test]
+fn ui_click_open_child_opens_a_window(cx: &mut TestAppContext) {
+    let (_main, visual) = open_main(cx, None);
+    assert_eq!(visual.windows().len(), 1);
+    visual.simulate_click(layout::open_child(), Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(visual.windows().len(), 2);
+    for _ in 0..6 {
+        visual.simulate_click(layout::open_child(), Modifiers::none());
+        visual.run_until_parked();
+    }
+    assert_eq!(
+        visual.windows().len(),
+        6,
+        "main window plus at most 5 children"
+    );
+}
+
+#[gpui::test]
+fn ui_closing_main_closes_children(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    for _ in 0..3 {
+        visual.simulate_click(layout::open_child(), Modifiers::none());
+        visual.run_until_parked();
+    }
+    assert_eq!(visual.windows().len(), 4);
+    main.update(visual, |_, window, _| window.remove_window())
+        .expect("close main");
+    visual.run_until_parked();
+    assert!(
+        visual.windows().is_empty(),
+        "children must close with the main window"
+    );
+}
+
+#[gpui::test]
+fn ui_typing_in_search_filters_the_list(cx: &mut TestAppContext) {
+    let path = make_db("search", 1000);
+    let (main, visual) = open_main(cx, Some(path));
+    visual.simulate_click(layout::search(), Modifiers::none());
+    visual.simulate_input("delta");
+    // the query runs on the background executor; wait for it and the foreground update
+    visual.run_until_parked();
+    let rows = main
+        .read_with(visual, |view, _| view.rows.len())
+        .expect("read");
+    assert_eq!(rows, 200);
+}
+
+#[gpui::test]
+fn ui_scrolling_to_the_last_row_renders_it(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    assert!(
+        main.read_with(visual, |view, _| view.last_visible.end < 100)
+            .expect("read")
+    );
+    visual.simulate_event(ScrollWheelEvent {
+        position: layout::list(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-400_000.0))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+    });
+    visual.run_until_parked();
+    let (end, rows) = main
+        .read_with(visual, |view, _| (view.last_visible.end, view.rows.len()))
+        .expect("read");
+    assert_eq!(rows, 10_000);
+    assert!(
+        end >= 10_000,
+        "last visible range ended at {end}, row 9,999 not rendered"
+    );
+}
+
+#[gpui::test]
+fn ui_arrow_keys_move_the_list_selection(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    visual.simulate_click(layout::list(), Modifiers::none());
+    let start = main
+        .read_with(visual, |view, _| view.selected)
+        .expect("read")
+        .expect("click selects a row");
+    visual.simulate_keystrokes("down down up");
+    let now = main
+        .read_with(visual, |view, _| view.selected)
+        .expect("read");
+    assert_eq!(now, Some(start + 1));
+}
+
+#[gpui::test]
+fn keymap_override_rebinds_an_action(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    visual.update(|_, cx| {
+        let overrides = [("select_next".to_string(), "j".to_string())]
+            .into_iter()
+            .collect();
+        actions::bind_keys(cx, &overrides);
+    });
+    visual.simulate_click(layout::list(), Modifiers::none());
+    let start = main
+        .read_with(visual, |view, _| view.selected)
+        .expect("read")
+        .expect("row");
+    visual.simulate_keystrokes("j");
+    let after_j = main
+        .read_with(visual, |view, _| view.selected)
+        .expect("read");
+    visual.simulate_keystrokes("down");
+    let after_down = main
+        .read_with(visual, |view, _| view.selected)
+        .expect("read");
+    assert_eq!(after_j, Some(start + 1));
+    assert_eq!(after_down, after_j, "the default Down binding was replaced");
+}
