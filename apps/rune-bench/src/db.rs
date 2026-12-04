@@ -216,3 +216,85 @@ pub fn count(path: &Path) -> Result<u64, String> {
         .map(|n| n as u64)
         .map_err(|e| e.to_string())
 }
+
+/// Rows of `metrics` per series (20,000 points, `t` = 0..19999).
+pub const METRIC_POINTS: usize = 20_000;
+
+/// Item count per category, in category order.
+pub fn category_counts(path: &Path) -> Result<Vec<(String, u32)>, String> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT category, COUNT(*) FROM items GROUP BY category ORDER BY category")
+        .map_err(|e| e.to_string())?;
+    stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+fn open_ro(path: &Path) -> Result<Connection, String> {
+    Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The four series of `metrics`, 20,000 values each, in `t` order.
+pub fn metrics(path: &Path) -> Result<Vec<Vec<f32>>, String> {
+    let conn = open_ro(path)?;
+    let mut series: Vec<Vec<f32>> = (0..4).map(|_| Vec::with_capacity(METRIC_POINTS)).collect();
+    let mut stmt = conn
+        .prepare("SELECT series, value FROM metrics ORDER BY series, t")
+        .map_err(|e| e.to_string())?;
+    let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
+    while let Some(r) = rows.next().map_err(|e| e.to_string())? {
+        let index = r.get::<_, i64>(0).map_err(|e| e.to_string())? as usize;
+        if let Some(values) = series.get_mut(index) {
+            values.push(r.get::<_, f64>(1).map_err(|e| e.to_string())? as f32);
+        }
+    }
+    if series.iter().any(|m| m.len() != METRIC_POINTS) {
+        return Err("The metrics table is missing or short.".into());
+    }
+    Ok(series)
+}
+
+/// The 100,000 rows of `points`.
+pub fn scatter(path: &Path) -> Result<crate::charts::Scatter, String> {
+    let conn = open_ro(path)?;
+    let mut categories: Vec<String> = Vec::new();
+    let mut points = Vec::with_capacity(100_000);
+    let mut category = Vec::with_capacity(100_000);
+    let mut stmt = conn
+        .prepare("SELECT x, y, category FROM points ORDER BY id")
+        .map_err(|e| e.to_string())?;
+    let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
+    while let Some(r) = rows.next().map_err(|e| e.to_string())? {
+        let name: String = r.get(2).map_err(|e| e.to_string())?;
+        let index = categories
+            .iter()
+            .position(|c| *c == name)
+            .unwrap_or_else(|| {
+                categories.push(name);
+                categories.len() - 1
+            });
+        points.push([
+            r.get::<_, f64>(0).map_err(|e| e.to_string())? as f32,
+            r.get::<_, f64>(1).map_err(|e| e.to_string())? as f32,
+        ]);
+        category.push(index as u8);
+    }
+    if points.is_empty() {
+        return Err("The points table is missing or empty.".into());
+    }
+    Ok(crate::charts::Scatter {
+        points,
+        category,
+        categories,
+    })
+}

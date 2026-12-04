@@ -29,6 +29,7 @@ use rune::{FrameEncoded, FrameOutcome, FramePresented, Key, KeyEvent, Mods, Tx};
 use serde_json::{Map, Value, json};
 
 use crate::app::{MAX_CHILDREN, ROW_H, State};
+use crate::bench_charts::{self, ChartsRun};
 use crate::bench_editor::{self, EditorRun};
 use crate::bench_files::{self, FilesRun};
 use crate::bench_images::{self, ImagesRun};
@@ -73,10 +74,12 @@ pub enum Scenario {
     MdLoad,
     MdScroll,
     FileWatch,
+    ChartStream,
+    ChartInteract,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 30] = [
+    pub const ALL: [Scenario; 32] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -107,6 +110,8 @@ impl Scenario {
         Scenario::MdLoad,
         Scenario::MdScroll,
         Scenario::FileWatch,
+        Scenario::ChartStream,
+        Scenario::ChartInteract,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -145,6 +150,8 @@ impl Scenario {
             Scenario::MdLoad => "md-load",
             Scenario::MdScroll => "md-scroll",
             Scenario::FileWatch => "file-watch",
+            Scenario::ChartStream => "chart-stream",
+            Scenario::ChartInteract => "chart-interact",
         }
     }
 
@@ -166,6 +173,7 @@ impl Scenario {
                 | Scenario::PanicBg
                 | Scenario::FileWatch
                 | Scenario::MdScroll
+                | Scenario::ChartInteract
         )
     }
 
@@ -343,6 +351,22 @@ impl Scenario {
                  parse on a task thread, no debounce; write_to_visible_ms ends at the first \
                  presented frame whose table holds the new row count, write_to_reload_done_ms \
                  at the end of the parse and write_to_event_ms at the watcher event"
+            }
+            Scenario::ChartStream => {
+                "per-frame heartbeat (the live chart keeps asking for frames itself); the live line \
+                 chart alone in the main window: 4 series of Rune Shape strokes with 10,000 points \
+                 each, built from the series on every paint; 60 points per series per second are \
+                 appended (the rows of metrics after the first 10,000) and the oldest dropped so \
+                 the window stays at 10,000; no decimation"
+            }
+            Scenario::ChartInteract => {
+                "event driven during the 100 probes, so hover_to_visible_ms has no heartbeat \
+                 frame in it; per-frame during the pan and zoom (frame fields cover those 2 s). \
+                 Rune cannot inject a pointer event (KI-085): a probe calls the hover handler \
+                 with the screen position of a data point, 100 ms apart, timed to the first \
+                 presented frame with the tooltip; the plot is drawn as 100,000 Shape rects \
+                 rebuilt for the visible range on every change; pan is 6 px per frame for 1 s \
+                 at 4x, then zoom steps of 3% in and out about the centre for 1 s"
             }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
@@ -738,6 +762,7 @@ pub struct Run {
     layout: LayoutRun,
     img: ImagesRun,
     files: FilesRun,
+    charts: ChartsRun,
     // panic-bg
     panic_at: Option<Instant>,
     error_ms: Option<f64>,
@@ -794,6 +819,9 @@ impl Run {
     pub fn files_mut(&mut self) -> &mut FilesRun {
         &mut self.files
     }
+    pub fn charts_mut(&mut self) -> &mut ChartsRun {
+        &mut self.charts
+    }
     /// Starts the scenario's clock again (the trigger moved after a settle).
     pub fn restart_clock(&mut self) {
         self.started = Instant::now();
@@ -849,6 +877,7 @@ impl Run {
             layout: LayoutRun::new(),
             img: ImagesRun::new(),
             files: FilesRun::new(),
+            charts: ChartsRun::new(),
             panic_at: None,
             error_ms: None,
             alive_from: 0,
@@ -934,6 +963,7 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         | Scenario::MdLoad
         | Scenario::MdScroll
         | Scenario::FileWatch => bench_files::start(s, tx, run),
+        Scenario::ChartStream | Scenario::ChartInteract => bench_charts::start(s, tx, run),
         Scenario::PanicBg => {
             rec_start(false);
             reset_mark();
@@ -1089,6 +1119,7 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         | Scenario::MdLoad
         | Scenario::MdScroll
         | Scenario::FileWatch => bench_files::step(s, tx, run),
+        Scenario::ChartStream | Scenario::ChartInteract => bench_charts::step(s, tx, run),
         Scenario::PanicBg => panic_step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
@@ -1797,6 +1828,7 @@ pub const STATES: &[&str] = &[
     "crash",
     "files-csv",
     "files-md",
+    "charts",
 ];
 
 pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
@@ -1817,6 +1849,7 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
             s.open_layout(tx);
         }
         "images" => s.open_images(tx),
+        "charts" => s.open_charts(tx),
         "files-csv" | "files-md" => {
             let csv = name == "files-csv";
             let file = if csv { "data.csv" } else { "doc.md" };
@@ -1849,7 +1882,8 @@ pub fn state_step(s: &mut State, tx: &mut Tx) -> bool {
     let loading = s.loading
         || s.editor.load == crate::editor::Load::Loading
         || s.images.load == crate::images::Load::Decoding
-        || s.files.load == crate::files::Load::Loading;
+        || s.files.load == crate::files::Load::Loading
+        || s.charts.load == crate::charts::Load::Loading;
     let Some(run) = s.state_run.as_mut() else {
         return false;
     };

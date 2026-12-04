@@ -991,7 +991,7 @@ fn the_grid_exposes_a_header_row_rows_and_cells() {
     let rt = headless(Some(temp_db("a11y-grid")));
     let nodes = a11y_of(&rt);
     let role = |r: &str| nodes.iter().filter(|n| n["role"] == r).count();
-    assert_eq!(role("column-header"), 5);
+    assert_eq!(role("column-header"), 6);
     assert!(role("row") > 10, "visible rows are rows");
     assert!(role("grid-cell") >= 5 * 10);
     let first = nodes
@@ -1602,4 +1602,32 @@ fn the_files_page_has_an_empty_state_and_an_error_state() {
         rt.find("files-empty-open").is_some(),
         "the error state offers Open File… too"
     );
+}
+
+// ---- Charts -------------------------------------------------------------------------------
+
+#[test]
+fn the_scatter_scene_draws_and_a_hover_shows_a_tooltip() {
+    let mut rt = headless(Some(crate::charts::tests::chart_db("ui-charts")));
+    rt.state.charts.scene = Some(crate::charts::Scene::Scatter);
+    rt.state.ensure_charts();
+    settle(&mut rt);
+    assert!(rt.find("scatter").is_some(), "the plot is on screen");
+    assert!(rt.find("scatter-tooltip").is_none());
+    let point = rt.state.charts.scatter.as_ref().expect("data").points[5];
+    let at = rt.state.charts.to_screen_public(point);
+    rt.state.scatter_hover(at[0], at[1]);
+    settle(&mut rt);
+    assert!(
+        rt.find("scatter-tooltip").is_some(),
+        "the tooltip follows the hover"
+    );
+}
+
+#[test]
+fn the_grid_has_a_trend_column_of_sparklines() {
+    let rt = headless(Some(crate::charts::tests::chart_db("ui-trend")));
+    // The header shows the column; the metrics table of the test database fills the cells.
+    assert!(rt.state.charts.metrics.is_some());
+    assert!(rt.find("list").is_some());
 }

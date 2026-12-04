@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use crate::motion::{self, Motion};
 use rune::{Color, ColorScheme, TextStyle};
 use rune_kit::{Kit, ScrollBarStyle};
 use serde::Deserialize;
@@ -22,6 +23,18 @@ struct Raw {
     radius: HashMap<String, f32>,
     titlebar_height: f32,
     row_height: f32,
+    #[serde(default)]
+    motion: Option<RawMotion>,
+}
+
+#[derive(Deserialize)]
+struct RawMotion {
+    fast_ms: f32,
+    normal_ms: f32,
+    slow_ms: f32,
+    easing: String,
+    press_scale: f32,
+    tooltip_delay_ms: f32,
 }
 
 /// One theme's tokens, colors parsed to Rune's linear `Color`. Every token is loaded; views use
@@ -57,6 +70,7 @@ pub struct Tokens {
     pub radius_lg: f32,
     pub titlebar_height: f32,
     pub row_height: f32,
+    pub motion: Motion,
 }
 
 pub type Theme = Arc<Tokens>;
@@ -111,6 +125,19 @@ pub fn parse(json: &str) -> Result<Tokens, String> {
         radius_lg: num(&raw.radius, "radius", "lg")?,
         titlebar_height: raw.titlebar_height,
         row_height: raw.row_height,
+        motion: match raw.motion {
+            // A theme file without `motion` keeps the spec's values.
+            None => Motion::default(),
+            Some(m) => Motion {
+                fast_ms: m.fast_ms,
+                normal_ms: m.normal_ms,
+                slow_ms: m.slow_ms,
+                easing: motion::parse_bezier(&m.easing)
+                    .ok_or(format!("bad motion.easing: {}", m.easing))?,
+                press_scale: m.press_scale,
+                tooltip_delay_ms: m.tooltip_delay_ms,
+            },
+        },
     })
 }
 
@@ -251,6 +278,11 @@ mod tests {
                     (14.0, 28.0, 40.0)
                 );
                 assert_eq!(t.background.a, 1.0);
+                assert_eq!(
+                    t.motion,
+                    Motion::default(),
+                    "the files carry the spec's tokens"
+                );
             }
         }
     }

@@ -1392,6 +1392,54 @@ window opens too (`El::on_drop_files` on the root, `accepts_extensions`).
   runtime does not drain (KI-021), so the reload is tested through `files_changed`.
 - Screenshots: `--state=files-csv` (sorted by `score`) and `--state=files-md`, light and dark.
 
+## Charts and dynamic visualization
+
+The Charts window (View > Charts, `charts.rs`) and the Trend column of the data grid draw with
+Rune's own drawing API: `canvas_with` (a closure that returns a `Shape` for the laid-out size, run
+at paint and cached per size) and `Shape::stroke`, `rect`, `rounded_rect` and `stroke_with`. Colors
+come from the theme tokens (accent, then success, warning and danger). Rune-kit's `LineChart` and
+`BarChart` exist (hover guide and readout, themed) and were not used, so the numbers measure the
+framework; their cost for the same data was not measured.
+
+- **Live line chart.** Four series of 10,000 points as four `Shape::stroke` polylines (round
+  joints), rebuilt from a shared `Rc<RefCell<Vec<VecDeque<f32>>>>` at every paint; `poll` appends
+  the rows of `metrics` after the first 10,000 at 60 points per second per series and drops the
+  oldest. No decimation. Frames come from `Tx::wake_after(Duration::ZERO)` in `poll` while the
+  window is open.
+- **Bar chart.** Item counts per category (`SELECT category, COUNT(*)`), one `canvas_with` bar per
+  row. Rune-kit's `BarChart` has no animation, so the grow animation is the app's: from the heights
+  on screen to the new counts over the `slow_ms` token with the token's easing (`motion.rs`, the
+  same cubic Bezier Rune's tweens use); Reduce Motion (`Cx::is_reduced_motion`) jumps to the end.
+  The Reload button, and the first load, start it.
+- **Scatter.** 100,000 `Shape::rect` ops of 2 pt, only the points inside the view. Hover: nearest
+  point within 8 pt (brute force over the 100,000 points on each pointer move), a ring and a
+  tooltip (`El::absolute`). Pan: two-finger scroll (`on_wheel`) and drag (`on_drag`). Zoom: trackpad
+  pinch (`on_magnify`, which also carries Ctrl + wheel), about the pointer, 1x to 64x; Reset View.
+  Rune is the only one of the three frameworks with a pinch event.
+- **Sparklines.** Trend column of the Home grid: a `canvas_with` of 32 points of series `id % 4`
+  from `t = id % 19968`, built only for the rows on screen (the grid is virtualized). `metrics`
+  loads on a task thread at startup (about 30 ms of background work); `points` loads when the
+  charts first show. The new column took 100 px, so the narrowest Created column is now 150 px
+  (it was 176) to keep the grid from scrolling sideways at 1024 px.
+- **Scenarios** (single runs on the dev machine, 60 Hz, not benchmark results). `chart-stream`
+  shows the live chart alone in the main window: over 60 s, 3,500 frames, frame p50 16.67 ms, p95
+  16.67 ms, p99 33.33 ms, 15 dropped, 29% of a core, RSS 153.6 MB at the start and +0.3 MB at the
+  end. `chart-interact` shows the scatter alone: hover to the presented frame p50 39.6 ms, p95 52.4
+  ms, max 57 ms (the same Rune presentation latency as KI-004; each hover rebuilds the view and the
+  100,000-rect shape); pan then zoom at 4x for 2 s ran at 16.67 ms p99 16.7 ms with 0 dropped and
+  16% of a core (at 4x about a sixteenth of the points are drawn; the zoom starts there so a pan has
+  room). RSS is 566 MB before the first probe and 767 MB after the 100: drawing the 100,000 rects
+  costs about 400 MB of memory, cause not traced (KI-121).
+- Rune has `live_scale` and `live_offset` (a camera that pans and zooms a shape without relaying out
+  or re-running the view, `rune/examples/canvas_input.rs`). The bench does not use it: the other two
+  frameworks have to redraw the visible points on each pan and zoom step, and the comparison asks
+  for the same work. It would make a pan nearly free at the cost of scaling the 2 pt dots.
+- Rune cannot inject a pointer event (KI-085), so a probe calls the hover handler with the screen
+  position of a data point, and pan and zoom call `pan` and `zoom_about` once per frame.
+- Tests: 7 state tests in `charts.rs` (tables load, streaming appends and drops, zoom keeps the
+  point under the pointer, hit testing, bars and Reduce Motion, sparkline bounds, missing tables)
+  and 2 headless UI tests (scatter and tooltip, the grid's Trend column).
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1644,6 +1692,21 @@ history; the other agents were compiling at the same time on this machine.
   - Mistake of mine: `file-watch` waited for `writes + 1` rows instead of `writes + 2`, so the first
     run timed out at 90 s with a clear message (the `fail()` path from KI-074 works).
   - AI-assistant fit: 0 invented APIs; 1 off-by-one in my own scenario.
+- **Charts window (item 18).**
+  - Checking rune-kit first (about 10 min): `LineChart` and `BarChart` exist and take a `Vec<f32>`
+    per series, so they are the "rebuild the whole element" reference; the task asks for the drawing
+    API, so the charts are `canvas_with` shapes.
+  - Build (about 3 h): the scenario hung for 28 s with no output: `bench::step` treats `true` from a
+    scenario driver as "finished" and drops the run, and I returned `true` for "state changed"
+    (the right call is `Run::set_dirty`). A `RUNE_BENCH_TRACE` print of the stage found it in two
+    runs. The first Charts screenshot also showed that all bars were the same: the seed table has
+    12,500 items per category, so that is the data.
+  - Found by reading source: `ShapeBuilder` caches the shape per size and scale, but only for the
+    same element (a rebuilt view makes a new builder, so a hover redraws all 100,000 rects);
+    `on_magnify` carries Ctrl + wheel as well as pinch (`MagnifyEvent::wheel`).
+  - Mistake of mine: the Trend column pushed the grid past 823 px, so the grid started to scroll
+    sideways at 1024 px and two existing tests failed; the minimum widths were adjusted.
+  - AI-assistant fit: 2 invented methods (`El::p`, `El::relative`; fixed from the compiler errors).
 
 ## Next steps
 

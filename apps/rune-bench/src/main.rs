@@ -4,10 +4,12 @@
 mod about;
 mod app;
 mod bench;
+mod bench_charts;
 mod bench_editor;
 mod bench_files;
 mod bench_images;
 mod bench_layout;
+mod charts;
 mod crash;
 mod db;
 mod editor;
@@ -17,6 +19,7 @@ mod images;
 mod interop;
 mod keymap;
 mod layout;
+mod motion;
 mod platform;
 mod router;
 mod sidebar;
@@ -132,7 +135,7 @@ fn parse_cli() -> Result<Cli, String> {
                          db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
                          textarea-type, editor-open, editor-type, editor-scroll, input-latency, \
                          layout-stress, resize, images, panic-bg, sidebar-toggle, csv-load, csv-sort, \
-                         md-load, md-scroll, file-watch)"
+                         md-load, md-scroll, file-watch, chart-stream, chart-interact)"
                     )
                 })?);
             }

@@ -141,8 +141,9 @@ pub fn sort_order(rows: &[Row], column: &str, dir: SortDir) -> Vec<u32> {
 /// The data grid: Rune-kit's `Table` (sticky header, sort, resizable columns, virtualized rows,
 /// keyboard navigation, selection) over the loaded rows; 80 / 240 / 140 / 110 / flexible columns.
 /// The narrowest the grid lays out: 80 + 240 + 140 + 110 and the date column's minimum.
-const GRID_MIN_CREATED: f32 = 176.0;
-const GRID_MIN_WIDTH: f32 = 80.0 + 240.0 + 140.0 + 110.0 + GRID_MIN_CREATED;
+const GRID_MIN_CREATED: f32 = 150.0;
+const GRID_TREND: f32 = 100.0;
+const GRID_MIN_WIDTH: f32 = 80.0 + 240.0 + 140.0 + 110.0 + GRID_TREND + GRID_MIN_CREATED;
 
 fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     let body = TextStyle::new(t.font_md * z, 400.0);
@@ -161,6 +162,7 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
         stripe: t.surface,
     };
     let kit = theme::kit(t, accent);
+    let spark = crate::charts::series_colors(t, accent);
     Table::new(
         |s: &State| &s.table,
         |s: &mut State| &mut s.table,
@@ -194,18 +196,24 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
             .sortable(),
     )
     .column(
+        TableColumn::new("trend", "Trend")
+            .width(GRID_TREND)
+            .min(GRID_TREND),
+    )
+    .column(
         TableColumn::new("created", "Created")
             .flex(1.0)
             .min(GRID_MIN_CREATED)
             .sortable(),
     )
-    .cell(|s: &State, i, column| {
+    .cell(move |s: &State, i, column| {
         let r = s.row(i);
         match column {
             "id" => GridCell::text(r.id.to_string()).mono(),
             "name" => GridCell::text(&r.name),
             "category" => GridCell::text(&r.category),
             "price" => GridCell::text(r.price_text()),
+            "trend" => GridCell::el(crate::charts::sparkline(s, spark, r.id)),
             _ => GridCell::text(r.created_text()),
         }
     })
@@ -668,6 +676,10 @@ fn sidebar(s: &State, t: &Tokens, accent: Color) -> El {
 fn page(s: &State, t: &Tokens, accent: Color, z: f32, win_h: f32) -> El {
     if s.images.scene {
         return crate::images::content(s, t, accent, z);
+    }
+    if s.charts.scene.is_some() {
+        let width = s.win_size.get().0 - s.sidebar.shown() - 1.0;
+        return crate::charts::scene_content(s, t, accent, z, width - 2.0 * t.space_lg);
     }
     match s.route() {
         Route::Home => home_page(s, t, accent, z),
