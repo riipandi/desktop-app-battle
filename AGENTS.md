@@ -506,13 +506,19 @@ After phase 2, each app is packaged for macOS with the same branding:
 
 ### Screenshots
 
-The report shows the same screens for every app, light and dark, captured with the
-Screendrop MCP server (`screendrop`, configured locally in Claude Code). The `tester` agent
-starts the app with `--state=<name> --theme=<light|dark>`, waits for `STATE_READY`, captures the
-window named by `WINDOW_ID` (window only, 2×, same display for all apps), and saves it to the path
-below. Menus, the tray menu, and the mounted DMG are captured as a screen region. Screendrop
-needs Screen Recording permission (granted by the user once). If the MCP server is not available
-in a session, stop and report it; do not fall back to another capture method silently.
+The report shows the same screens for every app, light and dark. Two tools, by job:
+
+- Static screenshots per state: `screencapture` (built into macOS). The `tester` agent starts the
+  app with `--state=<name> --theme=<light|dark>`, waits for `STATE_READY`, and captures the window
+  named by `WINDOW_ID` with `screencapture -o -x -l <id>` (window only, PNG, 2×, same display for
+  all apps). Menus, the tray menu, and the mounted DMG are captured as a screen region
+  (`screencapture -x -R x,y,w,h`).
+- Interaction demos (tray animation, live resize, scrolling, theme switch): the user records the
+  app with Screendrop; agents read the recording through the Screendrop MCP server
+  (`get_recording`, `get_frame`) and export short clips with `export_video`. The MCP server reads
+  and edits recordings only; it cannot start a capture.
+
+Both need Screen Recording permission for the app that captures (granted by the user once).
 
 | State            | What is on screen                                                    |
 | ---------------- | -------------------------------------------------------------------- |

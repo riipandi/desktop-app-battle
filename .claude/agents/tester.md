@@ -23,8 +23,8 @@ Method:
 5. Record binary size (bytes, stripped release) and bundle size (`.app` via
    `du -sk`, `.dmg` via `stat -f%z`).
 
-Screenshots: follow AGENTS.md "Screenshots" and capture with the Screendrop
-MCP tools (`mcp__screendrop__*`). If they are not available, stop and say so.
+Screenshots: follow AGENTS.md "Screenshots": `screencapture` for static states,
+the Screendrop MCP tools (`mcp__screendrop__*`) only to read user recordings.
 
 Rules:
 
