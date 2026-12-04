@@ -1,0 +1,42 @@
+# rumdl configuration: https://github.com/rvben/rumdl
+# Lint:   make lint-md   (rumdl check .)
+# Format: make fmt-md    (rumdl fmt .)
+
+[global]
+flavor = "gfm"
+line-length = 100
+# MD060: aligned table columns (opt-in rule).
+extend-enable = ["MD060"]
+exclude = [".git", "vendor", "target", "results", "dist"]
+respect-gitignore = true
+
+# Long lines: wrap prose at 100 on `rumdl fmt`; leave tables, code, and
+# headings alone (tables with commands and URLs cannot be wrapped).
+[MD013]
+line-length = 100
+reflow = true
+tables = false
+code-blocks = false
+headings = false
+
+# CLAUDE.md is a single @import line; agent files start with frontmatter + prompt.
+[per-file-ignores]
+"CLAUDE.md" = ["MD041"]
+".claude/agents/*.md" = ["MD041"]
+
+[MD004]
+style = "dash"
+
+[MD003]
+style = "atx"
+
+# Repeated headings are fine in different sections (e.g. "Notes" per framework).
+[MD024]
+siblings-only = true
+
+[MD029]
+style = "ordered"
+
+[MD060]
+enabled = true
+style = "aligned"
