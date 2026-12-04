@@ -997,6 +997,9 @@ fn unnamed(harness: &Harness) -> Vec<String> {
         .nodes
         .into_iter()
         .filter(|(_, node)| acts(node.role()))
+        // cpui's `resizable` divider (the sidebar's) cannot be named (KI-086); it does report its
+        // width as a numeric value, which the test below checks.
+        .filter(|(_, node)| !(node.role() == Role::Splitter && node.numeric_value().is_some()))
         .filter(|(_, node)| node.label().unwrap_or_default().trim().is_empty())
         .map(|(_, node)| format!("{:?}", node.role()))
         .collect()
@@ -1081,13 +1084,15 @@ fn focused(harness: &Harness) -> String {
 fn tab_walks_the_controls_in_reading_order_and_shift_tab_goes_back() {
     let mut harness = Harness::new(bench(None));
     let mut order: Vec<String> = Vec::new();
-    for _ in 0..13 {
+    for _ in 0..15 {
         harness.ctx.input.keys.push(cpui::Key::Tab);
         harness.frame();
         order.push(focused(&harness));
     }
-    // Search box, the six sidebar routes, the six toolbar buttons: top to bottom, left to right.
+    // Sidebar button, search box, the six routes, the sidebar divider, then the toolbar buttons:
+    // top to bottom, left to right.
     let expected = [
+        "Button Hide Sidebar",
         "TextInput Search items",
         "Link Home",
         "Link Data",
@@ -1095,6 +1100,7 @@ fn tab_walks_the_controls_in_reading_order_and_shift_tab_goes_back() {
         "Link Editor",
         "Link Settings",
         "Link About",
+        "Splitter ",
         "Button Load from Database",
         "Button Insert 10,000 Rows",
         "Button Fetch from Server",
@@ -1106,7 +1112,7 @@ fn tab_walks_the_controls_in_reading_order_and_shift_tab_goes_back() {
     harness.ctx.input.shift = true;
     harness.ctx.input.keys.push(cpui::Key::Tab);
     harness.frame();
-    assert_eq!(focused(&harness), expected[11]);
+    assert_eq!(focused(&harness), expected[13]);
 }
 
 #[test]
@@ -1528,7 +1534,13 @@ fn settings_says_when_notifications_are_not_available() {
 #[test]
 fn a_background_panic_shows_an_error_banner_and_the_window_keeps_working() {
     crate::crash::install_hook();
-    let mut harness = Harness::new(bench(None));
+    let config = Config {
+        tray: false,
+        placeholder: true,
+        watch_panics: true,
+        ..Config::default()
+    };
+    let mut harness = Harness::new(Bench::new(config, default_keymap()));
     crate::crash::panic_in_background("boom on purpose");
     harness.wait_for("the panic report", |app| app.crash.is_some());
     let banner = "A background task failed.";
@@ -1542,4 +1554,119 @@ fn a_background_panic_shows_an_error_banner_and_the_window_keeps_working() {
     harness.frame();
     assert!(harness.app.crash.is_none());
     assert!(!harness.has_label(banner));
+}
+
+// ---- collapsible sidebar ---------------------------------------------------------------------
+
+fn sidebar_bench(collapsed: bool) -> Harness {
+    let config = Config {
+        tray: false,
+        placeholder: true,
+        sidebar_collapsed: collapsed,
+        ..Config::default()
+    };
+    Harness::new(Bench::new(config, default_keymap()))
+}
+
+#[test]
+fn the_titlebar_button_and_the_shortcut_hide_and_show_the_sidebar() {
+    let mut harness = sidebar_bench(false);
+    assert!(harness.app.sidebar_open);
+    assert_eq!(harness.app.sidebar_px, 200.0);
+    // The divider has no name (KI-086) but reports its width to assistive technology.
+    assert_eq!(
+        harness.node(Role::Splitter, "").numeric_value(),
+        Some(200.0)
+    );
+    harness.click(Role::Button, "Hide Sidebar");
+    harness.frame();
+    harness.frame();
+    assert!(!harness.app.sidebar_open);
+    assert_eq!(harness.app.sidebar_px, 0.0, "collapsed width is 0");
+    assert!(
+        harness.has_label("Show Sidebar"),
+        "the button says what it does next"
+    );
+    // The shortcut (Ctrl+Cmd+S) is the same command as the button.
+    press(&mut harness, "mod-ctrl-s");
+    harness.frame();
+    assert!(harness.app.sidebar_open);
+    assert_eq!(harness.app.sidebar_px, 200.0);
+    assert!(harness.has_label("Hide Sidebar"));
+    assert_eq!(
+        crate::cmd::accelerator(&default_keymap(), crate::cmd::Command::ToggleSidebar).as_deref(),
+        Some("CmdOrCtrl+Ctrl+S")
+    );
+}
+
+#[test]
+fn the_sidebar_keeps_the_route_and_its_width_across_toggles_and_routes() {
+    let mut harness = sidebar_bench(false);
+    harness.click(Role::Link, "Settings");
+    harness.frame();
+    assert_eq!(harness.app.router.current(), Route::Settings);
+    harness.app.sidebar_width = 260.0;
+    harness.frame();
+    press(&mut harness, "mod-ctrl-s");
+    harness.frame();
+    assert_eq!(harness.app.sidebar_px, 0.0);
+    // A route change while collapsed leaves it collapsed; opening again restores width and route.
+    harness.app.navigate(Route::Data);
+    harness.frame();
+    assert_eq!(harness.app.sidebar_px, 0.0);
+    press(&mut harness, "mod-ctrl-s");
+    harness.frame();
+    assert_eq!(harness.app.sidebar_px, 260.0);
+    assert_eq!(harness.app.router.current(), Route::Data);
+}
+
+#[test]
+fn starting_collapsed_has_no_sidebar_width() {
+    let harness = sidebar_bench(true);
+    assert!(!harness.app.sidebar_open);
+    assert_eq!(harness.app.sidebar_px, 0.0);
+    assert!(harness.has_label("Show Sidebar"));
+}
+
+#[test]
+fn dragging_the_divider_resizes_and_below_120_px_collapses() {
+    let mut harness = sidebar_bench(false);
+    let bounds = harness
+        .node(Role::Splitter, "")
+        .bounds()
+        .expect("the divider");
+    let (x, y) = (
+        ((bounds.x0 + bounds.x1) / 2.0) as f32,
+        ((bounds.y0 + bounds.y1) / 2.0) as f32,
+    );
+    // Press on the divider and move it to 300 px: the sidebar is 300 px wide.
+    harness.ctx.input.pointer = Some((x, y));
+    (harness.ctx.input.pressed, harness.ctx.input.down) = (true, true);
+    harness.frame();
+    harness.ctx.input.pressed = false;
+    harness.ctx.input.pointer = Some((x + 100.0, y));
+    harness.frame();
+    harness.frame();
+    assert!(
+        (harness.app.sidebar_width - 300.0).abs() < 8.0,
+        "{}",
+        harness.app.sidebar_width
+    );
+    assert!(harness.app.sidebar_open);
+    // Move it to 60 px: below the minimum, so the sidebar collapses and remembers the width.
+    harness.ctx.input.pointer = Some((60.0, y));
+    harness.frame();
+    harness.frame();
+    (harness.ctx.input.released, harness.ctx.input.down) = (true, false);
+    harness.frame();
+    harness.frame();
+    assert!(!harness.app.sidebar_open);
+    harness.ctx.input.released = false;
+    press(&mut harness, "mod-ctrl-s");
+    harness.frame();
+    assert!(harness.app.sidebar_open);
+    assert!(
+        harness.app.sidebar_width >= 120.0,
+        "reopens at the width before the drag"
+    );
 }

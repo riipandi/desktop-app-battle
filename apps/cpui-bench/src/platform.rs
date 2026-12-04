@@ -401,6 +401,16 @@ mod mac {
         }
     }
 
+    /// The system "Reduce motion" setting (`NSWorkspace.accessibilityDisplayShouldReduceMotion`).
+    pub fn reduce_motion() -> bool {
+        // SAFETY: a class method and a property getter on the shared workspace.
+        unsafe {
+            let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let reduce: Bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+            reduce.as_bool()
+        }
+    }
+
     /// Whether the Option key is held right now (`[NSEvent modifierFlags]`).
     pub fn option_key_down() -> bool {
         // SAFETY: a class method that reads the current modifier state.
@@ -541,6 +551,14 @@ pub fn clipboard_png() -> Option<Vec<u8>> {
     return mac::clipboard_png();
     #[cfg(not(target_os = "macos"))]
     None
+}
+
+/// The system "Reduce motion" setting (macOS; false elsewhere).
+pub fn reduce_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::reduce_motion();
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// Whether the Option key is held (macOS; false elsewhere).

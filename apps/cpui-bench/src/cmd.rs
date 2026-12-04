@@ -52,6 +52,8 @@ pub enum Cmd {
     Export,
     /// File > Import: read rows from a JSON file (open dialog).
     Import,
+    /// View > Hide Sidebar / Show Sidebar, the titlebar button, and Ctrl+Cmd+S.
+    ToggleSidebar,
 }
 
 impl Cmd {
@@ -82,6 +84,7 @@ impl Cmd {
             "images" => Cmd::ShowImages,
             "export" => Cmd::Export,
             "import" => Cmd::Import,
+            "sidebar" => Cmd::ToggleSidebar,
             other if ThemeChoice::from_id(other).is_some() => {
                 Cmd::Theme(ThemeChoice::from_id(other)?)
             }
@@ -124,6 +127,8 @@ cpui::actions! {
         GoBack = "go_back",
         /// Forward in the route history (`mod-]`).
         GoForward = "go_forward",
+        /// Show or hide the routing sidebar (`mod-ctrl-s`).
+        ToggleSidebar = "toggle_sidebar",
     }
 }
 
@@ -153,6 +158,7 @@ pub fn default_keymap() -> Keymap {
         .bind("mod-t", Command::ChordDark)
         .bind("mod-[", Command::GoBack)
         .bind("mod-]", Command::GoForward)
+        .bind("mod-ctrl-s", Command::ToggleSidebar)
 }
 
 /// Converts `{"action": "shortcut"}` (or `{"action": ["a", "b"]}`) into the line format of

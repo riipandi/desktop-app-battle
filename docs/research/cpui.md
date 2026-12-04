@@ -1063,6 +1063,39 @@ Verdict: **no router in cpui; hand-built** (`apps/cpui-bench/src/router.rs`, 150
   M-series test machine, one run: cold 0.4 to 7.6 ms (About is the slowest: it decodes the icon and
   builds the credits), warm p50 0.9 ms, RSS +1.6 MB over 693 warm visits.
 
+### Collapsible sidebar
+
+Built with cpui's own `Ui::resizable` (a divider with drag and arrow keys, announced as a
+`Splitter`) and `Ui::animate_with`; about 80 lines in `app.rs`.
+
+- **Controls**: a titlebar button right of the traffic lights (icon `Sidebar`, tooltip and
+  accessible name "Hide Sidebar" / "Show Sidebar"), View > Hide Sidebar / Show Sidebar with
+  Ctrl+Cmd+S (a cpui action, `mod-ctrl-s`, so `--keymap` can rebind it and the menu shows the
+  effective key; the menu item relabels itself through `MenuState`), and dragging the divider.
+  `--sidebar=collapsed` starts collapsed.
+- **Drag**: the pane's width is the `size` that `resizable` reads and writes (min 0, max 360). A
+  drawn width that differs from the animated one is a user move: at 120 px or more it is the new
+  width; below 120 px the sidebar collapses, and the width from before the drag is kept for the
+  next "Show".
+- **Animation**: `animate_with("sidebar", target, Motion::new(0.2))` moves a fraction from 0 to 1
+  in 200 ms and the pane is `width * fraction`; the route list keeps its full width inside the
+  pane, which clips it, so it slides. Reduce Motion is read with `NSWorkspace`
+  (`accessibilityDisplayShouldReduceMotion`, `objc2`) and gives `Motion::new(0.0)`; cpui has no API
+  for it. State (open, width, route, selection) lives in `Bench`, so route changes and child windows
+  do not touch it.
+- **Constant tree**: the `resizable` is always declared, because ids come from the position in the
+  tree and Home's table would lose its scroll state if the structure changed on collapse. The
+  price is cpui's fixed 5 px divider handle, which stays at the left edge when collapsed (KI-086).
+- **`sidebar-toggle`**: ten toggles sent through the command channel (what the menu item and the
+  shortcut send), each timed to the first presented frame whose sidebar width differs from the
+  width before, and waited out until the width settles. One run: 10 toggles, p50 3.8 to 16.4 ms (one
+  frame at most), max 17.6 ms, 145 frames at 16.67 ms p50, no dropped frame, 6 % of a core.
+- **Checked**: headless tests (button and shortcut, width and route kept across routes, collapsed
+  start, a drag to 300 px and a drag below 120 px); on the running app View > Hide Sidebar clicked
+  by menu path relabelled to "Show Sidebar", and light and dark screenshots show the button, the
+  divider and the collapsed layout. Not checked: a drag with a real mouse, and Reduce Motion turned
+  on in System Settings (KI-087).
+
 ## Themes
 
 Verdict: **theme system built in; accent, theme files and the menu are app code.**
@@ -1185,8 +1218,9 @@ data grid is the weak spot.** Evidence: `crates/cpui/src/access.rs` (the tree), 
   and the About, Fonts, Layout, Editor and child windows and fails on any button, link, text input,
   column header, splitter or switch without a label;
   `the_grid_exposes_a_table_with_header_cells_and_selectable_rows`;
-  `tab_walks_the_controls_in_reading_order_and_shift_tab_goes_back` (search box, six sidebar links,
-  six toolbar buttons, then the column headers; Shift+Tab goes back one).
+  `tab_walks_the_controls_in_reading_order_and_shift_tab_goes_back` (the sidebar button, search box,
+  six sidebar links, the sidebar divider, six toolbar buttons, then the column headers; Shift+Tab
+  goes back one).
 - **Checked on the running app** (`osascript`, System Events reading the AX tree of the process):
   `AXTextField` "Search items", six `AXLink`, six `AXButton`, one `AXTable` with five `AXCell`
   headers and five `AXSplitter`, then `AXRow` elements whose children are `AXStaticText` with the
@@ -1366,9 +1400,11 @@ from touching the UI thread.
   `error_visible_ms` runs from its spawn to the presented frame that drew the banner (heartbeat
   paint callback), and `ui_alive` is true when ten more frames follow within 2 s. Three runs:
   4.6 to 5.0 ms, `ui_alive` and `error_shown` true each time.
-- **Tests**: a headless test panics on a worker, waits for the banner, clicks a sidebar link
-  (the UI still works), sees the banner on the next route, and dismisses it; a unit test covers
-  the payload text for `&str`, `String` and other payloads.
+- **Tests**: a headless test panics on a worker, waits for the banner, clicks a sidebar link (the UI
+  still works), sees the banner on the next route, and dismisses it; a unit test covers the payload
+  text for `&str`, `String` and other payloads. The hook's queue is process-wide, so a second
+  `Bench` in another test thread could take the report: `Config::watch_panics` is on for the app and
+  off in tests except this one (a full `cargo test` run failed once before that).
 - **Not covered**: a panic on the main thread (inside `App::ui` or `update`): the hook leaves
   that to the default behaviour and it was not exercised, so whether cpui or winit unwinds
   through the event loop is unknown. No crash report is written to disk; the hook is the place
@@ -1528,6 +1564,15 @@ Friction log, in the order it happened. Times are rough.
     nothing until something redraws, so the hook holds the `Waker`. The first banner layout put
     "Dismiss" off the right edge (the content column is as wide as the toolbar, KI-052), found
     in a headless snapshot; the button now sits next to the message.
+36. **Collapsible sidebar** (1.5 h). `resizable` plus `animate_with` was the plan from the docs and
+    it compiled on the first try after one borrow fix (`sidebar_drawn` is mutably borrowed by
+    `resizable` until `.second` returns, so the image grid reads a copy). Two design points took
+    thought: the tree must not change shape when collapsed (it would reset the table's scroll),
+    which leaves the 5 px handle; and the scenario's first run read 0.27 ms because the command ran
+    before the sidebar was built in the same frame, so it now sends the command like a menu item.
+    The live check of the menu relabelling worked at once. I also ran "Insert 10k" against the
+    shared `results/tmp/seed.db` during the notification check and had to delete the 10,000 rows
+    (`id > 100000`) afterwards.
 
 ## Next steps
 

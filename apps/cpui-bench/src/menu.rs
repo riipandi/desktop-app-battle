@@ -11,6 +11,8 @@ pub struct MenuState {
     pub insert_enabled: bool,
     pub dark: bool,
     pub dock_hidden: bool,
+    /// The routing sidebar is shown: the View item says "Hide Sidebar", else "Show Sidebar".
+    pub sidebar_open: bool,
     /// The checked View > Theme item; none while a `--theme-file` theme is active.
     pub theme: Option<crate::theme::ThemeChoice>,
     pub recent: Vec<String>,
@@ -47,6 +49,7 @@ mod mac {
         insert: MenuItem,
         dark: CheckMenuItem,
         hide_dock: CheckMenuItem,
+        sidebar: MenuItem,
         themes: Vec<(ThemeChoice, CheckMenuItem)>,
         recent: [MenuItem; 3],
         shown: std::cell::RefCell<MenuState>,
@@ -145,6 +148,12 @@ mod mac {
             let fonts = item("fonts", "Show Fonts Window", keymap, None);
             let layout = item("layout", "Layout Demo", keymap, None);
             let images = item("images", "Images", keymap, None);
+            let sidebar = item(
+                "sidebar",
+                "Hide Sidebar",
+                keymap,
+                Some(Command::ToggleSidebar),
+            );
             let hide_dock = CheckMenuItem::with_id(
                 MenuId::new("hide_dock"),
                 "Hide from Dock",
@@ -178,6 +187,7 @@ mod mac {
                 "View",
                 &[
                     &theme_menu,
+                    &sidebar,
                     &dark,
                     &fonts,
                     &layout,
@@ -215,6 +225,7 @@ mod mac {
                 insert,
                 dark,
                 hide_dock,
+                sidebar,
                 themes,
                 recent,
                 shown: std::cell::RefCell::new(MenuState::default()),
@@ -233,6 +244,11 @@ mod mac {
             self.insert.set_enabled(state.insert_enabled);
             self.dark.set_checked(state.dark);
             self.hide_dock.set_checked(state.dock_hidden);
+            self.sidebar.set_text(if state.sidebar_open {
+                "Hide Sidebar"
+            } else {
+                "Show Sidebar"
+            });
             for (n, entry) in self.recent.iter().enumerate() {
                 match state.recent.get(n) {
                     Some(label) => {

@@ -18,8 +18,6 @@ const PAD: f32 = 16.0;
 const ROW: f32 = THUMB + GAP;
 /// Grid rows per second the `images` scenario scrolls (the same rate in every app).
 pub const ROWS_PER_SECOND: f64 = 20.0;
-/// Width of the sidebar when the grid replaces a page of the main window.
-const SIDEBAR: f32 = 200.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -223,13 +221,13 @@ pub fn decode_file(path: &Path) -> Result<Bitmap, String> {
     Bitmap::from_png(&bytes).map_err(|error| error.to_string())
 }
 
-/// The grid: a title row with the decode status, then a virtual list of grid rows. Starts the
+/// The grid, `left` px from the window edge (the sidebar and its divider when the grid replaces a
+/// page of the main window): a title row with the decode status, then a virtual list of grid rows. Starts the
 /// decode on the first call.
-pub fn show(ui: &mut Ui<'_>, images: &mut ImagesState) {
+pub fn show(ui: &mut Ui<'_>, images: &mut ImagesState, left: f32) {
     images.start(ui.waker());
     let status = images.status();
     let theme = ui.theme();
-    let left = if images.in_main { SIDEBAR } else { 0.0 };
     // Thumbnails per row at this width, so the grid fills the window.
     let width = ui.window_size().0 - left - 2.0 * PAD;
     images.columns = (((width + GAP) / (THUMB + GAP)).floor() as usize).max(1);

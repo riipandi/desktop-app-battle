@@ -5,8 +5,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use cpui::{
-    Align, App, AppControl, Appearance, Color, FontWeight, Frame, IconName, Keymap, Options, Rect,
-    Sort, TableColumn, TextScale, Ui, Waker, Window,
+    Align, App, AppControl, Appearance, Color, FontWeight, Frame, IconName, Keymap, Motion,
+    Options, Rect, Sort, TableColumn, TextScale, Ui, Waker, Window,
 };
 
 use crate::about;
@@ -50,6 +50,11 @@ const HEARTBEAT: u32 = 0;
 const CHILD_TAG: u32 = 100;
 /// Width of the route sidebar (docs/design.md).
 const SIDEBAR_WIDTH: f32 = 200.0;
+/// Dragging the divider below this width collapses the sidebar; the widest it can be dragged.
+const SIDEBAR_MIN: f32 = 120.0;
+const SIDEBAR_MAX: f32 = 360.0;
+/// Seconds the sidebar takes to open or close (none with Reduce Motion).
+pub const SIDEBAR_SECONDS: f32 = 0.2;
 /// Frames the Home grid keeps a stand-in selection while its scroll position is restored.
 const RESTORE_FRAMES: u8 = 4;
 /// Height the pasted-image strip takes under the editor.
@@ -300,6 +305,15 @@ pub struct NavTrack {
     pub visible: Option<Instant>,
 }
 
+/// A sidebar toggle in flight (the `sidebar-toggle` scenario): from the command to the first
+/// presented frame that shows the width changing.
+#[derive(Debug, Clone, Copy)]
+pub struct SidebarProbe {
+    pub sent: Instant,
+    pub from_px: f32,
+    pub visible: Option<Instant>,
+}
+
 /// A theme change in flight: from the trigger until every window has presented a frame that
 /// was drawn with the new background (the `theme-switch` scenario).
 #[derive(Debug)]
@@ -391,6 +405,14 @@ pub struct Bench {
     pub pasted: Option<cpui::Bitmap>,
     /// A dialog a command asked for: the next main-window frame shows it.
     pub dialog_request: Option<DialogKind>,
+    /// The routing sidebar: shown or hidden, its width when shown, the width to come back to after
+    /// a drag collapsed it, and the width the latest frame drew (it animates).
+    pub sidebar_open: bool,
+    pub sidebar_width: f32,
+    sidebar_restore: f32,
+    pub sidebar_px: f32,
+    pub sidebar_probe: Option<SidebarProbe>,
+    reduce_motion: Option<bool>,
     /// A panic on a background thread, shown as a banner until dismissed (`crash.rs`).
     pub crash: Option<PanicReport>,
     /// The first presented frame that drew the banner, and the one before drawing it.
@@ -501,6 +523,7 @@ impl Bench {
         let start_route = cfg.route.unwrap_or(Route::Home);
         let editor_dir = cfg.editor_dir.clone();
         let images_dir = cfg.images_dir.clone();
+        let cfg_sidebar_collapsed = cfg.sidebar_collapsed;
         Bench {
             cfg,
             started: false,
@@ -548,6 +571,16 @@ impl Bench {
             import_rx,
             pasted: None,
             dialog_request: None,
+            sidebar_open: !cfg_sidebar_collapsed,
+            sidebar_width: SIDEBAR_WIDTH,
+            sidebar_restore: SIDEBAR_WIDTH,
+            sidebar_px: if cfg_sidebar_collapsed {
+                0.0
+            } else {
+                SIDEBAR_WIDTH
+            },
+            sidebar_probe: None,
+            reduce_motion: None,
             crash: None,
             crash_visible: None,
             crash_drawn: false,
@@ -724,6 +757,7 @@ impl Bench {
                 dark: self.is_dark,
                 theme: self.menu_theme(),
                 dock_hidden: self.dock_hidden,
+                sidebar_open: self.sidebar_open,
                 recent: self.recent.iter().map(|(label, _)| label.clone()).collect(),
             });
         }
@@ -1119,6 +1153,7 @@ impl Bench {
             Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
             Cmd::ShowLayout => host.open(layout_window(), layout_options()),
             Cmd::ShowImages => host.open(images_window(), images_options()),
+            Cmd::ToggleSidebar => self.toggle_sidebar(),
             Cmd::Export => {
                 self.dialog_request = Some(DialogKind::Export);
                 self.nudge();
@@ -1202,7 +1237,9 @@ impl Bench {
         self.drain_theme_file();
         self.ed.drain();
         self.images.drain();
-        if let Some(report) = crash::take_reports().pop() {
+        if self.cfg.watch_panics
+            && let Some(report) = crash::take_reports().pop()
+        {
             self.crash = Some(report);
             self.crash_visible = None;
         }
@@ -1246,6 +1283,26 @@ impl Bench {
         }
         self.last_op = "Importing rows…".into();
         import::spawn(path, self.import_tx.clone(), waker);
+    }
+
+    /// Shows or hides the routing sidebar (button, View menu, Ctrl+Cmd+S).
+    pub fn toggle_sidebar(&mut self) {
+        self.reduce_motion = None;
+        self.sidebar_probe = Some(SidebarProbe {
+            sent: Instant::now(),
+            from_px: self.sidebar_px,
+            visible: None,
+        });
+        if self.sidebar_open {
+            self.sidebar_open = false;
+        } else {
+            // A drag below the minimum collapsed it: come back at the width before that drag.
+            if self.sidebar_width < SIDEBAR_MIN {
+                self.sidebar_width = self.sidebar_restore;
+            }
+            self.sidebar_open = true;
+        }
+        self.nudge();
     }
 
     /// Writes the rows in the grid to `path` as JSON, on a thread.
@@ -1604,6 +1661,7 @@ impl Bench {
         self.swipe_step(ui);
         for (action, command) in [
             (Command::NewChild, Cmd::OpenChild),
+            (Command::ToggleSidebar, Cmd::ToggleSidebar),
             (Command::LoadDb, Cmd::LoadDb),
             (Command::FetchHttp, Cmd::FetchHttp),
             (Command::Settings, Cmd::Settings),
@@ -1806,6 +1864,21 @@ impl Bench {
         let mut commands: Vec<Cmd> = Vec::new();
         let mut retry = false;
         let mut choose_database = false;
+        let sidebar_open = self.sidebar_open;
+        let sidebar_target = if sidebar_open { 1.0 } else { 0.0 };
+        // Reduce Motion is read once and again after each toggle, not on every pass.
+        let reduce_motion = *self
+            .reduce_motion
+            .get_or_insert_with(platform::reduce_motion);
+        let motion = Motion::new(if reduce_motion { 0.0 } else { SIDEBAR_SECONDS });
+        let slide = ui.animate_with("sidebar", sidebar_target, motion);
+        if (slide - sidebar_target).abs() > 0.001 {
+            ui.request_repaint();
+        }
+        let sidebar_full = self.sidebar_width;
+        let mut sidebar_drawn = sidebar_full * slide;
+        let sidebar_before = sidebar_drawn;
+        self.sidebar_px = sidebar_drawn;
         let status = if ui.files_hovering() && current == Route::Home {
             "Release to import rows from a JSON file".to_string()
         } else {
@@ -1828,7 +1901,23 @@ impl Bench {
                 .bg_surface()
                 .drag_window()
                 .children(|ui| {
-                    ui.row().w_fill().items_center().children(|ui| {
+                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                        let label = if sidebar_open {
+                            "Hide Sidebar"
+                        } else {
+                            "Show Sidebar"
+                        };
+                        if ui
+                            .button(label)
+                            .icon(IconName::Sidebar)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip(label)
+                            .clicked()
+                        {
+                            commands.push(Cmd::ToggleSidebar);
+                        }
                         ui.text(about::APP_NAME).font_bold();
                     });
                     let search = ui
@@ -1856,228 +1945,250 @@ impl Bench {
                 });
             ui.separator();
             ui.row().w_fill().h_fill().children(|ui| {
-                // Sidebar (200 px): the routes. A click navigates; a detail route keeps its
-                // section highlighted.
+                // Sidebar (200 px, resizable, collapsible): the routes. A click navigates; a
+                // detail route keeps its section highlighted. The pane's width animates and the
+                // routes keep their width inside it, so closing slides them out.
                 let mut shown = current.section();
-                ui.column()
-                    .w(SIDEBAR_WIDTH)
-                    .h_fill()
-                    .p(8)
-                    .gap(2)
-                    .bg(theme.surface)
-                    .children(|ui| {
-                        for route in SIDEBAR {
-                            ui.sidebar_item(&mut shown, route, route.title())
-                                .icon(route.icon());
+                ui.resizable(&mut sidebar_drawn)
+                    .min(0)
+                    .max(SIDEBAR_MAX)
+                    .first(|ui| {
+                        ui.column()
+                            .w(sidebar_full)
+                            .h_fill()
+                            .p(8)
+                            .gap(2)
+                            .bg(theme.surface)
+                            .children(|ui| {
+                                for route in SIDEBAR {
+                                    ui.sidebar_item(&mut shown, route, route.title())
+                                        .icon(route.icon());
+                                }
+                            });
+                    })
+                    .second(|ui| {
+                        if shown != current.section() {
+                            go_to = Some(shown);
                         }
-                    });
-                if shown != current.section() {
-                    go_to = Some(shown);
-                }
-                ui.column().w(1).h_fill().bg(theme.border).children(|_| {});
-                ui.column().w_fill().h_fill().children(|ui| {
-                    self.crash_banner(ui);
-                    if self.images.in_main {
-                        images::show(ui, &mut self.images);
-                        return;
-                    }
-                    match current {
-                        Route::Home => {
-                            // Toolbar (44 px): database, network and windows, 8 px inside a group, 16 between.
-                            ui.row()
-                                .w_fill()
-                                .h(44)
-                                .px(16)
-                                .gap(16)
-                                .items_center()
-                                .children(|ui| {
-                                    ui.row().gap(8).items_center().children(|ui| {
-                                        if ui.button("Load from Database").clicked() {
-                                            commands.push(Cmd::LoadDb);
-                                        }
-                                        if ui
-                                            .button("Insert 10,000 Rows")
-                                            .disabled(insert_busy)
-                                            .clicked()
-                                        {
-                                            commands.push(Cmd::InsertRows);
-                                        }
-                                    });
-                                    ui.row().gap(8).items_center().children(|ui| {
-                                        if ui.button("Fetch from Server").clicked() {
-                                            commands.push(Cmd::FetchHttp);
-                                        }
-                                        if ui.button("Fetch 100 Requests").clicked() {
-                                            commands.push(Cmd::FetchMany);
-                                        }
-                                    });
-                                    ui.row().gap(8).items_center().children(|ui| {
-                                        if ui
-                                            .button("Open Window")
-                                            .disabled(free_child.is_none())
-                                            .clicked()
-                                        {
-                                            commands.push(Cmd::OpenChild);
-                                        }
-                                        if ui.button("Check for Updates…").clicked() {
-                                            commands.push(Cmd::CheckUpdate);
-                                        }
-                                    });
-                                });
-                            if let Some((message, action)) = banner {
-                                ui.row().w_fill().px(16).pb(8).children(|ui| {
-                                    ui.row().w_fill().gap(12).items_center().children(|ui| {
-                                        ui.alert(message.as_str()).danger();
-                                        if ui.button(action).clicked() {
-                                            if message.contains("database") {
-                                                choose_database = true;
-                                            } else {
-                                                retry = true;
-                                            }
-                                        }
-                                    });
-                                });
+                        ui.column().w_fill().h_fill().children(|ui| {
+                            self.crash_banner(ui);
+                            if self.images.in_main {
+                                images::show(ui, &mut self.images, sidebar_before + 5.0);
+                                return;
                             }
-                            ui.separator();
-                            // Data grid, or the empty state that replaces it.
-                            if let Some((title, description, buttons)) = empty {
-                                let empty_ui = ui.empty(title.as_str()).icon(IconName::Search);
-                                let empty_ui = match &description {
-                                    Some(text) => empty_ui.description(text.as_str()),
-                                    None => empty_ui,
-                                };
-                                empty_ui.children(|ui| {
-                                    if buttons {
-                                        ui.row().gap(8).children(|ui| {
-                                            if ui.button("Load from Database").clicked() {
-                                                commands.push(Cmd::LoadDb);
+                            match current {
+                                Route::Home => {
+                                    // Toolbar (44 px): database, network and windows, 8 px inside a group, 16 between.
+                                    ui.row()
+                                        .w_fill()
+                                        .h(44)
+                                        .px(16)
+                                        .gap(16)
+                                        .items_center()
+                                        .children(|ui| {
+                                            ui.row().gap(8).items_center().children(|ui| {
+                                                if ui.button("Load from Database").clicked() {
+                                                    commands.push(Cmd::LoadDb);
+                                                }
+                                                if ui
+                                                    .button("Insert 10,000 Rows")
+                                                    .disabled(insert_busy)
+                                                    .clicked()
+                                                {
+                                                    commands.push(Cmd::InsertRows);
+                                                }
+                                            });
+                                            ui.row().gap(8).items_center().children(|ui| {
+                                                if ui.button("Fetch from Server").clicked() {
+                                                    commands.push(Cmd::FetchHttp);
+                                                }
+                                                if ui.button("Fetch 100 Requests").clicked() {
+                                                    commands.push(Cmd::FetchMany);
+                                                }
+                                            });
+                                            ui.row().gap(8).items_center().children(|ui| {
+                                                if ui
+                                                    .button("Open Window")
+                                                    .disabled(free_child.is_none())
+                                                    .clicked()
+                                                {
+                                                    commands.push(Cmd::OpenChild);
+                                                }
+                                                if ui.button("Check for Updates…").clicked() {
+                                                    commands.push(Cmd::CheckUpdate);
+                                                }
+                                            });
+                                        });
+                                    if let Some((message, action)) = banner {
+                                        ui.row().w_fill().px(16).pb(8).children(|ui| {
+                                            ui.row().w_fill().gap(12).items_center().children(
+                                                |ui| {
+                                                    ui.alert(message.as_str()).danger();
+                                                    if ui.button(action).clicked() {
+                                                        if message.contains("database") {
+                                                            choose_database = true;
+                                                        } else {
+                                                            retry = true;
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    }
+                                    ui.separator();
+                                    // Data grid, or the empty state that replaces it.
+                                    if let Some((title, description, buttons)) = empty {
+                                        let empty_ui =
+                                            ui.empty(title.as_str()).icon(IconName::Search);
+                                        let empty_ui = match &description {
+                                            Some(text) => empty_ui.description(text.as_str()),
+                                            None => empty_ui,
+                                        };
+                                        empty_ui.children(|ui| {
+                                            if buttons {
+                                                ui.row().gap(8).children(|ui| {
+                                                    if ui.button("Load from Database").clicked() {
+                                                        commands.push(Cmd::LoadDb);
+                                                    }
+                                                    if ui.button("Fetch from Server").clicked() {
+                                                        commands.push(Cmd::FetchHttp);
+                                                    }
+                                                });
                                             }
-                                            if ui.button("Fetch from Server").clicked() {
-                                                commands.push(Cmd::FetchHttp);
+                                        });
+                                    } else {
+                                        let columns: Vec<TableColumn> = (0..grid::TITLES.len())
+                                            .map(|column| {
+                                                let base = TableColumn::new(grid::TITLES[column])
+                                                    .sortable()
+                                                    .resizable();
+                                                let base = match grid::WIDTHS.get(column) {
+                                                    Some(width) => base.w(*width),
+                                                    None => base.w_fill(),
+                                                };
+                                                // ID and Price are numbers: right-aligned.
+                                                if column == 0 || column == grid::PRICE_COLUMN {
+                                                    base.align(Align::End)
+                                                } else {
+                                                    base
+                                                }
+                                            })
+                                            .collect();
+                                        // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
+                                        // showed puts that row at the bottom edge, which restores the scroll position;
+                                        // then the real selection returns (it is inside that view, so nothing moves).
+                                        if let Some((frames, real)) = self.home_restore {
+                                            match (frames, self.home_saved) {
+                                                (0, _) | (_, None) => {
+                                                    self.selected = real;
+                                                    self.home_restore = None;
+                                                }
+                                                (frames, Some(saved)) => {
+                                                    let last = self.source.len().saturating_sub(1);
+                                                    self.selected = Some(saved.min(last));
+                                                    self.home_restore = Some((frames - 1, real));
+                                                    ui.request_repaint();
+                                                }
+                                            }
+                                        }
+                                        let (source, order) = (&self.source, self.order.as_deref());
+                                        let len = source.len();
+                                        let mut built = (usize::MAX, 0usize);
+                                        let table = ui
+                                            .table(&columns, len)
+                                            .row_height(ROW_HEIGHT)
+                                            .h_fill()
+                                            .selected(&mut self.selected)
+                                            .sort(&mut self.sort)
+                                            .column_widths(&mut self.col_widths)
+                                            .show(|cells, view| {
+                                                let data = match order {
+                                                    Some(order) if order.len() == len => {
+                                                        order[view] as usize
+                                                    }
+                                                    _ => view,
+                                                };
+                                                built = (built.0.min(view), built.1.max(view));
+                                                let Some(row) = source.row(data) else { return };
+                                                cells.text(row.id).mono();
+                                                cells.text(row.name());
+                                                cells.text(row.category());
+                                                cells.text(format_args!("{:.2}", row.price));
+                                                cells.text(grid::format_created(row.created_at()));
+                                            });
+                                        self.table_rect = Some(table.response().rect());
+                                        self.selected_seen = self.selected;
+                                        if built.0 != usize::MAX && self.home_restore.is_none() {
+                                            self.home_rows = Some(built.1);
+                                        }
+                                        if table.sort_changed() {
+                                            sort_clicked = true;
+                                        }
+                                        if let Some(view) = table.activated() {
+                                            // A double click opens the detail route; Enter opens a child window.
+                                            if ui.input().keys.contains(&cpui::Key::Enter) {
+                                                activated_row = Some(view);
+                                            } else {
+                                                detail_row = Some(view);
+                                            }
+                                        }
+                                        let selection = self.selected;
+                                        ui.context_menu(&table.response()).children(|ui| {
+                                            if ui.menu_item("Copy Name").clicked() {
+                                                row_action = selection
+                                                    .map(|view| (view, RowAction::CopyName));
+                                            }
+                                            if ui.menu_item("Copy as JSON").clicked() {
+                                                row_action = selection
+                                                    .map(|view| (view, RowAction::CopyJson));
+                                            }
+                                            if ui.menu_item("Delete Row").clicked() {
+                                                row_action =
+                                                    selection.map(|view| (view, RowAction::Delete));
                                             }
                                         });
                                     }
-                                });
-                            } else {
-                                let columns: Vec<TableColumn> = (0..grid::TITLES.len())
-                                    .map(|column| {
-                                        let base = TableColumn::new(grid::TITLES[column])
-                                            .sortable()
-                                            .resizable();
-                                        let base = match grid::WIDTHS.get(column) {
-                                            Some(width) => base.w(*width),
-                                            None => base.w_fill(),
-                                        };
-                                        // ID and Price are numbers: right-aligned.
-                                        if column == 0 || column == grid::PRICE_COLUMN {
-                                            base.align(Align::End)
-                                        } else {
-                                            base
-                                        }
-                                    })
-                                    .collect();
-                                // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
-                                // showed puts that row at the bottom edge, which restores the scroll position;
-                                // then the real selection returns (it is inside that view, so nothing moves).
-                                if let Some((frames, real)) = self.home_restore {
-                                    match (frames, self.home_saved) {
-                                        (0, _) | (_, None) => {
-                                            self.selected = real;
-                                            self.home_restore = None;
-                                        }
-                                        (frames, Some(saved)) => {
-                                            let last = self.source.len().saturating_sub(1);
-                                            self.selected = Some(saved.min(last));
-                                            self.home_restore = Some((frames - 1, real));
-                                            ui.request_repaint();
-                                        }
-                                    }
-                                }
-                                let (source, order) = (&self.source, self.order.as_deref());
-                                let len = source.len();
-                                let mut built = (usize::MAX, 0usize);
-                                let table = ui
-                                    .table(&columns, len)
-                                    .row_height(ROW_HEIGHT)
-                                    .h_fill()
-                                    .selected(&mut self.selected)
-                                    .sort(&mut self.sort)
-                                    .column_widths(&mut self.col_widths)
-                                    .show(|cells, view| {
-                                        let data = match order {
-                                            Some(order) if order.len() == len => {
-                                                order[view] as usize
+                                    // Status bar (28 px): counts, source and last operation on the left; a progress bar
+                                    // on the right only while work runs.
+                                    ui.separator();
+                                    ui.row()
+                                        .w_fill()
+                                        .h(STATUS_HEIGHT)
+                                        .px(16)
+                                        .gap(12)
+                                        .items_center()
+                                        .bg(theme.surface)
+                                        .children(|ui| {
+                                            ui.text(status.as_str()).muted().text_sm();
+                                            ui.spacer();
+                                            if let Some(fraction) = fraction {
+                                                ui.progress(fraction).w(120);
                                             }
-                                            _ => view,
-                                        };
-                                        built = (built.0.min(view), built.1.max(view));
-                                        let Some(row) = source.row(data) else { return };
-                                        cells.text(row.id).mono();
-                                        cells.text(row.name());
-                                        cells.text(row.category());
-                                        cells.text(format_args!("{:.2}", row.price));
-                                        cells.text(grid::format_created(row.created_at()));
-                                    });
-                                self.table_rect = Some(table.response().rect());
-                                self.selected_seen = self.selected;
-                                if built.0 != usize::MAX && self.home_restore.is_none() {
-                                    self.home_rows = Some(built.1);
+                                        });
                                 }
-                                if table.sort_changed() {
-                                    sort_clicked = true;
-                                }
-                                if let Some(view) = table.activated() {
-                                    // A double click opens the detail route; Enter opens a child window.
-                                    if ui.input().keys.contains(&cpui::Key::Enter) {
-                                        activated_row = Some(view);
-                                    } else {
-                                        detail_row = Some(view);
-                                    }
-                                }
-                                let selection = self.selected;
-                                ui.context_menu(&table.response()).children(|ui| {
-                                    if ui.menu_item("Copy Name").clicked() {
-                                        row_action =
-                                            selection.map(|view| (view, RowAction::CopyName));
-                                    }
-                                    if ui.menu_item("Copy as JSON").clicked() {
-                                        row_action =
-                                            selection.map(|view| (view, RowAction::CopyJson));
-                                    }
-                                    if ui.menu_item("Delete Row").clicked() {
-                                        row_action =
-                                            selection.map(|view| (view, RowAction::Delete));
-                                    }
-                                });
+                                Route::Data => self.data_ui(ui, &mut commands),
+                                Route::Files => self.files_ui(ui),
+                                Route::Editor => self.editor_ui(ui),
+                                Route::Settings => self.settings_ui(ui),
+                                Route::About => self.about_ui(ui, false),
+                                Route::Item(id) => self.item_ui(ui, id, &mut commands),
                             }
-                            // Status bar (28 px): counts, source and last operation on the left; a progress bar
-                            // on the right only while work runs.
-                            ui.separator();
-                            ui.row()
-                                .w_fill()
-                                .h(STATUS_HEIGHT)
-                                .px(16)
-                                .gap(12)
-                                .items_center()
-                                .bg(theme.surface)
-                                .children(|ui| {
-                                    ui.text(status.as_str()).muted().text_sm();
-                                    ui.spacer();
-                                    if let Some(fraction) = fraction {
-                                        ui.progress(fraction).w(120);
-                                    }
-                                });
-                        }
-                        Route::Data => self.data_ui(ui, &mut commands),
-                        Route::Files => self.files_ui(ui),
-                        Route::Editor => self.editor_ui(ui),
-                        Route::Settings => self.settings_ui(ui),
-                        Route::About => self.about_ui(ui, false),
-                        Route::Item(id) => self.item_ui(ui, id, &mut commands),
-                    }
-                });
+                        });
+                    });
             });
         });
+        // A drag on the divider sets the width; below the minimum it collapses the sidebar.
+        if (sidebar_drawn - sidebar_before).abs() > 0.5 {
+            if sidebar_drawn < SIDEBAR_MIN {
+                self.sidebar_restore = self.sidebar_width.max(SIDEBAR_MIN);
+                self.sidebar_width = sidebar_drawn.max(1.0);
+                self.sidebar_open = false;
+                self.nudge();
+            } else {
+                self.sidebar_width = sidebar_drawn.min(SIDEBAR_MAX);
+                self.sidebar_restore = self.sidebar_width;
+            }
+        }
         if let Some(leaf) = self.stress {
             layout_ui::stress(ui, crate::scenario::STRESS_NODES, leaf);
         }
@@ -2746,7 +2857,7 @@ impl Bench {
             layout_ui::demo(ui, &mut self.layout_rtl);
         } else if window == images_window() {
             self.images_seen = true;
-            images::show(ui, &mut self.images);
+            images::show(ui, &mut self.images, 0.0);
         } else if window == editor_window() {
             self.editor_seen = true;
             self.editor_window_ui(ui);
@@ -2820,6 +2931,12 @@ impl Bench {
         }
         self.ed.mark_visible(now);
         self.images.mark_visible(now);
+        if let Some(probe) = &mut self.sidebar_probe
+            && probe.visible.is_none()
+            && (self.sidebar_px - probe.from_px).abs() > 0.5
+        {
+            probe.visible = Some(now);
+        }
         if self.crash_visible.is_none() && std::mem::take(&mut self.crash_drawn) {
             self.crash_visible = Some(now);
         }

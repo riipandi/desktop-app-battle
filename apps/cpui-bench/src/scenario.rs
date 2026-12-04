@@ -74,6 +74,8 @@ const LATENCY_EVENTS: usize = 100;
 const LATENCY_PAUSE: Duration = Duration::from_millis(100);
 /// `layout-stress`: nodes in the tree.
 pub const STRESS_NODES: usize = 5_000;
+/// `sidebar-toggle`: toggles per run.
+const SIDEBAR_TOGGLES: usize = 10;
 /// `resize`: the window goes from `RESIZE_FROM` to `RESIZE_TO` and back in this many steps each way.
 const RESIZE_STEPS: usize = 60;
 const RESIZE_FROM: (f32, f32) = (800.0, 600.0);
@@ -1314,6 +1316,64 @@ impl Bench {
                          threads and kept as RGBA bitmaps; the grid is a virtual list of grid \
                          rows scrolled by scroll_to_row at rows_per_s; rss_after_bytes is read \
                          1 s after the last decode, before the scroll"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
+            // sidebar-toggle: ten toggles through the command the button, the menu and Ctrl+Cmd+S
+            // run, each timed to the first presented frame that shows the width changing, then
+            // waited out until the 200 ms animation has settled.
+            (Scenario::SidebarToggle, 0) if settled => {
+                self.begin_window();
+                let run = self.run();
+                run.index = 0;
+                run.goto(1);
+            }
+            (Scenario::SidebarToggle, 1) => {
+                // The command arrives as a menu item or the shortcut does: through the channel,
+                // handled in `update`, before the next frame is built.
+                self.sidebar_probe = None;
+                let _ = self.cmd_tx.send(Cmd::ToggleSidebar);
+                ui.waker().wake();
+                self.run().goto(2);
+            }
+            (Scenario::SidebarToggle, 2) => {
+                let Some((sent, visible)) = self
+                    .sidebar_probe
+                    .and_then(|probe| probe.visible.map(|at| (probe.sent, at)))
+                else {
+                    return;
+                };
+                let target = if self.sidebar_open {
+                    self.sidebar_width
+                } else {
+                    0.0
+                };
+                if (self.sidebar_px - target).abs() > 0.5 {
+                    return;
+                }
+                let run = self.run();
+                run.list
+                    .push(json!(ms(visible.saturating_duration_since(sent))));
+                run.index += 1;
+                if run.index < SIDEBAR_TOGGLES {
+                    run.goto(1);
+                } else {
+                    let values: Vec<f64> = run.list.iter().filter_map(Value::as_f64).collect();
+                    let mut extra = Map::new();
+                    extra.insert("toggles".into(), json!(SIDEBAR_TOGGLES));
+                    let reduce = crate::platform::reduce_motion();
+                    extra.insert("animation_ms".into(), json!(if reduce { 0 } else { 200 }));
+                    insert_percentiles(&mut extra, "toggle_to_visible_ms", &values, true);
+                    self.run().notes.push(
+                        "each toggle sends the command the View menu item and Ctrl+Cmd+S \
+                         send (the titlebar button pushes the same one); toggle_to_visible_ms runs from the command to the \
+                         first presented frame whose sidebar width differs from the width before; \
+                         the next toggle starts once the width has settled; the width animates \
+                         with Ui::animate_with over 200 ms (0 with Reduce Motion); frame fields \
+                         cover all ten animations"
                             .into(),
                     );
                     self.finish(Some(ui), extra);

@@ -31,6 +31,7 @@ pub enum Scenario {
     Resize,
     Images,
     PanicBg,
+    SidebarToggle,
 }
 
 impl Scenario {
@@ -60,6 +61,7 @@ impl Scenario {
             "resize" => Scenario::Resize,
             "images" => Scenario::Images,
             "panic-bg" => Scenario::PanicBg,
+            "sidebar-toggle" => Scenario::SidebarToggle,
             _ => return None,
         })
     }
@@ -90,6 +92,7 @@ impl Scenario {
             Scenario::Resize => "resize",
             Scenario::Images => "images",
             Scenario::PanicBg => "panic-bg",
+            Scenario::SidebarToggle => "sidebar-toggle",
         }
     }
 }
@@ -156,6 +159,11 @@ pub struct Config {
     pub editor_dir: Option<PathBuf>,
     /// Directory with the `thumb_*.png` files (default: `results/tmp/images`).
     pub images_dir: Option<PathBuf>,
+    /// Start with the routing sidebar collapsed (`--sidebar=collapsed`).
+    pub sidebar_collapsed: bool,
+    /// Take the reports of the panic hook (`crash.rs`). On for the app; the hook's queue is
+    /// process-wide, so unit tests keep it off unless they test it.
+    pub watch_panics: bool,
     pub http_base: String,
     pub update_url: Option<String>,
     /// Base64 minisign public key (the content of the `.pub` file, base64 encoded), as
@@ -189,6 +197,8 @@ impl Default for Config {
             theme_file: None,
             editor_dir: None,
             images_dir: None,
+            sidebar_collapsed: false,
+            watch_panics: false,
             http_base: DEFAULT_HTTP_BASE.to_string(),
             update_url: None,
             update_pubkey: None,
@@ -202,7 +212,10 @@ impl Default for Config {
 }
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
-    let mut config = Config::default();
+    let mut config = Config {
+        watch_panics: true,
+        ..Config::default()
+    };
     for arg in args {
         let (flag, value) = match arg.split_once('=') {
             Some((flag, value)) => (flag.to_string(), Some(value.to_string())),
@@ -217,6 +230,17 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--keymap" => config.keymap = Some(PathBuf::from(need(value)?)),
             "--editor-dir" => config.editor_dir = Some(PathBuf::from(need(value)?)),
             "--images-dir" => config.images_dir = Some(PathBuf::from(need(value)?)),
+            "--sidebar" => {
+                config.sidebar_collapsed = match need(value)?.as_str() {
+                    "collapsed" => true,
+                    "expanded" => false,
+                    other => {
+                        return Err(format!(
+                            "--sidebar must be collapsed or expanded, not {other}"
+                        ));
+                    }
+                }
+            }
             "--theme-file" => config.theme_file = Some(PathBuf::from(need(value)?)),
             "--route" => {
                 let path = need(value)?;
@@ -286,9 +310,11 @@ mod tests {
             "--no-embedded-fonts",
             "--update-url=http://x/latest.json",
             "--tray-only",
+            "--sidebar=collapsed",
         ]))
         .unwrap();
-        assert!(config.tray_only);
+        assert!(config.tray_only && config.sidebar_collapsed);
+        assert!(parse(args(&["--sidebar=sideways"])).is_err());
         assert_eq!(config.scenario, Some(Scenario::DbSearch));
         assert_eq!(config.db, Some(PathBuf::from("/tmp/x.db")));
         assert_eq!(config.duration, 2.5);
@@ -331,6 +357,7 @@ mod tests {
             "resize",
             "images",
             "panic-bg",
+            "sidebar-toggle",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }
