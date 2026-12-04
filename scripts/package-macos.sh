@@ -14,7 +14,7 @@ using the shared branding from AGENTS.md "Packaging stage":
 
   product name  Battle <Framework>      bundle id  dev.battle.<key>
   icon          assets/icon/AppIcon.icns
-  DMG           assets/dmg/background.png, app left, Applications right
+  DMG           assets/dmg/background.png (+ @2x as a HiDPI TIFF), app left, Applications right
 
 Output:
   <out>/<Product>.app                     the app bundle (ad-hoc signed)
@@ -26,6 +26,14 @@ Output:
 Every bundle registers the battle:// URL scheme (CFBundleURLTypes) and the .csv, .md and
 .json file types as Viewer (CFBundleDocumentTypes). The DMG volume icon is the app icon
 (cargo-packager passes it to create-dmg as --volicon).
+
+Custom DMG step: cargo-packager 0.11.8 (create-dmg) loses the background picture and the
+"not arranged" icon view in the volume's .DS_Store on macOS 27 (the icon positions survive, so
+the icons snap back to name order on a white window). After packaging, this script reopens the
+DMG read-write, sets the Finder view by AppleScript (background, icon size, positions), checks
+that the .DS_Store has the background, then recompresses (UDZO) and ad-hoc signs it again.
+It needs Finder automation permission for your terminal and takes about 20 s per app. The
+volume name must not be mounted already.
 
 Options:
   --skip-build       Use the existing release binary instead of running cargo build
@@ -75,6 +83,8 @@ require_tool cargo "Install the Rust toolchain with rustup."
 require_tool cargo-packager "Install it with: make prepare (or cargo install cargo-packager --locked)"
 require_tool codesign "codesign ships with the Xcode Command Line Tools."
 require_tool hdiutil
+require_tool tiffutil
+require_tool osascript
 
 [[ -n "$VERSION_OVERRIDE" ]] && ! [[ "$VERSION_OVERRIDE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
   die "--version must look like 0.2.0 (got '$VERSION_OVERRIDE')"
@@ -101,6 +111,92 @@ min_macos() {
     cpui) echo "13.0" ;; # cpui README platform table
     gpui) echo "12.0" ;; # Zed bundle metadata (osx_minimum_system_version)
   esac
+}
+
+detach_retry() {
+  local i
+  for i in 1 2 3 4 5; do
+    hdiutil detach "$1" >/dev/null 2>&1 && return 0
+    sleep "$i"
+  done
+  hdiutil detach -force "$1" >/dev/null 2>&1
+}
+
+# Re-apply the Finder view (background, icon positions) to a finished DMG. See "Custom DMG
+# step" in --help. Usage: fix_dmg_view <dmg> <product> <workdir>
+fix_dmg_view() {
+  local dmg="$1" product="$2" tmp="$3" rw="$3/rw.dmg" mnt dev attempt ok=0
+  local bg1="$ROOT/assets/dmg/background.png" bg2="$ROOT/assets/dmg/background@2x.png"
+  mnt="/Volumes/$product"
+  [[ ! -e "$mnt" ]] || {
+    warn "$mnt is already mounted; eject it and rerun"
+    return 1
+  }
+  rm -f "$rw"
+  hdiutil convert "$dmg" -format UDRW -o "$rw" >/dev/null 2>&1 || return 1
+  dev="$(hdiutil attach -readwrite -noverify -noautoopen -nobrowse "$rw" |
+    awk '/^\/dev\// {print $1; exit}')"
+  [[ -n "$dev" ]] || return 1
+  # Two PNGs in one TIFF: Finder picks the 2x image on Retina displays.
+  tiffutil -cathidpicheck "$bg1" "$bg2" -out "$tmp/background.tiff" >/dev/null 2>&1 || {
+    detach_retry "$dev"
+    return 1
+  }
+  rm -rf "$mnt/.background"
+  mkdir "$mnt/.background"
+  cp "$tmp/background.tiff" "$mnt/.background/background.tiff"
+  sleep 2 # Finder needs a moment to see a fresh volume (-1728 otherwise)
+  # The first pass on a fresh volume never saves the view in the .DS_Store; the second does
+  # (seen on macOS 27.2.1, same cause as the create-dmg failure), so expect one retry warning.
+  for attempt in 1 2 3; do
+    if osascript - "$product" <<'APPLESCRIPT' >/dev/null 2>"$tmp/osascript.log"; then
+on run argv
+  set vol to item 1 of argv
+  set appItem to vol & ".app"
+  tell application "Finder"
+    tell disk vol
+      open
+      tell container window
+        set current view to icon view
+        set toolbar visible to false
+        set statusbar visible to false
+        set bounds to {200, 120, 860, 520}
+      end tell
+      set opts to the icon view options of container window
+      set arrangement of opts to not arranged
+      set icon size of opts to 128
+      set text size of opts to 12
+      set background picture of opts to file ".background:background.tiff"
+      set position of item appItem to {165, 190}
+      set position of item "Applications" to {495, 190}
+      set extension hidden of item appItem to true
+      delay 1
+      close
+    end tell
+  end tell
+end run
+APPLESCRIPT
+      # Finder writes the .DS_Store some seconds after the window closes
+      for _ in 1 2 3 4 5; do
+        sleep 1
+        grep -q backgroundImageAlias "$mnt/.DS_Store" 2>/dev/null && ok=1 && break
+      done
+      [[ $ok -eq 1 ]] && break
+    fi
+    warn "$product: Finder view not saved (attempt $attempt), retrying"
+    sleep 2
+  done
+  osascript -e "tell application \"Finder\" to if exists window \"$product\" then close window \"$product\"" >/dev/null 2>&1 || true
+  rm -rf "$mnt/.fseventsd"
+  detach_retry "$dev"
+  [[ $ok -eq 1 ]] || {
+    cat "$tmp/osascript.log" >&2
+    return 1
+  }
+  rm -f "$dmg"
+  hdiutil convert "$rw" -format UDZO -imagekey zlib-level=9 -o "$dmg" >/dev/null 2>&1 || return 1
+  rm -f "$rw"
+  codesign --force --sign - "$dmg" >/dev/null 2>&1
 }
 
 FAILED=()
@@ -180,7 +276,6 @@ for key in "${KEYS[@]}"; do
     FAILED+=("$key")
     continue
   fi
-  elapsed=$(($(now_ms) - start))
 
   app_src="$(find "$out" -maxdepth 2 -name "$product.app" -type d | head -n1)"
   dmg_src="$(find "$out" -maxdepth 2 -name '*.dmg' -type f | head -n1)"
@@ -196,6 +291,15 @@ for key in "${KEYS[@]}"; do
     dmg_name="$(basename "$dmg_src")"
     mv -f "$dmg_src" "$DIST/$dmg_name"
   fi
+  if [[ $APP_ONLY -eq 0 ]]; then
+    info "$key: setting the DMG Finder view"
+    fix_dmg_view "$DIST/$dmg_name" "$product" "$out" || {
+      warn "$key: DMG Finder view step failed"
+      FAILED+=("$key")
+      continue
+    }
+  fi
+  elapsed=$(($(now_ms) - start))
   # cargo-packager writes <Product>.app.tar.gz and .sig next to the .app when a key is set.
   updater_artifact=""
   if [[ -n "${CARGO_PACKAGER_SIGN_PRIVATE_KEY:-}" ]]; then
