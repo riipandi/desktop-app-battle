@@ -344,7 +344,38 @@ while size < TARGET:
 write_bytes("doc.md", ("\n".join(doc) + "\n").encode("utf-8"))
 PY
 
-FILES=(data.csv data-bom.csv data-invalid.csv doc.md doc-img-1.png doc-img-2.png doc-img-3.png)
+# term-10mb.txt: 10 MiB of terminal output for the embedded-terminal flood test. Lines mix plain
+# text, 16/256/true-color SGR sequences, bold/underline attributes, and wide (CJK) characters.
+python3 -I - "$OUT/term-10mb.txt" <<'PY'
+import sys
+
+target = 10 * 1024 * 1024
+words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]
+parts, size, n = [], 0, 0
+while size < target:
+    w = words[n % len(words)]
+    kind = n % 6
+    if kind == 0:
+        line = f"{n:08d} plain {w} " + "x" * (n % 60)
+    elif kind == 1:
+        line = f"\x1b[3{n % 8}m{n:08d} color16 {w}\x1b[0m"
+    elif kind == 2:
+        line = f"\x1b[38;5;{n % 256}m{n:08d} color256 {w}\x1b[0m"
+    elif kind == 3:
+        r, g, b = (n * 37) % 256, (n * 91) % 256, (n * 53) % 256
+        line = f"\x1b[38;2;{r};{g};{b}m{n:08d} truecolor {w}\x1b[0m"
+    elif kind == 4:
+        line = f"\x1b[1m{n:08d} bold\x1b[0m \x1b[4munderline {w}\x1b[0m"
+    else:
+        line = f"{n:08d} wide 終端 テスト {w}"
+    parts.append(line)
+    size += len(line.encode("utf-8")) + 1
+    n += 1
+with open(sys.argv[1], "wb") as f:
+    f.write(("\n".join(parts) + "\n").encode("utf-8"))
+PY
+
+FILES=(data.csv data-bom.csv data-invalid.csv doc.md doc-img-1.png doc-img-2.png doc-img-3.png term-10mb.txt)
 for f in "${FILES[@]}"; do
   [[ -s "$OUT/$f" ]] || die "missing or empty output $OUT/$f"
   if command -v shasum >/dev/null 2>&1; then
