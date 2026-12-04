@@ -340,6 +340,19 @@ mod mac {
         }
     }
 
+    /// The system setting "Reduce motion" (macOS Accessibility > Display).
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn reduce_motion() -> bool {
+        let Some(workspace) = AnyClass::get(c"NSWorkspace") else {
+            return false;
+        };
+        // SAFETY: plain getters on the shared workspace.
+        unsafe {
+            let shared: *mut AnyObject = msg_send![workspace, sharedWorkspace];
+            msg_send![shared, accessibilityDisplayShouldReduceMotion]
+        }
+    }
+
     pub fn show_about_panel() {
         let Some(application) = AnyClass::get(c"NSApplication") else {
             return;
@@ -560,6 +573,18 @@ pub fn increase_contrast() -> bool {
     #[cfg(all(target_os = "macos", not(test)))]
     {
         mac::increase_contrast()
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        false
+    }
+}
+
+/// The system setting "Reduce motion": animations should be instant.
+pub fn reduce_motion() -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac::reduce_motion()
     }
     #[cfg(any(not(target_os = "macos"), test))]
     {

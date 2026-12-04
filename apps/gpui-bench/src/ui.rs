@@ -289,6 +289,7 @@ pub struct MainView {
     pub(crate) settings_page: Option<Entity<crate::routes::SettingsView>>,
     pub(crate) item: Option<ItemPage>,
     pub(crate) item_task: Option<Task<()>>,
+    pub(crate) sidebar: crate::sidebar::Sidebar,
     pub(crate) import_task: Option<Task<()>>,
     /// A dialog is open (confirm, save or open panel): another one must not start.
     pub(crate) dialog_task: Option<Task<()>>,
@@ -380,6 +381,7 @@ impl MainView {
             settings_page: None,
             item: None,
             item_task: None,
+            sidebar: crate::sidebar::Sidebar::new(cx.global::<UiState>().sidebar_collapsed),
             import_task: None,
             dialog_task: None,
             drag_from: None,
@@ -1040,7 +1042,7 @@ impl Render for MainView {
 }
 
 impl MainView {
-    fn render_titlebar(&self, theme: Theme, zoom: f32) -> AnyElement {
+    fn render_titlebar(&self, theme: Theme, zoom: f32, cx: &mut Context<Self>) -> AnyElement {
         let custom = !self.endpoints.native_titlebar;
         let left_space = if custom {
             layout::TRAFFIC_LIGHT_SPACE
@@ -1074,6 +1076,7 @@ impl MainView {
             .gap(px(layout::GAP))
             .border_b_1()
             .border_color(theme.border)
+            .child(self.render_sidebar_toggle(theme, cx))
             .child(if custom {
                 titlebar_drag(title).into_any_element()
             } else {
@@ -1458,15 +1461,15 @@ impl MainView {
             .into_any_element()
     }
 
-    fn render_main(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let zoom = cx.global::<UiState>().zoom();
         let writing = cx.global::<UiState>().writing;
         let fonts = cx.global::<Fonts>().clone();
         let query = self.search.read(cx).content().trim().to_string();
 
-        let titlebar = self.render_titlebar(theme, zoom);
-        let sidebar = self.render_sidebar(theme, cx);
+        let titlebar = self.render_titlebar(theme, zoom, cx);
+        let sidebar = self.render_sidebar(theme, window, cx);
         let content = match (&self.stress, &self.images) {
             (Some(stress), _) => stress.render(theme),
             (None, Some(images)) => images.clone().into_any_element(),
@@ -1490,6 +1493,7 @@ impl MainView {
             )
             .on_mouse_move(
                 cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                    this.drag_sidebar(event, cx);
                     if this.drag_resize(event, zoom) {
                         cx.notify();
                     }
@@ -1501,6 +1505,7 @@ impl MainView {
                 cx.listener(|this, _, _, _| {
                     this.resizing = None;
                     this.drag_from = None;
+                    this.end_sidebar_drag();
                 }),
             )
             .flex()
@@ -1516,7 +1521,7 @@ impl MainView {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar)
+                    .children(sidebar)
                     .child(content),
             )
             .children(context_menu)

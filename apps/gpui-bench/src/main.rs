@@ -21,6 +21,7 @@ mod platform;
 mod router;
 mod routes;
 mod scenario;
+mod sidebar;
 mod text_input;
 mod theme;
 mod theme_file;
@@ -47,9 +48,9 @@ use crate::ui::{Endpoints, MainView, Shared, frame_presented, open_main_window};
 
 const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
-[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim|routes|panic-bg|images>] \
+[--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|tray-anim|routes|panic-bg|images|sidebar-toggle>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
-[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--fixtures=<dir>] [--keymap=<file.json>] [--state=<editor|layout|images|main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
+[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--sidebar=collapsed|expanded] [--fixtures=<dir>] [--keymap=<file.json>] [--state=<editor|layout|images|main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClientKind {
@@ -71,6 +72,7 @@ struct Cli {
     tray_only: bool,
     keymap: Option<PathBuf>,
     route: Route,
+    sidebar_collapsed: bool,
     fixtures: Option<PathBuf>,
     state: Option<String>,
     theme: Option<ThemeChoice>,
@@ -92,6 +94,7 @@ fn parse_cli() -> Result<Cli, String> {
         tray_only: false,
         keymap: None,
         route: Route::Home,
+        sidebar_collapsed: false,
         fixtures: None,
         state: None,
         theme: None,
@@ -125,6 +128,8 @@ fn parse_cli() -> Result<Cli, String> {
             Some(("--update-pubkey", key)) => cli.update_pubkey = Some(key.to_string()),
             Some(("--keymap", path)) => cli.keymap = Some(PathBuf::from(path)),
             Some(("--fixtures", dir)) => cli.fixtures = Some(PathBuf::from(dir)),
+            Some(("--sidebar", "collapsed")) => cli.sidebar_collapsed = true,
+            Some(("--sidebar", "expanded")) => cli.sidebar_collapsed = false,
             Some(("--route", path)) => {
                 cli.route = Route::parse(path).ok_or_else(|| format!("unknown route '{path}'"))?
             }
@@ -211,6 +216,7 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
         theme: cli.theme.unwrap_or_default(),
         file_theme,
         hide_from_dock: cli.tray_only,
+        sidebar_collapsed: cli.sidebar_collapsed,
         ..Default::default()
     });
     if cli.tray_only {

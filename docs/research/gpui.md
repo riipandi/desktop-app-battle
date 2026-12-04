@@ -979,6 +979,35 @@ Verdict: **no router in GPUI 0.2.2; hand-built (`router.rs` 140 lines with tests
   33 ms, warm p50 31.4 ms, p95 33.2 ms, RSS 110.6 MB to 115.9 MB over 700 navigations. These are
   not benchmark results.
 
+## Collapsible sidebar
+
+Verdict: **works; the animation, the tooltip and the Reduce Motion check are hand-built or need
+`objc2` (KI-092)**. Verified by 4 tests (2 unit, 2 headless UI), light and dark screenshots of the
+open and collapsed states, and the `sidebar-toggle` scenario (schema check passes). Dragging the
+divider and the animation were not watched by eye.
+
+- Behavior (`sidebar.rs`): a toggle button in the titlebar right of the traffic lights (a sidebar
+  glyph drawn with two boxes; tooltip `Hide Sidebar` or `Show Sidebar`), View > `Hide Sidebar` /
+  `Show Sidebar` as the first item (the label follows the state because the menu is rebuilt),
+  Ctrl+Cmd+S (`ctrl-alt-s` outside macOS), and a 6 px divider on the sidebar's right edge. Dragging
+  it resizes between 120 and 320 px; below 120 px it collapses. Collapsed width is 0 and the
+  content fills the window. `--sidebar=collapsed` starts collapsed.
+- State: `UiState::sidebar_collapsed` (also what the menu reads) and the width in `MainView`, so
+  route changes and child windows do not touch it; the selected route is the router's, not the
+  sidebar's. Test: `ui_sidebar_collapses_and_expands_and_keeps_its_state`. The toggle button is a
+  tab stop, so Tab now visits 17 controls (the toggle comes first in order).
+- Animation: 200 ms ease-out (cubic) on the outer box width, computed in `render` from the start
+  time, with `Window::request_animation_frame` while it runs. The entries keep their full width
+  inside the clipped box, so they do not reflow. With macOS Reduce Motion on
+  (`NSWorkspace.accessibilityDisplayShouldReduceMotion`, read at each toggle) the width jumps. Not
+  exercised with the setting on.
+- `sidebar-toggle`: 10 toggles (collapse, expand, ...), each waits for the previous animation to
+  end. Single run on a busy machine at 60 Hz (not a benchmark result): toggle to the first
+  presented frame 26.5 ms (p50 and max), 239 frames over the run, frame p50 16.67 ms, p99 18.64 ms,
+  0 dropped.
+- Hand-built: the tooltip view (0.2.2 has `.tooltip(...)` that takes a view but no tooltip view),
+  the glyph, the tween, and the divider drag.
+
 ## Theme support
 
 Verdict: **no theme system in GPUI 0.2.2; a token struct, a choice enum and a file watcher were
@@ -1156,8 +1185,8 @@ elements, `Element::a11y_role`, a macOS adapter (`accesskit_macos` in `gpui_maco
   Shift+Tab, the list keys and a 2 px focus ring, and the increased-contrast setting (read through
   `objc2` for the High Contrast theme, KI-060).
 - Test: `ui_tab_visits_every_control_once_and_shift_tab_goes_back` (headless): from the search box
-  Tab visits 16 controls once each (search box, six toolbar buttons, two empty-state buttons, the
-  list, six sidebar entries) and wraps; Shift+Tab retraces the order.
+  Tab visits 17 controls once each (toggle, search box, six toolbar buttons, two empty-state
+  buttons, the list, six sidebar entries) and wraps; Shift+Tab retraces the order.
 - What is possible on 0.2.2 and was not tried: add `accessibilityChildren` and the NSAccessibility
   protocol to the content view with `objc2` (`class_addMethod` on the view, `NSAccessibilityElement`
   per control, frames from the layout). The app would have to describe every control, its frame in
@@ -1339,6 +1368,7 @@ stopwatch was used.
 | Clipboard, drag and drop                                               | Wrote `add_method` with a typed `fn` pointer for the drag source: `implementation of `MethodImplementation` is not general enough`; `fn(_, _, _, _) -> _` casts fixed it. `ExternalPaths` cannot be constructed, so no test can drop a file.                                                                                             | Real drag with a Swift `CGEvent` tool instead. About 2 hours.                                                                                                                                                        |
 | Dialogs                                                                | A task stored in `dialog_task` cancelled itself when its own update set the field to `None`; the export never wrote its file and no error appeared. The test platform panics on `prompt_for_paths` (`not implemented`).                                                                                                                  | Cleared at the end of the task; the open panel test is ignored. About 1 hour.                                                                                                                                        |
 | Notifications                                                          | No GPUI API. `notify-rust` on an unbundled binary: `Choose Application: Where is use_default?` appeared as a system panel (found only by taking a screenshot after the first run); then no banner at all.                                                                                                                                | `set_application` with a fixed id; the banner stays unverified. About 1 hour.                                                                                                                                        |
+| Collapsible sidebar                                                    | No tooltip view, animation helper or Reduce Motion API; `.child(Option<AnyElement>)` does not compile (`Option<AnyElement>: IntoElement` is not satisfied; `.children` takes it); the new tab stop broke the Tab-order test count.                                                                                                       | Hand-built tooltip and tween; `objc2` for Reduce Motion. About 1.5 hours.                                                                                                                                            |
 
 Scores and proxies (to be finalized with the other apps):
 

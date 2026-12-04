@@ -38,6 +38,8 @@ const LATENCY_EVENTS: usize = 100;
 const RESIZE_FROM: (f32, f32) = (800.0, 600.0);
 const RESIZE_TO: (f32, f32) = (1600.0, 1000.0);
 const RESIZE_STEPS: usize = 60;
+/// Collapses and expands in `sidebar-toggle`.
+const SIDEBAR_TOGGLES: usize = 10;
 /// Theme changes in `theme-switch`.
 const THEME_SWITCHES: usize = 20;
 /// Text typed one character at a time by `db-search`.
@@ -69,6 +71,7 @@ pub enum Scenario {
     Resize,
     PanicBg,
     Images,
+    SidebarToggle,
 }
 
 impl Scenario {
@@ -98,6 +101,7 @@ impl Scenario {
             "resize" => Self::Resize,
             "panic-bg" => Self::PanicBg,
             "images" => Self::Images,
+            "sidebar-toggle" => Self::SidebarToggle,
             _ => return None,
         })
     }
@@ -128,6 +132,7 @@ impl Scenario {
             Self::Resize => "resize",
             Self::PanicBg => "panic-bg",
             Self::Images => "images",
+            Self::SidebarToggle => "sidebar-toggle",
         }
     }
 
@@ -1015,6 +1020,40 @@ pub async fn run(
                 "a worker thread panics; a panic hook reports it to the UI, which shows an error \
                  banner; error_visible_ms runs from the spawn of the thread to the presented frame \
                  with the banner (two next-frame callbacks, so up to one refresh interval late)"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::SidebarToggle => {
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            // Reduce Motion makes the change instant: report what the app really did.
+            let animation_ms = if platform::reduce_motion() {
+                0.0
+            } else {
+                crate::sidebar::ANIMATION_MS
+            };
+            let mut visible = Vec::new();
+            for _ in 0..SIDEBAR_TOGGLES {
+                let (start, presented) = this.update_in(cx, |view, window, cx| {
+                    let start = Instant::now();
+                    view.toggle_sidebar(cx);
+                    (start, crate::ui::frame_presented(window))
+                })?;
+                visible.push(elapsed_ms(
+                    start,
+                    presented.recv().await.context("no frame")?,
+                ));
+                // Let the animation end before the next toggle.
+                sleep(cx, animation_ms / 1000.0 + 0.15).await;
+            }
+            extra.insert("toggles".into(), json!(SIDEBAR_TOGGLES));
+            extra.insert("animation_ms".into(), json!(animation_ms));
+            extra.extend(percentiles("toggle_to_visible_ms", &visible, true));
+            notes.push(
+                "the first toggle collapses, the next expands, and so on (the last one expands); \
+                 toggle_to_visible_ms runs from the call to the first presented frame, which shows \
+                 the first step of the width animation; the animation redraws every frame \
+                 (request_animation_frame), and each toggle waits for the previous animation to end"
                     .into(),
             );
             probe.end(&this, cx)?

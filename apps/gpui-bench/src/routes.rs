@@ -117,49 +117,6 @@ impl MainView {
         }));
     }
 
-    pub(crate) fn render_sidebar(&self, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let current = self.router.current().section();
-        div()
-            .id("sidebar")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(SIDEBAR_WIDTH))
-            .h_full()
-            .p(px(theme.spacing_sm))
-            .gap(px(2.0))
-            .bg(theme.surface)
-            .border_r_1()
-            .border_color(theme.border)
-            .children(Route::SIDEBAR.into_iter().enumerate().map(|(ix, route)| {
-                let selected = route == current;
-                div()
-                    .id(("nav", ix))
-                    .tab_index(30 + ix as isize)
-                    .border_2()
-                    .border_color(theme.surface)
-                    .focus(move |style| style.border_color(theme.accent))
-                    .h(px(30.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .px(px(theme.spacing_sm))
-                    .rounded(px(theme.radius_md))
-                    .cursor_pointer()
-                    .when(selected, |item| {
-                        item.bg(theme.selection).font_weight(FontWeight::MEDIUM)
-                    })
-                    .when(!selected, |item| {
-                        item.hover(move |style| style.bg(theme.surface_alt))
-                    })
-                    .child(route.title())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.navigate(route, window, cx);
-                    }))
-            }))
-            .into_any_element()
-    }
-
     pub(crate) fn render_route(
         &mut self,
         theme: Theme,

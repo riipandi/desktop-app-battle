@@ -899,7 +899,7 @@ fn ui_search_box_accepts_composition_arabic_and_emoji_sequences(cx: &mut TestApp
     );
 }
 
-/// Keyboard-only use: Tab visits every control once, in `tab_index` order (search box, the
+/// Keyboard-only use: Tab visits every control once, in `tab_index` order (sidebar toggle, search box, the
 /// six toolbar buttons, the two empty-state buttons, the list, the six sidebar entries), then
 /// wraps; Shift+Tab walks the same way back. (The test calls `focus_next` and `focus_prev`, which
 /// the Tab bindings call: the headless app has no active window for the global handler.)
@@ -919,7 +919,7 @@ fn ui_tab_visits_every_control_once_and_shift_tab_goes_back(cx: &mut TestAppCont
         }
         forward.push(next);
     }
-    assert_eq!(forward.len(), 1 + 6 + 2 + 1 + 6);
+    assert_eq!(forward.len(), 1 + 1 + 6 + 2 + 1 + 6);
     for (index, handle) in forward.iter().enumerate() {
         assert!(
             forward[..index].iter().all(|seen| seen != handle),
@@ -1186,5 +1186,99 @@ fn ui_finished_insert_sends_a_notification(cx: &mut TestAppContext) {
     assert_eq!(
         (calls[0].0, calls[0].2),
         (db::INSERT_ROWS, 50 + db::INSERT_ROWS as i64)
+    );
+}
+
+/// The sidebar width on screen after any animation has ended.
+fn sidebar_width(main: WindowHandle<MainView>, visual: &mut VisualTestContext) -> f32 {
+    std::thread::sleep(std::time::Duration::from_millis(260));
+    main.update(visual, |view, _, _| {
+        view.sidebar.current(std::time::Instant::now())
+    })
+    .expect("read")
+}
+
+fn view_menu_first_label(state: &UiState) -> String {
+    let view = actions::menus(state)
+        .into_iter()
+        .find(|menu| menu.name == "View")
+        .expect("View menu");
+    match &view.items[0] {
+        gpui::MenuItem::Action { name, .. } => name.to_string(),
+        _ => panic!("the first View item is an action"),
+    }
+}
+
+/// Collapse and expand: the width goes to 0 and back, the route stays, the View menu label
+/// follows, and the state survives a route change and a child window.
+#[gpui::test]
+fn ui_sidebar_collapses_and_expands_and_keeps_its_state(cx: &mut TestAppContext) {
+    use crate::router::Route;
+    let (main, visual) = open_main(cx, None);
+    assert_eq!(sidebar_width(main, visual), 200.0);
+    let label = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| view_menu_first_label(cx.global::<UiState>()))
+    };
+    assert_eq!(label(visual), "Hide Sidebar");
+    main.update(visual, |view, window, cx| {
+        view.navigate(Route::Settings, window, cx);
+        view.toggle_sidebar(cx);
+    })
+    .expect("collapse");
+    assert_eq!(sidebar_width(main, visual), 0.0);
+    assert_eq!(label(visual), "Show Sidebar");
+    // Route changes and a child window leave it collapsed; the route is still Settings.
+    main.update(visual, |view, window, cx| {
+        view.navigate(Route::Data, window, cx);
+        view.open_child(cx);
+    })
+    .expect("navigate");
+    visual.run_until_parked();
+    assert_eq!(sidebar_width(main, visual), 0.0);
+    assert_eq!(
+        main.read_with(visual, |view, _| view.route())
+            .expect("read"),
+        Route::Data
+    );
+    main.update(visual, |view, _, cx| view.toggle_sidebar(cx))
+        .expect("expand");
+    assert_eq!(sidebar_width(main, visual), 200.0);
+    assert_eq!(label(visual), "Hide Sidebar");
+    assert_eq!(
+        main.read_with(visual, |view, _| view.route())
+            .expect("read"),
+        Route::Data,
+        "the selected route stays selected"
+    );
+}
+
+/// The divider resizes the sidebar; dragging it below 120 px collapses it.
+#[gpui::test]
+fn ui_dragging_the_sidebar_divider_resizes_and_then_collapses(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    let divider = |dx: f32| point(px(layout::SIDEBAR - 3.0 + dx), px(300.0));
+    visual.simulate_mouse_down(divider(0.0), gpui::MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(
+        divider(50.0),
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    visual.simulate_mouse_up(divider(50.0), gpui::MouseButton::Left, Modifiers::none());
+    assert_eq!(sidebar_width(main, visual), 250.0);
+    // A new press: 250 - 140 = 110 px is below the minimum.
+    visual.simulate_mouse_down(
+        point(px(247.0), px(300.0)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    visual.simulate_mouse_move(
+        point(px(107.0), px(300.0)),
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    assert_eq!(sidebar_width(main, visual), 0.0);
+    assert!(
+        visual.update(|_, cx| cx.global::<UiState>().sidebar_collapsed),
+        "the menu state says collapsed"
     );
 }

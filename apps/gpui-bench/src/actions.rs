@@ -72,6 +72,7 @@ actions!(
         ShowImages,
         ImportFile,
         ExportFile,
+        ToggleSidebar,
     ]
 );
 
@@ -87,6 +88,8 @@ pub struct UiState {
     /// System setting "Increase contrast".
     pub increase_contrast: bool,
     pub zoom_steps: i32,
+    /// The routing sidebar is hidden (View > Hide Sidebar, `--sidebar=collapsed`).
+    pub sidebar_collapsed: bool,
     /// Last actions, newest first (File > Recent).
     pub recent: Vec<String>,
     pub writing: bool,
@@ -145,6 +148,7 @@ fn table() -> Vec<Entry> {
         entry!("show_fonts", "", None, ShowFonts),
         entry!("show_layout", "", None, ShowLayout),
         entry!("show_images", "", None, ShowImages),
+        entry!("toggle_sidebar", "ctrl-cmd-s", None, ToggleSidebar),
         entry!("import", "", None, ImportFile),
         entry!("export", "", None, ExportFile),
         entry!("theme_system", "", None, ThemeSystem),
@@ -186,6 +190,8 @@ fn platform_keys(keys: &str) -> String {
         keys.to_string()
     } else if keys == "ctrl-cmd-f" {
         "f11".to_string()
+    } else if keys == "ctrl-cmd-s" {
+        "ctrl-alt-s".to_string()
     } else {
         keys.replace("cmd", "ctrl")
     }
@@ -334,6 +340,15 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         Menu {
             name: "View".into(),
             items: vec![
+                menu_item(
+                    if state.sidebar_collapsed {
+                        "Show Sidebar"
+                    } else {
+                        "Hide Sidebar"
+                    },
+                    ToggleSidebar,
+                ),
+                MenuItem::separator(),
                 MenuItem::submenu(Menu {
                     name: "Theme".into(),
                     items: theme_items,
@@ -472,6 +487,9 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     });
     cx.on_action(move |_: &ShowLayout, cx| {
         on_main(cx, main, |view, _, cx| view.open_layout_window(cx));
+    });
+    cx.on_action(move |_: &ToggleSidebar, cx| {
+        on_main(cx, main, |view, _, cx| view.toggle_sidebar(cx));
     });
     cx.on_action(move |_: &ImportFile, cx| {
         on_main(cx, main, |view, window, cx| view.choose_import(window, cx));
