@@ -173,6 +173,44 @@ Verdict: **no**, not built in.
   - Dynamic icon and menu update are `tray-icon` APIs (`set_icon`, `set_menu`). I did not verify
     their names, since the docs page did not list them. Check docs.rs for `TrayIcon`.
 
+### Tray-only mode (hidden from Dock and the app switcher)
+
+Built in `apps/cpui-bench` (macOS), checked on the running app with System Events and `lsappinfo`.
+
+- **API**: cpui has none. The app calls `[NSApp setActivationPolicy:]` through `objc2`
+  (`platform::set_dock_hidden`): 0 (Regular) and 1 (Accessory). `LSUIElement` in a bundle would do
+  the same at launch (`app.rs:994` mentions it), but `cpui::run` always starts Regular, so
+  `--tray-only` switches in the first `update`. The Dock icon can therefore flash for a moment at
+  start. About 30 lines of platform code.
+- **Entry points**: the "Hide from Dock" check item in the tray menu and in the View menu (both
+  `CheckMenuItem`s, kept in step through `MenuState` and `Tray::set_dock_hidden`), and
+  `--tray-only` (also `--state=tray-only`). The window is still shown at start; tray-only here
+  means "no Dock icon", not "no window".
+- **What kept working** in Accessory mode (one running process, switched with the View item and
+  the tray item): the open windows (count stayed 2 and 1), the tray icon and its menu, Hide and
+  Show from the tray (0 windows, then 1; the app stays alive), window creation, and menu key
+  equivalents (Cmd+M minimized the main window). The global hotkey stays registered across the
+  switch by construction (the manager is untouched), but it could not be pressed: another process
+  held Ctrl+Opt+Cmd+B during testing ("HotKey already registered"). `lsappinfo` reports
+  `type="UIElement"` in Accessory mode and `type="Foreground"` in Regular mode; the View item's
+  check mark follows the tray item in both directions.
+- **What changes in Accessory mode**:
+  - No Dock icon and no Cmd+Tab entry.
+  - The menu bar is **not** the app's. With the app frontmost (`lsappinfo front` returned its ASN)
+    the bar still showed the previous regular app's menus. The menus still exist in the
+    accessibility tree and their key equivalents work, so the app is usable from the keyboard,
+    but the user cannot open its menus with the mouse; the tray menu is the only visible menu.
+  - System Events cannot make an accessory app frontmost (`set frontmost to true` has no effect),
+    and `first process whose frontmost is true` finds nothing while it is active.
+  - Opening a window from the tray or the hotkey needs `activateIgnoringOtherApps:` to take focus;
+    `show_main` and `apply_dock_policy` call it.
+- **Bug found on the way**: "Show" (tray, hotkey, Dock click) quit the app. `update_core` decided
+  `should_quit` from the window list taken before the update, so after Hide the list had no main
+  window and the Show it had just handled looked like a closed main window. The decision now
+  counts the windows the update itself opened or closed. Covered by
+  `show_from_the_tray_reopens_main_without_quitting`; this was never exercised before because
+  tray clicks had not been tried.
+
 ## Packaging & distribution
 
 Verdict: **external tool, documented, no first-party bundler**.
