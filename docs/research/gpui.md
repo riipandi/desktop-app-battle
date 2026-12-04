@@ -1568,21 +1568,28 @@ of it. Not verified: Reduce Motion switched on in System Settings while the app 
 
 ## Next steps
 
-Batch B is done for gpui 0.2.2: images, accessibility (a recorded gap), IME and i18n, clipboard and
-drag and drop, dialogs, notifications and the collapsible sidebar are built, tested and in the
-ledger. What is left from it needs a person or a bundle:
+Batch C is built for gpui 0.2.2 (items 9 to 13, 16, 18, 19, scrollbars, and the part of the motion
+spec GPUI can do). What is left needs a person, a bundle, or a newer GPUI:
 
-- Check by hand: VoiceOver (nothing to read, KI-053) and a real input source in the search box and
-  the editor (KI-072); the notification banner and its `Show` button (KI-089); the open panel and
-  the folder picker (headless tests cannot open them, KI-082); a real image pasted in the editor;
-  Reduce Motion on with the sidebar.
-- At the packaging stage: the notification permission flow (`notify-rust` feature
-  `preview-macos-un`, needs a bundle) and the sender identity from a bundle.
-- Batch C (items 9 to 13, 16, 18 and 19: single instance and deep links, Dock and autostart,
-  Keychain, animation, web view, Files, Charts, Terminal) is not started. Resume points: the
-  background-work pattern in `ops.rs` and `images.rs`, the window opening code in `ui.rs`, and
-  `transfer.rs` for file input; `scripts/file-fixtures.sh` and the seed tables `metrics` and
-  `points` are the fixtures.
+- By hand: the Dock badge and Dock menu on screen, Reduce Motion switched on while the app runs
+  (child windows and the sidebar), the "Show scroll bars" system setting switched while the app
+  runs, the Open File panel, a real Finder drop on the window, IME input in the terminal (not
+  built, KI-108), the terminal in a real shell session (`vim`, `less`, mouse reporting), and the
+  web view with the keyboard and the menu bar.
+- At the packaging stage: the `battle://` URL scheme (`Application::register_url_scheme` and the
+  bundle's `Info.plist`), links from Finder and Safari, the login item at a real login, the
+  notification permission flow.
+- Motion rows not built (KI-118): button press scale, hover and focus fades, sort arrow rotation,
+  sidebar selection slide, tooltip delay, banner slide, progress easing, spinner, rows fading in.
+  The first three need element transforms or state-change transitions that 0.2.2 does not have.
+- Findings worth a second look in the full benchmark: `chart-stream` raises RSS by 1.5 GB within a
+  second of stroking 40,000 points a frame (KI-105), the `paint_layer` fix for 100,000 quads, and
+  the terminal's one dropped frame at a resize.
+- Duplicate number: KI-101 is used by this app's scrollbar entry (Framework gaps) and by a rune
+  entry (Not yet verified); the main session should renumber one.
+
+Earlier batches' open checks (VoiceOver and a real input source, the notification banner, the open
+and folder panels, a real trackpad swipe) are in `KNOWN_ISSUES.md` "Not yet verified".
 
 ## Hot reload
 
