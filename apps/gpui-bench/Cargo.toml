@@ -10,7 +10,7 @@ name = "gpui-bench"
 path = "src/main.rs"
 
 [dependencies]
-gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+gpui = "=0.2.2"
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 tray-icon = "=0.28.0"
 async-channel = "=2.5.0"
@@ -42,7 +42,7 @@ version = "=0.7.10"
 optional = true
 
 [dev-dependencies]
-gpui = { version = "=0.2.2", features = ["runtime_shaders", "test-support"] }
+gpui = { version = "=0.2.2", features = ["test-support"] }
 
 [profile.release]
 opt-level = 3

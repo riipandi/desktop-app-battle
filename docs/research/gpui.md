@@ -29,7 +29,7 @@ the only recent release; no newer GPUI exists on crates.io). The earlier plan to
 was written against the 0.2.2 source in `~/.cargo/registry/src/*/gpui-0.2.2`. Where main and 0.2.2
 differ, the section says so.
 
-- Dependency: `gpui = { version = "=0.2.2", features = ["runtime_shaders"] }`; entry point
+- Dependency: `gpui = "=0.2.2"` (no `runtime_shaders`, see below); entry point
   `gpui::Application::new().run(|cx: &mut App| ...)` (`gpui-0.2.2/src/app.rs:132,174`).
 - Switch to 0.2.2 cost: a stale `Cargo.lock` from the git attempt failed resolution
   (`failed to select a version for core-foundation`), fixed with `cargo generate-lockfile`. About 20
@@ -40,11 +40,15 @@ differ, the section says so.
   `gpui_platform`.
 - Needs full Xcode with the Metal toolchain: `cargo build` failed in `gpui`'s `build.rs` with
   `error: cannot execute tool 'metal' due to missing Metal Toolchain`, with the hint
-  `xcodebuild -downloadComponent MetalToolchain`.
-  The app uses the `runtime_shaders` feature (shaders are compiled when the app starts) instead of
-  installing a system component. This adds to cold start: first launch on a machine about 1.2 s,
-  later launches about 0.45-0.5 s. Re-measure without `runtime_shaders` after
-  `xcodebuild -downloadComponent MetalToolchain` (needs a download, not done here).
+  `xcodebuild -downloadComponent MetalToolchain`. Fixed on 2026-12-04 (KI-003): the Metal toolchain
+  is installed (`xcrun --find metal` works), so the app no longer uses `runtime_shaders` and shaders
+  compile into the binary at build time. Earlier numbers in this note (about 1.2 s first launch,
+  0.45-0.5 s later) were taken with `runtime_shaders`. After the change: `cargo build --release`
+  from a warm cache took 1 min 2 s (the `gpui` build script now runs `metal`), the stripped binary
+  grew from 12,142,096 to 12,208,288 bytes, and `FIRST_FRAME_MS` over 20 runs was median 250 ms (min
+  229 ms) with the machine at load average 26 from other agents' builds. The preliminary run with
+  `runtime_shaders` had a median of 219 ms on a quiet machine, so the two are not comparable;
+  re-measure on a quiet machine before quoting a difference.
 - `gpui` 0.2.2 depends on `gpui_http_client 0.2.2` (zed-reqwest); see "HTTP".
 - Rust: toolchain is `stable` (`rustc 1.100.1` here); crate builds on edition 2024.
 
@@ -256,8 +260,9 @@ or copied.
 
 ### Pin
 
-See "Version/commit": `gpui = "=0.2.2"` with `runtime_shaders`. `Cargo.lock` is committed. All
-dependencies in `apps/gpui-bench/Cargo.toml` use exact `=x.y.z` versions.
+See "Version/commit": `gpui = "=0.2.2"` (compiled shaders; `runtime_shaders` was dropped).
+`Cargo.lock` is committed. All dependencies in `apps/gpui-bench/Cargo.toml` use exact `=x.y.z`
+versions.
 
 ### Startup and app skeleton
 
@@ -601,7 +606,7 @@ Verdict: system fonts by family name work; embedded fonts work, including Allo's
 ## Testing
 
 Verdict: good support. The harness is behind the `test-support` feature (dev-dependency
-`gpui = { version = "=0.2.2", features = ["runtime_shaders", "test-support"] }`).
+`gpui = { version = "=0.2.2", features = ["test-support"] }`).
 
 - Tools: `#[gpui::test]` with `TestAppContext`; `VisualTestContext::from_window(handle.into(), cx)`
   for window-level input: `simulate_click(point, modifiers)`, `simulate_input("text")`,
