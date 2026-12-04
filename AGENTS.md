@@ -307,6 +307,7 @@ docs/research/<key>.md    Research notes per framework
 docs/REPORT.md            Final comparison report
 docs/LEDGER.md            Status per item and framework, decisions, work log
 docs/scenario-schema.md   Scenario JSON fields and definitions
+docs/design.md            Shared UI design: layout, labels, formatting, styling
 KNOWN_ISSUES.md           Issues found, with status and evidence
 assets/fonts/             Embedded fonts (Allo, Obel Mono), shared by all apps
 assets/themes/            Shared theme tokens (light, dark, high-contrast)
@@ -322,6 +323,10 @@ mix their builds and distort build-time and dependency numbers.
 ## Test app (same for every framework)
 
 Every `apps/<key>-bench` implements the same behavior:
+
+The apps must look and read like a finished macOS app, even though they exist for measurement:
+layout, labels, formatting, styling, and every state (empty, loading, error, disabled) follow
+[`docs/design.md`](docs/design.md), identically in all three apps.
 
 1. Main window 1024×768 with a title, a button, and a virtual table (the data grid below). The main
    window
