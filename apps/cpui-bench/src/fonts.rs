@@ -1,0 +1,56 @@
+//! Embedded fonts (Allo for sans, Obel Mono for monospace) and the system font stacks.
+
+use cpui::{FontKind, FontSet, FontSpec, FontStack};
+
+static ALLO_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/allo/Allo-Regular.otf");
+static ALLO_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/allo/Allo-Medium.otf");
+static ALLO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/allo/Allo-Bold.otf");
+static OBEL_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/obel-mono/ObelMono-Regular.ttf");
+static OBEL_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/obel-mono/ObelMono-Medium.ttf");
+static OBEL_BOLD: &[u8] = include_bytes!("../../../assets/fonts/obel-mono/ObelMono-Bold.ttf");
+
+/// `FontKind` of the Helvetica Neue stack (added first, so it is `Custom(0)`).
+pub const HELVETICA_NEUE: FontKind = FontKind::Custom(0);
+/// `FontKind` of the Menlo stack (`Custom(1)`).
+pub const MENLO: FontKind = FontKind::Custom(1);
+
+/// Builds the font set shared by all windows. With `embedded` false, the interface and
+/// monospaced fonts are the platform defaults.
+pub fn font_set(embedded: bool) -> FontSet {
+    let mut fonts = FontSet::default();
+    if embedded {
+        // The first entry is the Regular face; the others are found as its weights.
+        fonts.ui = vec![
+            FontSpec::Bytes(ALLO_REGULAR),
+            FontSpec::Bytes(ALLO_MEDIUM),
+            FontSpec::Bytes(ALLO_BOLD),
+        ];
+        fonts.mono = vec![
+            FontSpec::Bytes(OBEL_REGULAR),
+            FontSpec::Bytes(OBEL_MEDIUM),
+            FontSpec::Bytes(OBEL_BOLD),
+        ];
+    }
+    let helvetica = fonts.add(FontStack::proportional(vec![FontSpec::Name(
+        "Helvetica Neue".into(),
+    )]));
+    let menlo = fonts.add(FontStack::monospaced(vec![FontSpec::Name("Menlo".into())]));
+    debug_assert_eq!((helvetica, menlo), (HELVETICA_NEUE, MENLO));
+    fonts
+}
+
+/// Total size of the embedded font files in bytes.
+#[allow(dead_code)]
+pub fn embedded_bytes() -> usize {
+    [
+        ALLO_REGULAR,
+        ALLO_MEDIUM,
+        ALLO_BOLD,
+        OBEL_REGULAR,
+        OBEL_MEDIUM,
+        OBEL_BOLD,
+    ]
+    .iter()
+    .map(|font| font.len())
+    .sum()
+}

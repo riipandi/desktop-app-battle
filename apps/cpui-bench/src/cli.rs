@@ -1,0 +1,231 @@
+//! Command line flags shared by every bench app (see AGENTS.md, "Test app").
+
+use std::path::PathBuf;
+
+/// Default base URL of the local fixture server (`scripts/http-server.py`).
+pub const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scenario {
+    Idle,
+    Scroll,
+    Multiwindow,
+    DbLoad,
+    DbSearch,
+    DbWrite,
+    HttpLoad,
+    HttpConcurrent,
+    HttpSlow,
+    UpdateCheck,
+}
+
+impl Scenario {
+    pub fn parse(name: &str) -> Option<Scenario> {
+        Some(match name {
+            "idle" => Scenario::Idle,
+            "scroll" => Scenario::Scroll,
+            "multiwindow" => Scenario::Multiwindow,
+            "db-load" => Scenario::DbLoad,
+            "db-search" => Scenario::DbSearch,
+            "db-write" => Scenario::DbWrite,
+            "http-load" => Scenario::HttpLoad,
+            "http-concurrent" => Scenario::HttpConcurrent,
+            "http-slow" => Scenario::HttpSlow,
+            "update-check" => Scenario::UpdateCheck,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Scenario::Idle => "idle",
+            Scenario::Scroll => "scroll",
+            Scenario::Multiwindow => "multiwindow",
+            Scenario::DbLoad => "db-load",
+            Scenario::DbSearch => "db-search",
+            Scenario::DbWrite => "db-write",
+            Scenario::HttpLoad => "http-load",
+            Scenario::HttpConcurrent => "http-concurrent",
+            Scenario::HttpSlow => "http-slow",
+            Scenario::UpdateCheck => "update-check",
+        }
+    }
+}
+
+/// Fixed UI states for screenshots (`--state=<name>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Main,
+    MainNative,
+    Children,
+    Fonts,
+    MenuApp,
+    MenuFile,
+    Tray,
+    Context,
+}
+
+impl State {
+    pub fn parse(name: &str) -> Option<State> {
+        Some(match name {
+            "main" => State::Main,
+            "main-native" => State::MainNative,
+            "children" => State::Children,
+            "fonts" => State::Fonts,
+            "menu-app" => State::MenuApp,
+            "menu-file" => State::MenuFile,
+            "tray" => State::Tray,
+            "context" => State::Context,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub state: Option<State>,
+    /// `Some(true)` for `--theme=dark`, `Some(false)` for `--theme=light`.
+    pub dark: Option<bool>,
+    pub exit_after_first_frame: bool,
+    pub scenario: Option<Scenario>,
+    pub db: Option<PathBuf>,
+    pub no_embedded_fonts: bool,
+    /// Keep the standard window title bar instead of the custom one.
+    pub native_titlebar: bool,
+    /// JSON file of key binding overrides: `{"action": "shortcut"}`.
+    pub keymap: Option<PathBuf>,
+    pub http_base: String,
+    pub update_url: Option<String>,
+    /// Base64 minisign public key (the content of the `.pub` file, base64 encoded), as
+    /// `cargo-packager-updater` expects it. Extra flag: the fixture key is generated per machine.
+    pub update_pubkey: Option<String>,
+    /// Seconds that `idle` and `scroll` run.
+    pub duration: f64,
+    /// Create the tray icon (off in unit tests).
+    pub tray: bool,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            state: None,
+            dark: None,
+            exit_after_first_frame: false,
+            scenario: None,
+            db: None,
+            no_embedded_fonts: false,
+            native_titlebar: false,
+            keymap: None,
+            http_base: DEFAULT_HTTP_BASE.to_string(),
+            update_url: None,
+            update_pubkey: None,
+            duration: 10.0,
+            tray: true,
+        }
+    }
+}
+
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
+    let mut config = Config::default();
+    for arg in args {
+        let (flag, value) = match arg.split_once('=') {
+            Some((flag, value)) => (flag.to_string(), Some(value.to_string())),
+            None => (arg.clone(), None),
+        };
+        let need = |value: Option<String>| value.ok_or_else(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--exit-after-first-frame" => config.exit_after_first_frame = true,
+            "--no-embedded-fonts" => config.no_embedded_fonts = true,
+            "--native-titlebar" => config.native_titlebar = true,
+            "--keymap" => config.keymap = Some(PathBuf::from(need(value)?)),
+            "--scenario" => {
+                let name = need(value)?;
+                config.scenario =
+                    Some(Scenario::parse(&name).ok_or(format!("unknown scenario '{name}'"))?);
+            }
+            "--state" => {
+                let name = need(value)?;
+                config.state = Some(State::parse(&name).ok_or(format!("unknown state '{name}'"))?);
+            }
+            "--theme" => {
+                config.dark = match need(value)?.as_str() {
+                    "dark" => Some(true),
+                    "light" => Some(false),
+                    other => return Err(format!("--theme must be light or dark (got '{other}')")),
+                };
+            }
+            "--db" => config.db = Some(PathBuf::from(need(value)?)),
+            "--http-base" => config.http_base = need(value)?.trim_end_matches('/').to_string(),
+            "--update-url" => config.update_url = Some(need(value)?),
+            "--update-pubkey" => config.update_pubkey = Some(need(value)?),
+            "--duration" => {
+                let text = need(value)?;
+                config.duration = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|seconds| *seconds > 0.0)
+                    .ok_or(format!(
+                        "--duration must be a positive number (got '{text}')"
+                    ))?;
+            }
+            _ => return Err(format!("unknown argument '{arg}'")),
+        }
+    }
+    if config.state == Some(State::MainNative) {
+        config.native_titlebar = true;
+    }
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn parses_every_flag() {
+        let config = parse(args(&[
+            "--scenario=db-search",
+            "--db=/tmp/x.db",
+            "--duration=2.5",
+            "--http-base=http://127.0.0.1:8788/",
+            "--no-embedded-fonts",
+            "--update-url=http://x/latest.json",
+        ]))
+        .unwrap();
+        assert_eq!(config.scenario, Some(Scenario::DbSearch));
+        assert_eq!(config.db, Some(PathBuf::from("/tmp/x.db")));
+        assert_eq!(config.duration, 2.5);
+        assert_eq!(config.http_base, "http://127.0.0.1:8788");
+        assert!(config.no_embedded_fonts);
+        assert!(!config.exit_after_first_frame);
+    }
+
+    #[test]
+    fn rejects_bad_input() {
+        assert!(parse(args(&["--scenario=nope"])).is_err());
+        assert!(parse(args(&["--duration=0"])).is_err());
+        assert!(parse(args(&["--bogus"])).is_err());
+    }
+
+    #[test]
+    fn scenario_names_round_trip() {
+        for name in [
+            "idle",
+            "scroll",
+            "multiwindow",
+            "db-load",
+            "db-search",
+            "db-write",
+            "http-load",
+            "http-concurrent",
+            "http-slow",
+            "update-check",
+        ] {
+            assert_eq!(Scenario::parse(name).unwrap().name(), name);
+        }
+    }
+}

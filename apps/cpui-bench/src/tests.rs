@@ -1,0 +1,425 @@
+//! Tests. State logic runs against a real SQLite file; UI tests drive the app through cpui's own
+//! headless host layer (`Context` + `Offscreen`, simulated pointer/keyboard input, accessibility
+//! tree for finding widgets). None of them opens a window or needs a display.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use cpui::accesskit::{Node, Role};
+use cpui::{Context, FrameOutput, Offscreen, Theme, Waker, Window};
+use rusqlite::Connection;
+
+use crate::app::{Bench, child_window, should_quit};
+use crate::cli::Config;
+use crate::cmd::{Cmd, default_keymap};
+use crate::data::Source;
+use crate::db::INSERT_ROWS;
+
+const FIXTURE_ROWS: i64 = 1_000;
+
+/// A temporary database with the bench schema and `FIXTURE_ROWS` rows named like the seed data.
+struct TempDb(PathBuf);
+
+impl TempDb {
+    fn new(name: &str) -> TempDb {
+        let path =
+            std::env::temp_dir().join(format!("cpui-bench-test-{}-{name}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, category TEXT, price REAL,
+                 created_at TEXT);",
+            )
+            .unwrap();
+        let words = ["alpha", "bravo", "charlie", "delta", "echo"];
+        let mut insert = connection
+            .prepare("INSERT INTO items VALUES (?1, ?2, 'books', 1.5, '2024-01-01 00:00:00')")
+            .unwrap();
+        for id in 1..=FIXTURE_ROWS {
+            let name = format!("{}-{id:06}", words[id as usize % words.len()]);
+            insert.execute(rusqlite::params![id, name]).unwrap();
+        }
+        drop(insert);
+        TempDb(path)
+    }
+
+    fn count_like(&self, pattern: &str) -> usize {
+        Connection::open(&self.0)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM items WHERE name LIKE ?1",
+                [format!("%{pattern}%")],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap() as usize
+    }
+
+    fn count(&self) -> i64 {
+        Connection::open(&self.0)
+            .unwrap()
+            .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
+            .unwrap()
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn bench(db: Option<&TempDb>) -> Bench {
+    let config = Config {
+        db: db.map(|db| db.0.clone()),
+        tray: false,
+        ..Config::default()
+    };
+    Bench::new(config, default_keymap())
+}
+
+/// The headless host: an in-memory window and the interface state of one window.
+struct Harness {
+    target: Offscreen,
+    ctx: Context,
+    app: Bench,
+    waker: Waker,
+}
+
+impl Harness {
+    fn new(app: Bench) -> Harness {
+        let theme = Theme {
+            motion: 0.0,
+            ..Theme::light()
+        };
+        let mut harness = Harness {
+            target: Offscreen::new(1024.0, 768.0, 1.0).expect("a system font is available"),
+            ctx: Context::new(theme),
+            app,
+            waker: Waker::new(|| {}),
+        };
+        harness.ctx.set_keymap(default_keymap());
+        harness.update();
+        harness.ctx.set_windows(Window::MAIN, &[Window::MAIN]);
+        harness.frame();
+        harness
+    }
+
+    /// What the framework does on a wake-up: run `App::update`, then draw.
+    fn update(&mut self) {
+        let waker = self.waker.clone();
+        self.app.update_core(&[Window::MAIN], &waker, false);
+    }
+
+    fn frame(&mut self) -> FrameOutput {
+        self.ctx.frame(&mut self.target, &mut self.app)
+    }
+
+    fn node(&self, role: Role, starts_with: &str) -> Node {
+        self.ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .map(|(_, node)| node)
+            .find(|node| node.role() == role && text_of(node).starts_with(starts_with))
+            .unwrap_or_else(|| panic!("no {role:?} starting with {starts_with:?}"))
+    }
+
+    fn has_label(&self, text: &str) -> bool {
+        self.ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, node)| text_of(node) == text)
+    }
+
+    fn click_at(&mut self, at: (f32, f32)) -> FrameOutput {
+        self.ctx.input.pointer = Some(at);
+        (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+        self.frame();
+        (self.ctx.input.released, self.ctx.input.down) = (true, false);
+        self.frame()
+    }
+
+    fn click(&mut self, role: Role, label: &str) -> FrameOutput {
+        let bounds = self
+            .node(role, label)
+            .bounds()
+            .expect("the node has bounds");
+        self.click_at((
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        ))
+    }
+
+    /// Runs update + frame until `done` holds or five seconds pass: how async DB work is awaited.
+    fn wait_for(&mut self, what: &str, done: impl Fn(&Bench) -> bool) {
+        let started = Instant::now();
+        while !done(&self.app) {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+            self.update();
+            self.frame();
+        }
+        self.frame();
+    }
+}
+
+/// The text a node shows: buttons carry it as label, labels and inputs as value.
+fn text_of(node: &Node) -> String {
+    node.label()
+        .or_else(|| node.value())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn wait_done(bench: &Bench) -> bool {
+    bench
+        .track
+        .as_ref()
+        .is_some_and(|track| track.done.is_some())
+}
+
+// ---- state logic -------------------------------------------------------------------------
+
+#[test]
+fn filter_returns_the_rows_sqlite_matches() {
+    let db = TempDb::new("filter");
+    let mut harness = Harness::new(bench(Some(&db)));
+    harness.app.search = "alpha-0001".into();
+    harness.app.on_search_changed();
+    harness.wait_for("the query", wait_done);
+    let Source::Rows(rows) = &harness.app.source else {
+        panic!("the list should show query rows");
+    };
+    assert!(!rows.is_empty());
+    assert_eq!(rows.len(), db.count_like("alpha-0001"));
+    assert!(rows.iter().all(|row| row.text.contains("alpha-0001")));
+}
+
+#[test]
+fn insert_adds_ten_thousand_rows_and_updates_the_count() {
+    let db = TempDb::new("insert");
+    let mut harness = Harness::new(bench(Some(&db)));
+    assert_eq!(db.count(), FIXTURE_ROWS);
+    harness.app.start_insert();
+    assert!(harness.app.insert_busy());
+    harness.wait_for("the insert", |app| app.insert_done.is_some());
+    assert!(!harness.app.insert_busy());
+    assert_eq!(
+        harness.app.table_rows,
+        Some(FIXTURE_ROWS + INSERT_ROWS as i64)
+    );
+    assert_eq!(db.count(), FIXTURE_ROWS + INSERT_ROWS as i64);
+}
+
+#[test]
+fn closing_main_quits_unless_the_tray_hid_it() {
+    let child = child_window(1);
+    assert!(
+        should_quit(&[child], false),
+        "children go with the main window"
+    );
+    assert!(
+        !should_quit(&[child], true),
+        "hidden from the tray: keep running"
+    );
+    assert!(!should_quit(&[Window::MAIN, child], false));
+    let mut app = bench(None);
+    let waker = Waker::new(|| {});
+    assert!(
+        app.update_core(&[child_window(1), child_window(2)], &waker, false)
+            .quit
+    );
+    assert!(
+        !app.update_core(&[Window::MAIN, child_window(1)], &waker, false)
+            .quit
+    );
+}
+
+#[test]
+fn commands_open_at_most_five_children_and_track_recent_actions() {
+    let mut app = bench(None);
+    let waker = Waker::new(|| {});
+    let mut windows = vec![Window::MAIN];
+    for expected in 1..=5 {
+        app.cmd_tx.send(Cmd::OpenChild).unwrap();
+        let outcome = app.update_core(&windows, &waker, false);
+        assert_eq!(outcome.open.len(), 1, "child {expected}");
+        windows.push(outcome.open[0].0);
+    }
+    app.cmd_tx.send(Cmd::OpenChild).unwrap();
+    assert!(app.update_core(&windows, &waker, false).open.is_empty());
+    assert_eq!(app.recent.len(), 1);
+}
+
+#[test]
+fn keymap_overrides_apply_and_report_problems() {
+    let (keymap, problems) =
+        crate::cmd::keymap_from_json(r#"{"find": "mod-g", "nonsense": "mod-x"}"#).unwrap();
+    assert_eq!(
+        crate::cmd::accelerator(&keymap, crate::cmd::Command::Find).as_deref(),
+        Some("CmdOrCtrl+G")
+    );
+    assert_eq!(problems.len(), 1);
+}
+
+// ---- UI (headless) -----------------------------------------------------------------------
+
+#[test]
+fn clicking_open_child_requests_a_child_window() {
+    let mut harness = Harness::new(bench(None));
+    let output = harness.click(Role::Button, "Open child");
+    let (window, options) = output.open_windows.first().expect("a window was requested");
+    assert_eq!(*window, child_window(1));
+    assert_eq!(options.size, (400.0, 300.0));
+    assert!(!options.decorations, "children are frameless");
+}
+
+#[test]
+fn typing_in_the_search_box_filters_the_list() {
+    let db = TempDb::new("typing");
+    let mut harness = Harness::new(bench(Some(&db)));
+    harness.click(Role::TextInput, "");
+    harness.ctx.input.text.push_str("alpha-00");
+    harness.frame();
+    assert_eq!(harness.app.search, "alpha-00");
+    harness.wait_for("the search", wait_done);
+    let expected = db.count_like("alpha-00");
+    assert!(expected > 0);
+    assert_eq!(harness.app.source.len(), expected);
+    assert!(
+        harness.has_label("alpha-000010  books      1.50  2024-01-01 00:00:00")
+            || harness
+                .ctx
+                .accessibility()
+                .nodes
+                .iter()
+                .any(|(_, n)| text_of(n).starts_with("alpha-0000"))
+    );
+}
+
+#[test]
+fn scrolling_to_the_end_renders_row_9999() {
+    let mut harness = Harness::new(bench(None));
+    assert!(harness.has_label("placeholder item 1"));
+    assert!(!harness.has_label("placeholder item 10000"));
+    for _ in 0..8 {
+        harness.ctx.input.pointer = Some((500.0, 400.0));
+        harness.ctx.input.scroll = 60_000.0;
+        harness.frame();
+    }
+    harness.frame();
+    assert!(
+        harness.has_label("placeholder item 10000"),
+        "the last row is built"
+    );
+    assert!(
+        !harness.has_label("placeholder item 1"),
+        "the first row is not"
+    );
+}
+
+#[test]
+fn keyboard_navigation_moves_the_selection_and_scrolls() {
+    let mut harness = Harness::new(bench(None));
+    harness
+        .ctx
+        .input
+        .shortcuts
+        .push(cpui::Shortcut::parse("end").unwrap());
+    harness.frame();
+    harness.frame();
+    assert_eq!(harness.app.selected, 9_999);
+    assert!(harness.has_label("placeholder item 10000"));
+    harness
+        .ctx
+        .input
+        .shortcuts
+        .push(cpui::Shortcut::parse("up").unwrap());
+    harness.frame();
+    assert_eq!(harness.app.selected, 9_998);
+}
+
+#[test]
+fn ui_tests_run_without_a_window() {
+    // `Offscreen::new` is a CPU image: no winit window, no event loop, no display connection.
+    let harness = Harness::new(bench(None));
+    assert_eq!(harness.target.snapshot().width, 1024);
+}
+
+// ---- what the framework cannot test ------------------------------------------------------
+
+#[test]
+#[ignore = "AppControl has no public constructor, so App::update cannot be driven with a real \
+            window list from outside cpui; the decision is tested through should_quit instead"]
+fn app_update_closes_children_when_main_closes() {}
+
+#[test]
+#[ignore = "tray and native menu events need a running NSApplication and a user click; \
+            cpui offers no way to synthesise them"]
+fn tray_and_menu_clicks_reach_the_app() {}
+
+#[test]
+#[ignore = "Edit menu items send responder-chain selectors to the first responder; cpui's view \
+            does not implement them and a headless host has no responder chain"]
+fn edit_menu_actions_reach_the_search_box() {}
+
+// ---- fonts -------------------------------------------------------------------------------
+
+/// Draws one line of text and returns how much ink it put on a white 600x60 canvas.
+fn ink(fonts: &cpui::FontSet, kind: cpui::FontKind, weight: cpui::FontWeight, text: &str) -> u64 {
+    struct Line(cpui::FontKind, cpui::FontWeight, String);
+    impl cpui::App for Line {
+        fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+            ui.text(&self.2)
+                .font(self.0)
+                .font_weight(self.1)
+                .text_size(24);
+        }
+    }
+    let mut target = Offscreen::with_fonts(600.0, 60.0, 1.0, fonts).expect("fonts open");
+    let mut ctx = Context::new(Theme::light());
+    let mut line = Line(kind, weight, text.to_string());
+    ctx.frame(&mut target, &mut line);
+    target
+        .snapshot()
+        .pixels
+        .iter()
+        .map(|pixel| 255 - u64::from(pixel & 0xff))
+        .sum()
+}
+
+#[test]
+fn embedded_fonts_load_and_weights_differ() {
+    use crate::fonts::{HELVETICA_NEUE, MENLO, font_set};
+    use cpui::{FontKind, FontWeight};
+    let embedded = font_set(true);
+    let system = font_set(false);
+    let text = "Hamburgefonstiv 0123";
+    let weights = [FontWeight::NORMAL, FontWeight::MEDIUM, FontWeight::BOLD];
+    for (name, fonts, kind) in [
+        ("Allo (embedded CFF otf)", &embedded, FontKind::Ui),
+        ("Obel Mono (embedded ttf)", &embedded, FontKind::Mono),
+        ("Helvetica Neue (system)", &embedded, HELVETICA_NEUE),
+        ("Menlo (system)", &embedded, MENLO),
+        (
+            "platform UI font (--no-embedded-fonts)",
+            &system,
+            FontKind::Ui,
+        ),
+    ] {
+        let inks: Vec<u64> = weights.iter().map(|w| ink(fonts, kind, *w, text)).collect();
+        eprintln!("font weights {name}: ink regular/medium/bold = {inks:?}");
+        assert!(inks[0] > 0, "{name} draws something");
+        assert!(inks[0] < inks[2], "{name}: bold is heavier than regular");
+    }
+    // Embedded Allo is not the platform default font.
+    assert_ne!(
+        ink(&embedded, FontKind::Ui, FontWeight::NORMAL, text),
+        ink(&system, FontKind::Ui, FontWeight::NORMAL, text)
+    );
+}

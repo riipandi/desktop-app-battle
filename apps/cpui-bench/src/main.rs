@@ -1,0 +1,66 @@
+//! cpui-bench: the desktop-app-battle test app, built with CPUI.
+
+mod app;
+mod cli;
+mod cmd;
+mod data;
+mod db;
+mod fonts;
+mod hotkey;
+mod http;
+mod menu;
+mod metrics;
+mod platform;
+mod scenario;
+mod tray;
+mod update;
+
+#[cfg(test)]
+mod tests;
+
+use std::io::Write;
+
+pub fn flush_stdout() {
+    let _ = std::io::stdout().flush();
+}
+
+fn main() {
+    metrics::mark_main_entry();
+    let config = match cli::parse(std::env::args().skip(1)) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("cpui-bench: {error}");
+            std::process::exit(2);
+        }
+    };
+    println!("PID={}", std::process::id());
+    flush_stdout();
+    #[cfg(feature = "hot-reload")]
+    dioxus_devtools::connect_subsecond();
+    let keymap = match load_keymap(&config) {
+        Ok(keymap) => keymap,
+        Err(error) => {
+            eprintln!("cpui-bench: {error}");
+            std::process::exit(2);
+        }
+    };
+    let options = app::main_options(&config, &keymap);
+    if let Err(error) = cpui::run(options, app::Bench::new(config, keymap)) {
+        eprintln!("cpui-bench: {error}");
+        std::process::exit(1);
+    }
+}
+
+/// Default bindings, with `--keymap=<file.json>` applied on top.
+fn load_keymap(config: &cli::Config) -> Result<cpui::Keymap, String> {
+    let Some(path) = &config.keymap else {
+        return Ok(cmd::default_keymap());
+    };
+    let json = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read keymap {}: {error}", path.display()))?;
+    let (keymap, problems) = cmd::keymap_from_json(&json)?;
+    for problem in problems {
+        eprintln!("cpui-bench: keymap: {problem}");
+    }
+    Ok(keymap)
+}

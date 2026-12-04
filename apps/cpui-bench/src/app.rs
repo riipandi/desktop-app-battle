@@ -1,0 +1,1295 @@
+//! The bench app: state, `App` implementation and the three kinds of window.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use cpui::{
+    Align, App, AppControl, Appearance, Color, FontWeight, Frame, IconName, Keymap, Options, Rect,
+    TextScale, Ui, Waker, Window,
+};
+
+use crate::cli::Config;
+use crate::cmd::{self, Cmd, Command};
+use crate::data::{Row, Source};
+use crate::db::{self, DbHandle};
+use crate::fonts::{self, HELVETICA_NEUE, MENLO};
+use crate::hotkey::Hotkey;
+use crate::http::{self, HttpHandle};
+use crate::menu::{AppMenu, MenuState};
+use crate::metrics::{self, FrameRecorder};
+use crate::platform;
+use crate::scenario::Run;
+use crate::tray::Tray;
+use crate::update;
+
+pub const MAX_CHILDREN: u32 = 5;
+pub const ROW_HEIGHT: u32 = 24;
+/// Tag of the heartbeat area whose `paint` callback marks each presented frame.
+const HEARTBEAT: u32 = 0;
+/// Rows moved by PageUp / PageDown.
+const PAGE_ROWS: usize = 20;
+
+pub fn child_window(n: u32) -> Window {
+    Window::named(("child", n))
+}
+
+pub fn fonts_window() -> Window {
+    Window::named("fonts")
+}
+
+fn child_number(window: Window) -> Option<u32> {
+    (1..=MAX_CHILDREN).find(|n| child_window(*n) == window)
+}
+
+/// The lowest child number that is not open, if fewer than five are.
+pub fn next_free_child(is_open: impl Fn(Window) -> bool) -> Option<u32> {
+    (1..=MAX_CHILDREN).find(|n| !is_open(child_window(*n)))
+}
+
+pub const MAIN_TITLE: &str = "CPUI Bench";
+
+pub fn settings_window() -> Window {
+    Window::named("settings")
+}
+
+pub fn main_options(config: &Config, keymap: &Keymap) -> Options {
+    Options {
+        fonts: fonts::font_set(!config.no_embedded_fonts),
+        keymap: keymap.clone(),
+        // The appearance follows the system and switches live (the default, `Appearance::System`).
+        integrated_title_bar: !config.native_titlebar,
+        ..Options::new(MAIN_TITLE).size(1024, 768)
+    }
+}
+
+/// Children are frameless and transparent: custom buttons, rounded corners, translucent fill.
+pub fn child_options(n: u32) -> Options {
+    Options::new(format!("Child {n}"))
+        .size(400, 300)
+        .decorations(false)
+        .transparent(true)
+}
+
+pub fn fonts_options() -> Options {
+    Options::new("Fonts").size(720, 420)
+}
+
+pub fn settings_options() -> Options {
+    Options::new("Settings").size(360, 200).resizable(false)
+}
+
+/// Where a command can open windows: `App::update` (collects requests) or a frame (`Ui`).
+pub trait Host {
+    fn is_open(&self, window: Window) -> bool;
+    fn open(&mut self, window: Window, options: Options);
+    fn quit(&mut self);
+}
+
+impl Host for Ui<'_> {
+    fn is_open(&self, window: Window) -> bool {
+        self.is_window_open(window)
+    }
+    fn open(&mut self, window: Window, options: Options) {
+        self.open_window(window, options);
+    }
+    fn quit(&mut self) {
+        Ui::quit(self);
+    }
+}
+
+struct UpdateHost<'a> {
+    windows: &'a [Window],
+    outcome: &'a mut Outcome,
+}
+
+impl Host for UpdateHost<'_> {
+    fn is_open(&self, window: Window) -> bool {
+        self.windows.contains(&window)
+    }
+    fn open(&mut self, window: Window, options: Options) {
+        self.outcome.open.push((window, options));
+    }
+    fn quit(&mut self) {
+        self.outcome.quit = true;
+    }
+}
+
+enum RowAction {
+    CopyName,
+    CopyJson,
+    Delete,
+}
+
+/// What `App::update` asks the framework to do.
+#[derive(Default)]
+pub struct Outcome {
+    pub quit: bool,
+    pub open: Vec<(Window, Options)>,
+    pub close: Vec<Window>,
+}
+
+/// Timing of the latest list query (load or search).
+#[derive(Debug)]
+pub struct QueryTrack {
+    pub seq: u64,
+    pub requested: Instant,
+    /// First chunk applied to the list.
+    pub first_update: Option<Instant>,
+    /// Last chunk applied: (when, rows, worker query time).
+    pub done: Option<(Instant, usize, f64)>,
+    /// First painted frame after the first chunk was applied.
+    pub visible: Option<Instant>,
+}
+
+#[derive(Debug)]
+pub struct HttpTrack {
+    pub gen_id: u64,
+    pub requested: Instant,
+    pub applied: Option<Instant>,
+    pub visible: Option<Instant>,
+    pub fetch_ms: f64,
+    pub parse_ms: f64,
+    pub bytes: usize,
+    pub rows: usize,
+}
+
+#[derive(Debug, Default)]
+pub struct Progress {
+    pub gen_id: u64,
+    pub total: usize,
+    pub done: usize,
+    pub failed: usize,
+    pub bytes: usize,
+    pub started: Option<Instant>,
+    pub finished: Option<Instant>,
+}
+
+#[derive(Debug)]
+pub struct InsertDone {
+    pub at: Instant,
+    pub inserted: usize,
+    pub insert_ms: f64,
+}
+
+pub struct Bench {
+    pub cfg: Config,
+    started: bool,
+    pub first_frame_ms: Option<f64>,
+    pub clicks: u32,
+    pub search: String,
+    pub source: Source,
+    pub source_version: u64,
+    pub table_rows: Option<i64>,
+    pub waker: Option<Waker>,
+
+    db: Option<DbHandle>,
+    db_rx: Option<Receiver<db::Msg>>,
+    pub db_status: String,
+    pub track: Option<QueryTrack>,
+    pub insert_requested: Option<Instant>,
+    pub insert_done: Option<InsertDone>,
+
+    http: Option<HttpHandle>,
+    http_rx: Option<Receiver<http::Msg>>,
+    pub http_status: String,
+    pub http_track: Option<HttpTrack>,
+    pub progress: Progress,
+    pub http_error: Option<String>,
+
+    update_tx: Sender<update::Report>,
+    update_rx: Receiver<update::Report>,
+    pub update_status: String,
+    pub update_requested: Option<Instant>,
+    pub update_report: Option<(Instant, update::Report)>,
+
+    tray: Option<Tray>,
+    menu: Option<AppMenu>,
+    hotkey: Option<Hotkey>,
+    pub keymap: Keymap,
+    pub cmd_tx: Sender<Cmd>,
+    cmd_rx: Receiver<Cmd>,
+    pub recent: Vec<(String, Cmd)>,
+    pub selected: usize,
+    chord: Option<Instant>,
+    focus_search: bool,
+    pending_appearance: Option<Appearance>,
+    pub is_dark: bool,
+    pub zoom: f32,
+    applied_zoom: f32,
+    pub child_rows: [Option<(i64, String)>; MAX_CHILDREN as usize],
+    child_ui_calls: [u32; MAX_CHILDREN as usize],
+    pub vibrancy: [bool; MAX_CHILDREN as usize],
+    announced: Vec<Window>,
+    pub fonts_seen: bool,
+    pub state_run: Option<crate::scenario::StateRun>,
+    pub tray_error: Option<String>,
+    pub tray_clicks: u32,
+    pub hidden_by_tray: bool,
+
+    pub frames: FrameRecorder,
+    /// Start time of the frame the latest main-window `ui` pass belongs to (`Ui::elapsed`).
+    frame_stamp: std::time::Duration,
+    counted_stamp: Option<std::time::Duration>,
+    pub refresh_ms: f64,
+    pub child_first_ui: [Option<Instant>; MAX_CHILDREN as usize],
+    pub scenario: Option<Run>,
+    pub scroll_target: Option<usize>,
+    pub want_quit: bool,
+    heartbeat: Instant,
+}
+
+impl Bench {
+    pub fn new(cfg: Config, keymap: Keymap) -> Bench {
+        let (update_tx, update_rx) = channel();
+        let (cmd_tx, cmd_rx) = channel();
+        Bench {
+            cfg,
+            started: false,
+            first_frame_ms: None,
+            clicks: 0,
+            search: String::new(),
+            source: Source::Placeholder,
+            source_version: 0,
+            table_rows: None,
+            waker: None,
+            db: None,
+            db_rx: None,
+            db_status: "database: idle".into(),
+            track: None,
+            insert_requested: None,
+            insert_done: None,
+            http: None,
+            http_rx: None,
+            http_status: "http: idle".into(),
+            http_track: None,
+            progress: Progress::default(),
+            http_error: None,
+            update_tx,
+            update_rx,
+            update_status: "updates: not checked".into(),
+            update_requested: None,
+            update_report: None,
+            tray: None,
+            menu: None,
+            hotkey: None,
+            keymap,
+            cmd_tx,
+            cmd_rx,
+            recent: Vec::new(),
+            selected: 0,
+            chord: None,
+            focus_search: false,
+            pending_appearance: None,
+            is_dark: false,
+            zoom: 1.0,
+            applied_zoom: 1.0,
+            child_rows: Default::default(),
+            child_ui_calls: [0; MAX_CHILDREN as usize],
+            vibrancy: [false; MAX_CHILDREN as usize],
+            announced: Vec::new(),
+            fonts_seen: false,
+            state_run: None,
+            tray_error: None,
+            tray_clicks: 0,
+            hidden_by_tray: false,
+            frames: FrameRecorder::default(),
+            frame_stamp: std::time::Duration::ZERO,
+            counted_stamp: None,
+            refresh_ms: 1000.0 / 60.0,
+            child_first_ui: Default::default(),
+            scenario: None,
+            scroll_target: None,
+            want_quit: false,
+            heartbeat: Instant::now(),
+        }
+    }
+
+    // ---- update ---------------------------------------------------------------------------
+
+    /// The body of `App::update`, free of `AppControl` so tests can call it.
+    pub fn update_core(&mut self, windows: &[Window], waker: &Waker, reopened: bool) -> Outcome {
+        let mut outcome = Outcome::default();
+        if !self.started {
+            self.started = true;
+            // Taken first: the first frame is already presented when the first `update` runs.
+            let first_frame_ms = metrics::since_process_start_ms();
+            self.first_frame_ms = Some(first_frame_ms);
+            if self.cfg.exit_after_first_frame {
+                println!("FIRST_FRAME_MS={first_frame_ms:.1}");
+                crate::flush_stdout();
+                outcome.quit = true;
+                return outcome;
+            }
+            self.waker = Some(waker.clone());
+            // cpui draws on demand: after a hot patch, ask for a frame so the new code runs.
+            #[cfg(feature = "hot-reload")]
+            {
+                let waker = waker.clone();
+                subsecond::register_handler(std::sync::Arc::new(move || waker.wake()));
+            }
+            if self.cfg.tray {
+                self.create_desktop_integration(waker);
+            }
+            self.refresh_ms = metrics::refresh_interval_ms();
+            self.begin_scenario();
+            self.begin_state();
+        }
+
+        self.announced.retain(|window| windows.contains(window));
+        self.drain();
+        self.idle_step();
+
+        let main_open = windows.contains(&Window::MAIN);
+        let commands: Vec<Cmd> = self.cmd_rx.try_iter().collect();
+        for command in commands {
+            match command {
+                Cmd::Show => self.show_main(main_open, &mut outcome),
+                Cmd::Hide => self.hide_main(main_open, &mut outcome),
+                Cmd::ToggleMain if main_open => self.hide_main(main_open, &mut outcome),
+                Cmd::ToggleMain => self.show_main(main_open, &mut outcome),
+                other => {
+                    let mut host = UpdateHost {
+                        windows,
+                        outcome: &mut outcome,
+                    };
+                    self.apply_cmd(other, &mut host);
+                }
+            }
+        }
+        if reopened && !main_open {
+            self.show_main(main_open, &mut outcome);
+        }
+        let children_left = next_free_child(|window| windows.contains(&window)).is_some();
+        if let Some(tray) = &self.tray {
+            tray.set_window_state(!self.hidden_by_tray, children_left);
+            tray.set_busy(self.busy());
+        }
+        if let Some(menu) = &self.menu {
+            menu.sync(&MenuState {
+                insert_enabled: !self.insert_busy(),
+                dark: self.is_dark,
+                recent: self.recent.iter().map(|(label, _)| label.clone()).collect(),
+            });
+        }
+        if should_quit(windows, self.hidden_by_tray) || self.want_quit {
+            outcome.quit = true;
+        }
+        outcome
+    }
+
+    fn show_main(&mut self, main_open: bool, outcome: &mut Outcome) {
+        if !main_open {
+            outcome
+                .open
+                .push((Window::MAIN, main_options(&self.cfg, &self.keymap)));
+        }
+        self.hidden_by_tray = false;
+    }
+
+    fn hide_main(&mut self, main_open: bool, outcome: &mut Outcome) {
+        if main_open {
+            outcome.close.push(Window::MAIN);
+            self.hidden_by_tray = true;
+        }
+    }
+
+    pub fn set_appearance(&mut self, appearance: Appearance) {
+        self.pending_appearance = Some(appearance);
+    }
+
+    /// A database write or an HTTP fetch is running (the tray shows its busy icon).
+    pub fn busy(&self) -> bool {
+        let fetching = self
+            .http_track
+            .as_ref()
+            .is_some_and(|track| track.applied.is_none() && self.http_error.is_none());
+        let many = self.progress.total > 0 && self.progress.finished.is_none();
+        self.insert_busy() || fetching || many
+    }
+
+    /// Wakes the loop so `update` can refresh state that depends on a just-started action.
+    fn nudge(&self) {
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
+    }
+
+    pub fn insert_busy(&self) -> bool {
+        self.insert_requested.is_some() && self.insert_done.is_none()
+    }
+
+    fn note_recent(&mut self, label: &str, command: Cmd) {
+        self.recent.retain(|(_, existing)| *existing != command);
+        self.recent.insert(0, (label.to_string(), command));
+        self.recent.truncate(3);
+    }
+
+    /// Runs a command from any source (button, menu, tray, key, hotkey).
+    pub fn apply_cmd(&mut self, command: Cmd, host: &mut dyn Host) {
+        match command {
+            Cmd::OpenChild => {
+                if let Some(n) = next_free_child(|window| host.is_open(window)) {
+                    host.open(child_window(n), child_options(n));
+                    self.note_recent("Open child", command);
+                }
+            }
+            Cmd::CheckUpdate => {
+                self.start_update_check();
+                self.note_recent("Check for updates", command);
+            }
+            Cmd::Quit => host.quit(),
+            Cmd::Settings => host.open(settings_window(), settings_options()),
+            Cmd::LoadDb => {
+                self.start_query(None);
+                self.note_recent("Load from DB", command);
+            }
+            Cmd::FetchHttp => {
+                self.start_http_items(None);
+                self.note_recent("Fetch from HTTP", command);
+            }
+            Cmd::InsertRows => {
+                if !self.insert_busy() {
+                    self.start_insert();
+                    self.note_recent("Insert 10k rows", command);
+                }
+            }
+            Cmd::Find => self.focus_search = true,
+            Cmd::ToggleDark => {
+                let wanted = if self.is_dark {
+                    Appearance::Light
+                } else {
+                    Appearance::Dark
+                };
+                self.pending_appearance = Some(wanted);
+            }
+            Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
+            Cmd::ZoomIn => self.zoom = (self.zoom + 0.1).min(2.0),
+            Cmd::ZoomOut => self.zoom = (self.zoom - 0.1).max(0.6),
+            Cmd::ZoomReset => self.zoom = 1.0,
+            Cmd::Docs => {
+                let _ = std::process::Command::new("open")
+                    .arg("https://cpui.io")
+                    .spawn();
+            }
+            Cmd::Recent(n) => {
+                if let Some((_, original)) = self.recent.get(n).cloned() {
+                    self.apply_cmd(original, host);
+                }
+            }
+            Cmd::IconClicked => self.tray_clicks += 1,
+            // Opening and closing the main window needs `App::update`.
+            Cmd::Show | Cmd::Hide | Cmd::ToggleMain => {}
+        }
+    }
+
+    pub fn tray_screen_rect(&self) -> Option<(f64, f64, f64, f64)> {
+        self.tray.as_ref().and_then(Tray::screen_rect)
+    }
+
+    /// Tray icon, native menu bar and global hotkey. Main thread, inside the first `update`.
+    fn create_desktop_integration(&mut self, waker: &Waker) {
+        let (commands, receiver) = cmd::install(waker.clone());
+        self.cmd_tx = commands.clone();
+        self.cmd_rx = receiver;
+        match Tray::create(waker.clone(), commands.clone()) {
+            Ok(tray) => {
+                if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
+                    eprintln!("tray: status item screen rect {:?}", tray.screen_rect());
+                }
+                self.tray = Some(tray);
+            }
+            Err(error) => {
+                eprintln!("tray unavailable: {error}");
+                self.tray_error = Some(error);
+            }
+        }
+        match AppMenu::install(&self.keymap) {
+            Ok(menu) => self.menu = Some(menu),
+            Err(error) => eprintln!("native menu unavailable: {error}"),
+        }
+        match Hotkey::register(commands, waker.clone()) {
+            Ok(hotkey) => self.hotkey = Some(hotkey),
+            Err(error) => eprintln!("global hotkey unavailable: {error}"),
+        }
+    }
+
+    /// Applies everything the worker threads sent since the last call.
+    pub fn drain(&mut self) {
+        let now = Instant::now();
+        if let Some(rx) = &self.db_rx {
+            let messages: Vec<db::Msg> = rx.try_iter().collect();
+            for message in messages {
+                self.apply_db(message, now);
+            }
+        }
+        if let Some(rx) = &self.http_rx {
+            let messages: Vec<http::Msg> = rx.try_iter().collect();
+            for message in messages {
+                self.apply_http(message, now);
+            }
+        }
+        let reports: Vec<update::Report> = self.update_rx.try_iter().collect();
+        for report in reports {
+            self.update_status = report.status.label();
+            self.update_report = Some((now, report));
+        }
+    }
+
+    fn apply_db(&mut self, message: db::Msg, now: Instant) {
+        match message {
+            db::Msg::Rows { seq, first, rows } => {
+                let Some(track) = self.track.as_mut().filter(|track| track.seq == seq) else {
+                    return;
+                };
+                track.first_update.get_or_insert(now);
+                match (&mut self.source, first) {
+                    (Source::Rows(existing), false) => existing.extend(rows),
+                    _ => self.source = Source::Rows(rows),
+                }
+                self.source_version += 1;
+            }
+            db::Msg::QueryDone {
+                seq,
+                total,
+                query_ms,
+            } => {
+                let Some(track) = self.track.as_mut().filter(|track| track.seq == seq) else {
+                    return;
+                };
+                track.done = Some((now, total, query_ms));
+                if total == 0 {
+                    track.first_update.get_or_insert(now);
+                    self.source = Source::Rows(Vec::new());
+                    self.source_version += 1;
+                }
+                self.db_status = format!("database: {total} rows in {query_ms:.0} ms");
+            }
+            db::Msg::Inserted {
+                inserted,
+                total_rows,
+                insert_ms,
+            } => {
+                self.table_rows = Some(total_rows);
+                self.insert_done = Some(InsertDone {
+                    at: now,
+                    inserted,
+                    insert_ms,
+                });
+                self.db_status = format!(
+                    "database: inserted {inserted} rows in {insert_ms:.0} ms, table has {total_rows}"
+                );
+            }
+            db::Msg::Failed(error) => self.db_status = format!("database error: {error}"),
+        }
+    }
+
+    fn apply_http(&mut self, message: http::Msg, now: Instant) {
+        match message {
+            http::Msg::Items {
+                gen_id,
+                rows,
+                bytes,
+                fetch_ms,
+                parse_ms,
+            } => {
+                let Some(track) = self
+                    .http_track
+                    .as_mut()
+                    .filter(|track| track.gen_id == gen_id)
+                else {
+                    return;
+                };
+                track.applied = Some(now);
+                track.fetch_ms = fetch_ms;
+                track.parse_ms = parse_ms;
+                track.bytes = bytes;
+                track.rows = rows.len();
+                self.http_status = format!(
+                    "http: {} rows, {bytes} bytes, fetch {fetch_ms:.0} ms, parse {parse_ms:.0} ms",
+                    rows.len()
+                );
+                self.source = Source::Rows(rows);
+                self.source_version += 1;
+            }
+            http::Msg::Small { gen_id, ok, bytes } => {
+                if gen_id != self.progress.gen_id {
+                    return;
+                }
+                if ok {
+                    self.progress.done += 1;
+                } else {
+                    self.progress.failed += 1;
+                }
+                self.progress.bytes += bytes;
+                self.finish_progress(now);
+            }
+            http::Msg::Failed { gen_id, error } => {
+                if self
+                    .http_track
+                    .as_ref()
+                    .is_some_and(|track| track.gen_id == gen_id)
+                {
+                    self.http_error = Some(error.clone());
+                    self.http_status = format!("http error: {error}");
+                } else if gen_id == self.progress.gen_id {
+                    self.progress.failed += 1;
+                    self.http_error = Some(error);
+                    self.finish_progress(now);
+                }
+            }
+        }
+    }
+
+    fn finish_progress(&mut self, now: Instant) {
+        let progress = &mut self.progress;
+        self.http_status = format!(
+            "http: {}/{} requests done, {} failed",
+            progress.done, progress.total, progress.failed
+        );
+        if progress.done + progress.failed >= progress.total {
+            progress.finished = Some(now);
+        }
+    }
+
+    // ---- actions --------------------------------------------------------------------------
+
+    fn db_handle(&mut self) -> Option<&mut DbHandle> {
+        if self.db.is_none() {
+            let path = self.cfg.db.clone()?;
+            let waker = self.waker.clone()?;
+            let (handle, rx) = DbHandle::spawn(path, waker);
+            self.db = Some(handle);
+            self.db_rx = Some(rx);
+        }
+        self.db.as_mut()
+    }
+
+    /// Queries all rows (`None`) or the rows whose name contains `pattern`.
+    pub fn start_query(&mut self, pattern: Option<String>) {
+        let now = Instant::now();
+        let Some(db) = self.db_handle() else {
+            self.db_status = "database: pass --db=<path> to use SQLite".into();
+            return;
+        };
+        let seq = db.query(pattern);
+        self.track = Some(QueryTrack {
+            seq,
+            requested: now,
+            first_update: None,
+            done: None,
+            visible: None,
+        });
+        self.db_status = "database: querying...".into();
+    }
+
+    pub fn on_search_changed(&mut self) {
+        let pattern = (!self.search.is_empty()).then(|| self.search.clone());
+        self.start_query(pattern);
+    }
+
+    pub fn start_insert(&mut self) {
+        let now = Instant::now();
+        let Some(db) = self.db_handle() else {
+            self.db_status = "database: pass --db=<path> to use SQLite".into();
+            return;
+        };
+        db.insert();
+        self.insert_requested = Some(now);
+        self.insert_done = None;
+        self.db_status = "database: inserting 10000 rows...".into();
+        self.nudge();
+    }
+
+    fn http_handle(&mut self) -> Option<&HttpHandle> {
+        if self.http.is_none() {
+            let waker = self.waker.clone()?;
+            let (handle, rx) = HttpHandle::spawn(self.cfg.http_base.clone(), waker);
+            self.http = Some(handle);
+            self.http_rx = Some(rx);
+        }
+        self.http.as_ref()
+    }
+
+    pub fn start_http_items(&mut self, delay_ms: Option<u32>) {
+        let now = Instant::now();
+        let Some(http) = self.http_handle() else {
+            return;
+        };
+        let gen_id = http.fetch_items(delay_ms);
+        self.http_error = None;
+        self.http_track = Some(HttpTrack {
+            gen_id,
+            requested: now,
+            applied: None,
+            visible: None,
+            fetch_ms: 0.0,
+            parse_ms: 0.0,
+            bytes: 0,
+            rows: 0,
+        });
+        self.http_status = "http: fetching items.json...".into();
+        self.nudge();
+    }
+
+    pub fn start_http_many(&mut self) {
+        let now = Instant::now();
+        let Some(http) = self.http_handle() else {
+            return;
+        };
+        let gen_id = http.fetch_many(http::SMALL_REQUESTS);
+        self.http_error = None;
+        self.http_track = None;
+        self.progress = Progress {
+            gen_id,
+            total: http::SMALL_REQUESTS,
+            started: Some(now),
+            ..Progress::default()
+        };
+        self.http_status = format!("http: 0/{} requests done", http::SMALL_REQUESTS);
+        self.nudge();
+    }
+
+    pub fn start_update_check(&mut self) {
+        let Some(url) = self.cfg.update_url.clone() else {
+            self.update_status = "updates: pass --update-url=<url>".into();
+            return;
+        };
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        let pubkey = self.cfg.update_pubkey.clone().unwrap_or_default();
+        self.update_requested = Some(Instant::now());
+        self.update_report = None;
+        self.update_status = "updates: checking...".into();
+        if let Err(error) = update::spawn_check(url, pubkey, self.update_tx.clone(), waker) {
+            self.update_status = format!("update check could not start: {error}");
+        }
+    }
+
+    // ---- ui -------------------------------------------------------------------------------
+
+    /// Keyboard actions of the main window. Keys the focused widget handles (typing, Home/End in
+    /// the search box) never reach here: cpui gives them to the widget first.
+    fn main_actions(&mut self, ui: &mut Ui<'_>) {
+        for (action, command) in [
+            (Command::NewChild, Cmd::OpenChild),
+            (Command::LoadDb, Cmd::LoadDb),
+            (Command::FetchHttp, Cmd::FetchHttp),
+            (Command::Settings, Cmd::Settings),
+            (Command::Find, Cmd::Find),
+            (Command::ZoomIn, Cmd::ZoomIn),
+            (Command::ZoomOut, Cmd::ZoomOut),
+            (Command::ZoomReset, Cmd::ZoomReset),
+            (Command::Docs, Cmd::Docs),
+        ] {
+            if ui.action(action) {
+                self.apply_cmd(command, ui);
+            }
+        }
+        // Chord: mod-k, then mod-t within two seconds.
+        if ui.action(Command::ChordPrefix) {
+            self.chord = Some(Instant::now());
+        }
+        let pending = self
+            .chord
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
+        ui.set_action_enabled(Command::ChordDark, pending);
+        if ui.action(Command::ChordDark) && pending {
+            self.chord = None;
+            self.apply_cmd(Cmd::ToggleDark, ui);
+        }
+        if !pending {
+            self.chord = None;
+        }
+        // List navigation.
+        let len = self.source.len();
+        let last = len.saturating_sub(1);
+        let before = self.selected;
+        if ui.action(Command::ListUp) {
+            self.selected = self.selected.saturating_sub(1);
+        }
+        if ui.action(Command::ListDown) {
+            self.selected = (self.selected + 1).min(last);
+        }
+        if ui.action(Command::ListPageUp) {
+            self.selected = self.selected.saturating_sub(PAGE_ROWS);
+        }
+        if ui.action(Command::ListPageDown) {
+            self.selected = (self.selected + PAGE_ROWS).min(last);
+        }
+        if ui.action(Command::ListHome) {
+            self.selected = 0;
+        }
+        if ui.action(Command::ListEnd) {
+            self.selected = last;
+        }
+        self.selected = self.selected.min(last);
+        if self.selected != before {
+            self.scroll_target = Some(self.selected);
+        }
+        if ui.action(Command::OpenRow) {
+            self.open_selected_row(ui);
+        }
+        if ui.action(Command::CopyRow)
+            && let Some((_, text)) = self.row_at(self.selected)
+        {
+            ui.copy_text(text);
+        }
+    }
+
+    fn row_at(&self, index: usize) -> Option<(i64, String)> {
+        match &self.source {
+            Source::Placeholder => (index < crate::data::PLACEHOLDER_ROWS)
+                .then(|| (index as i64 + 1, format!("placeholder item {}", index + 1))),
+            Source::Rows(rows) => rows.get(index).map(|row| (row.id, row.text.clone())),
+        }
+    }
+
+    /// Opens the selected row in the first free child window.
+    pub fn open_selected_row(&mut self, host: &mut dyn Host) {
+        let Some(row) = self.row_at(self.selected) else {
+            return;
+        };
+        if let Some(n) = next_free_child(|window| host.is_open(window)) {
+            self.child_rows[n as usize - 1] = Some(row);
+            host.open(child_window(n), child_options(n));
+        }
+    }
+
+    fn delete_row(&mut self, index: usize) {
+        if matches!(self.source, Source::Placeholder) {
+            let rows = (0..crate::data::PLACEHOLDER_ROWS)
+                .map(|i| Row {
+                    id: i as i64 + 1,
+                    text: format!("placeholder item {}", i + 1),
+                })
+                .collect();
+            self.source = Source::Rows(rows);
+        }
+        if let Source::Rows(rows) = &mut self.source
+            && index < rows.len()
+        {
+            rows.remove(index);
+            self.source_version += 1;
+        }
+    }
+
+    fn main_ui(&mut self, ui: &mut Ui<'_>) {
+        let new_frame = self.frame_stamp != ui.elapsed();
+        self.frame_stamp = ui.elapsed();
+        if new_frame {
+            self.is_dark = ui.theme().is_dark();
+            if let Some(appearance) = self.pending_appearance.take() {
+                ui.set_appearance(appearance);
+            }
+            if (self.zoom - self.applied_zoom).abs() > f32::EPSILON {
+                ui.set_text_scale(TextScale::Fixed(self.zoom));
+                self.applied_zoom = self.zoom;
+            }
+            if !self.cfg.native_titlebar {
+                platform::fit_traffic_lights(MAIN_TITLE, platform::TITLE_BAR_HEIGHT);
+            }
+        }
+        self.main_actions(ui);
+        self.scenario_step(ui);
+        self.state_step(ui);
+        let open_children = (1..=MAX_CHILDREN)
+            .filter(|n| ui.is_window_open(child_window(*n)))
+            .count();
+        let free_child = next_free_child(|window| ui.is_window_open(window));
+        let insets = ui.title_bar_insets();
+        let theme = ui.theme();
+        let insert_busy = self.insert_busy();
+        let mut row_action: Option<(usize, RowAction)> = None;
+        let mut clicked_row: Option<usize> = None;
+        ui.column().fill().children(|ui| {
+            // Custom title bar: the native one is hidden and its area belongs to the content. The
+            // traffic lights sit in the left inset; the bar drags the window and a double click
+            // zooms it.
+            ui.row()
+                .w_fill()
+                .h(platform::TITLE_BAR_HEIGHT as f32)
+                .pl(insets.left.max(12.0))
+                .pr(12)
+                .gap(12)
+                .items_center()
+                .bg_surface()
+                .drag_window()
+                .children(|ui| {
+                    ui.text(MAIN_TITLE).font_bold();
+                    let search = ui
+                        .text_input(&mut self.search)
+                        .placeholder("Search items (LIKE)")
+                        .w(300)
+                        .small()
+                        .response();
+                    if search.changed() {
+                        self.on_search_changed();
+                    }
+                    if std::mem::take(&mut self.focus_search) {
+                        ui.focus(&search);
+                    }
+                    ui.spacer();
+                    ui.text(format_args!("{} rows", self.source.len())).muted();
+                    ui.custom_area(HEARTBEAT, 96, 8);
+                });
+            ui.column().fill().p(12).gap(8).children(|ui| {
+                ui.row().w_fill().gap(8).children(|ui| {
+                    if ui
+                        .button(format_args!("Clicked {} times", self.clicks))
+                        .primary()
+                        .clicked()
+                    {
+                        self.clicks += 1;
+                    }
+                    let label = format!("Open child ({open_children}/{MAX_CHILDREN})");
+                    if ui.button(label).disabled(free_child.is_none()).clicked() {
+                        self.apply_cmd(Cmd::OpenChild, ui);
+                    }
+                    if ui.button("Fonts").clicked() {
+                        self.apply_cmd(Cmd::ShowFonts, ui);
+                    }
+                    if ui.button("Check for updates").clicked() {
+                        self.apply_cmd(Cmd::CheckUpdate, ui);
+                    }
+                    ui.text(&self.update_status).muted();
+                });
+                ui.row().w_fill().gap(8).children(|ui| {
+                    if ui.button("Load").clicked() {
+                        self.apply_cmd(Cmd::LoadDb, ui);
+                    }
+                    if ui.button("Insert 10k").disabled(insert_busy).clicked() {
+                        self.apply_cmd(Cmd::InsertRows, ui);
+                    }
+                    ui.text(&self.db_status).muted();
+                });
+                ui.row().w_fill().gap(8).children(|ui| {
+                    if ui.button("Fetch").clicked() {
+                        self.apply_cmd(Cmd::FetchHttp, ui);
+                    }
+                    if ui.button("Fetch 100").clicked() {
+                        self.start_http_many();
+                    }
+                    if self.progress.total > 0 {
+                        let fraction = (self.progress.done + self.progress.failed) as f64
+                            / self.progress.total as f64;
+                        ui.progress(fraction).w(160);
+                    }
+                    ui.text(&self.http_status).muted();
+                });
+                if let Some(error) = &self.tray_error {
+                    ui.text(format_args!("tray unavailable: {error}")).muted();
+                }
+                let selected = self.selected;
+                let list = ui
+                    .list(self.source.len())
+                    .row_height(ROW_HEIGHT)
+                    .fill()
+                    .show(|ui, index| {
+                        let (id, placeholder_text, rows_text) = match &self.source {
+                            Source::Placeholder => (index as i64 + 1, true, ""),
+                            Source::Rows(rows) => (rows[index].id, false, rows[index].text.as_str()),
+                        };
+                        let (_, response) = ui
+                            .row()
+                            .fill()
+                            .px(8)
+                            .gap(12)
+                            .when(index == selected, |row| row.bg(theme.accent.alpha(0.18)))
+                            .children_with_response(|ui| {
+                                ui.text(id).mono().w(80).text_align(Align::End);
+                                if placeholder_text {
+                                    ui.text(format_args!("placeholder item {id}"));
+                                } else {
+                                    ui.text(rows_text);
+                                }
+                            });
+                        if response.clicked() {
+                            clicked_row = Some(index);
+                        }
+                        let name = if placeholder_text {
+                            format!("placeholder item {id}")
+                        } else {
+                            rows_text.split("  ").next().unwrap_or_default().to_string()
+                        };
+                        ui.context_menu(&response).children(|ui| {
+                            if ui.menu_item("Copy Name").clicked() {
+                                ui.copy_text(&name);
+                                row_action = Some((index, RowAction::CopyName));
+                            }
+                            if ui.menu_item("Copy as JSON").clicked() {
+                                let json = serde_json::json!({
+                                    "id": id,
+                                    "name": name,
+                                    "text": if placeholder_text { name.as_str() } else { rows_text },
+                                });
+                                ui.copy_text(json.to_string());
+                                row_action = Some((index, RowAction::CopyJson));
+                            }
+                            if ui.menu_item("Delete Row").clicked() {
+                                row_action = Some((index, RowAction::Delete));
+                            }
+                        });
+                    });
+                if let Some(row) = self.scroll_target.take() {
+                    ui.scroll_to_row(&list, row);
+                }
+            });
+        });
+        if let Some(index) = clicked_row {
+            self.selected = index;
+        }
+        if let Some((index, RowAction::Delete)) = row_action {
+            self.delete_row(index);
+        }
+    }
+
+    fn child_ui(&mut self, ui: &mut Ui<'_>, n: u32) {
+        let slot = n as usize - 1;
+        self.child_first_ui[slot].get_or_insert_with(Instant::now);
+        self.child_ui_calls[slot] += 1;
+        // The window exists after the first pass; give it a blurred backdrop on the second.
+        if self.child_ui_calls[slot] == 2 && self.cfg.tray {
+            self.vibrancy[slot] = platform::add_vibrancy(&format!("Child {n}"), 12.0);
+        }
+        if ui.action(Command::CloseChild) {
+            ui.close_window();
+        }
+        let theme = ui.theme();
+        let row = self.child_rows[slot].clone();
+        // Rounded, translucent fill over the (blurred) backdrop; the window itself is frameless.
+        ui.column()
+            .fill()
+            .bg(theme.background.alpha(0.6))
+            .rounded(12)
+            .border(1, theme.border)
+            .children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .h(36)
+                    .px(10)
+                    .gap(4)
+                    .items_center()
+                    .drag_window()
+                    .children(|ui| {
+                        if ui
+                            .button("Close")
+                            .icon(IconName::Close)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip("Close")
+                            .clicked()
+                        {
+                            ui.close_window();
+                        }
+                        if ui
+                            .button("Minimize")
+                            .icon(IconName::Minus)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip("Minimize")
+                            .clicked()
+                        {
+                            platform::minimize(&format!("Child {n}"));
+                        }
+                        ui.spacer();
+                        ui.text(format_args!("Child {n}")).font_medium();
+                        ui.spacer();
+                    });
+                ui.column().fill().p(16).gap(10).children(|ui| {
+                    ui.heading(format_args!("Child window {n}"));
+                    if let Some((id, text)) = &row {
+                        ui.text(format_args!("Row {id}")).font_medium();
+                        ui.text(text).mono();
+                    }
+                    ui.text(format_args!("Clicks in the main window: {}", self.clicks))
+                        .muted();
+                    if ui.button("Increment main counter").primary().clicked() {
+                        self.clicks += 1;
+                    }
+                });
+            });
+    }
+
+    fn settings_ui(&mut self, ui: &mut Ui<'_>) {
+        ui.column().fill().p(16).gap(10).children(|ui| {
+            ui.heading("Settings");
+            let mut dark = self.is_dark;
+            if ui.switch(&mut dark, "Dark mode").changed() {
+                self.apply_cmd(Cmd::ToggleDark, ui);
+            }
+            ui.row().gap(8).children(|ui| {
+                ui.text(format_args!("UI zoom {:.0}%", self.zoom * 100.0));
+                if ui.button("-").small().clicked() {
+                    self.apply_cmd(Cmd::ZoomOut, ui);
+                }
+                if ui.button("+").small().clicked() {
+                    self.apply_cmd(Cmd::ZoomIn, ui);
+                }
+                if ui.button("Reset").small().clicked() {
+                    self.apply_cmd(Cmd::ZoomReset, ui);
+                }
+            });
+        });
+    }
+
+    fn fonts_ui(&mut self, ui: &mut Ui<'_>) {
+        let embedded = !self.cfg.no_embedded_fonts;
+        let families = [
+            (
+                if embedded {
+                    "Allo (embedded)"
+                } else {
+                    "Allo (not embedded, system UI font)"
+                },
+                cpui::FontKind::Ui,
+            ),
+            (
+                if embedded {
+                    "Obel Mono (embedded)"
+                } else {
+                    "Obel Mono (not embedded, system mono font)"
+                },
+                cpui::FontKind::Mono,
+            ),
+            ("Helvetica Neue (system)", HELVETICA_NEUE),
+            ("Menlo (system)", MENLO),
+        ];
+        let weights = [
+            ("Regular", FontWeight::NORMAL),
+            ("Medium", FontWeight::MEDIUM),
+            ("Bold", FontWeight::BOLD),
+        ];
+        ui.column().fill().p(16).gap(4).children(|ui| {
+            ui.heading("Fonts");
+            for (family, kind) in families {
+                ui.text(family).muted();
+                for (weight_name, weight) in weights {
+                    ui.text(format_args!(
+                        "{weight_name}: The quick brown fox 0123456789 \u{c5}\u{e4}\u{f6} \u{65e5}\u{672c}\u{8a9e} \u{2192}"
+                    ))
+                    .font(kind)
+                    .font_weight(weight)
+                    .text_size(15);
+                }
+            }
+        });
+    }
+}
+
+/// The app quits when the main window is gone, unless the tray hid it: children close with
+/// their parent because quitting closes every window.
+pub fn should_quit(windows: &[Window], hidden_by_tray: bool) -> bool {
+    !windows.contains(&Window::MAIN) && !hidden_by_tray
+}
+
+impl App for Bench {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        // With the `hot-reload` feature every frame goes through subsecond, so a patched
+        // `ui_inner` (and everything it calls) takes effect on the next frame.
+        #[cfg(feature = "hot-reload")]
+        subsecond::call(|| self.ui_inner(ui));
+        #[cfg(not(feature = "hot-reload"))]
+        self.ui_inner(ui);
+    }
+
+    fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+        if tag != HEARTBEAT {
+            return;
+        }
+        // `paint` runs once per damaged rectangle, so a frame can call it several times. The
+        // frame start time (`Ui::elapsed`) is the same in all of them: count one frame each.
+        if self.counted_stamp != Some(self.frame_stamp) {
+            self.counted_stamp = Some(self.frame_stamp);
+            let now = Instant::now();
+            self.frames.tick(now);
+            self.mark_visible(now);
+        }
+        let fraction = self.heartbeat.elapsed().as_secs_f32().fract();
+        let bar = Rect::new(rect.x, rect.y, rect.w * fraction, rect.h);
+        frame.rounded(bar, 2.0, Color::hex(0x2563eb));
+    }
+
+    fn update(&mut self, app: &mut AppControl<'_>) {
+        let waker = app.waker();
+        let outcome = self.update_core(app.windows(), &waker, app.reopened());
+        for (window, options) in outcome.open {
+            app.open_window(window, options);
+        }
+        for window in outcome.close {
+            app.close_window(window);
+        }
+        if outcome.quit {
+            self.shutdown();
+            app.quit();
+        }
+    }
+}
+
+impl Bench {
+    fn ui_inner(&mut self, ui: &mut Ui<'_>) {
+        let window = ui.window();
+        self.announce(window);
+        if window == Window::MAIN {
+            self.main_ui(ui);
+        } else if window == fonts_window() {
+            self.fonts_seen = true;
+            self.fonts_ui(ui);
+        } else if window == settings_window() {
+            self.settings_ui(ui);
+        } else if let Some(n) = child_number(window) {
+            self.child_ui(ui, n);
+        }
+    }
+
+    /// Prints `WINDOW_ID=<windowNumber> NAME=<name>` once per opened window, so a script can
+    /// capture it with `screencapture -l`.
+    fn announce(&mut self, window: Window) {
+        if self.announced.contains(&window) {
+            return;
+        }
+        let (title, name) = if window == Window::MAIN {
+            (MAIN_TITLE.to_string(), "main".to_string())
+        } else if window == fonts_window() {
+            ("Fonts".to_string(), "fonts".to_string())
+        } else if window == settings_window() {
+            ("Settings".to_string(), "settings".to_string())
+        } else if let Some(n) = child_number(window) {
+            (format!("Child {n}"), format!("child-{n}"))
+        } else {
+            return;
+        };
+        if let Some(number) = platform::window_number(&title) {
+            println!("WINDOW_ID={number} NAME={name}");
+            crate::flush_stdout();
+            self.announced.push(window);
+        }
+    }
+
+    /// Marks the first painted frame that shows rows applied for the latest query or fetch.
+    fn mark_visible(&mut self, now: Instant) {
+        if let Some(track) = &mut self.track
+            && track.visible.is_none()
+            && track.first_update.is_some()
+        {
+            track.visible = Some(now);
+        }
+        if let Some(track) = &mut self.http_track
+            && track.visible.is_none()
+            && track.applied.is_some()
+        {
+            track.visible = Some(now);
+        }
+    }
+
+    /// Cancels background work before the app exits.
+    pub fn shutdown(&mut self) {
+        if let Some(http) = &self.http {
+            http.cancel();
+        }
+        self.db = None;
+        self.http = None;
+    }
+}
