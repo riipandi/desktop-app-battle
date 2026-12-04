@@ -16,6 +16,7 @@ mod format;
 mod grid;
 mod highlight;
 mod images;
+mod integration;
 mod layout_demo;
 mod markdown;
 mod net;
@@ -86,6 +87,8 @@ struct Cli {
     state: Option<String>,
     theme: Option<ThemeChoice>,
     theme_file: Option<PathBuf>,
+    /// A `battle://` link given on the command line (what the system passes a second launch).
+    open_url: Option<String>,
 }
 
 fn parse_cli() -> Result<Cli, String> {
@@ -108,6 +111,7 @@ fn parse_cli() -> Result<Cli, String> {
         state: None,
         theme: None,
         theme_file: None,
+        open_url: None,
     };
     for argument in std::env::args().skip(1) {
         match argument.split_once('=') {
@@ -115,6 +119,7 @@ fn parse_cli() -> Result<Cli, String> {
             None if argument == "--no-embedded-fonts" => cli.embedded_fonts = false,
             None if argument == "--native-titlebar" => cli.native_titlebar = true,
             None if argument == "--tray-only" => cli.tray_only = true,
+            None if argument.starts_with("battle://") => cli.open_url = Some(argument.clone()),
             Some(("--scenario", name)) => {
                 cli.scenario = Some(
                     Scenario::parse(name).ok_or_else(|| format!("unknown scenario '{name}'"))?,
@@ -195,14 +200,47 @@ fn main() {
         (None, false, Some(state)) => Startup::State(state),
         (None, false, None) => Startup::Interactive,
     };
-    Application::new().run(move |cx: &mut App| {
+    // Single instance and deep links only for a normal launch: scenarios and screenshots must
+    // not find, or talk to, a running app.
+    let (message_tx, message_rx) = async_channel::unbounded::<String>();
+    if matches!(startup, Startup::Interactive) {
+        let first = cli.open_url.clone().unwrap_or_else(|| "focus".into());
+        match integration::claim_instance(&integration::socket_path(), &first) {
+            Ok(integration::Instance::Secondary) => {
+                println!("ALREADY_RUNNING: told the running instance");
+                return;
+            }
+            Ok(integration::Instance::Primary(listener)) => {
+                integration::listen(listener, message_tx.clone());
+                if let Some(url) = cli.open_url.clone() {
+                    message_tx.try_send(url).ok();
+                }
+            }
+            Err(error) => eprintln!("single instance is off: {error}"),
+        }
+    }
+    let app = Application::new();
+    let url_tx = message_tx.clone();
+    // macOS hands URLs of the registered scheme (a bundle's Info.plist) to the running app.
+    app.on_open_urls(move |urls| {
+        for url in urls {
+            url_tx.try_send(url).ok();
+        }
+    });
+    app.run(move |cx: &mut App| {
         #[cfg(feature = "hotpatch")]
         install_hotpatch(cx);
-        launch(cx, cli, startup, entry)
+        launch(cx, cli, startup, entry, message_rx)
     });
 }
 
-fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
+fn launch(
+    cx: &mut App,
+    cli: Cli,
+    startup: Startup,
+    entry: Instant,
+    messages: async_channel::Receiver<String>,
+) {
     let fonts = if cli.embedded_fonts {
         match fonts::load_embedded(cx) {
             Ok(_) => Fonts::embedded(),
@@ -287,6 +325,30 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
         eprintln!("theme file is not watched: {error}");
     }
     actions::register_global_handlers(cx, main);
+    // A second launch or a `battle://` link: focus the window, then open what the link names.
+    cx.spawn(async move |cx| {
+        while let Ok(message) = messages.recv().await {
+            let handled = cx.update(|cx| {
+                cx.activate(true);
+                main.update(cx, |view, window, cx| {
+                    window.activate_window();
+                    if let Some(link) = integration::parse_deep_link(&message) {
+                        view.open_deep_link(link, window, cx);
+                    }
+                })
+                .ok();
+            });
+            if handled.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+    // Dock menu (right-click on the Dock icon): the same action as File > Open child.
+    cx.set_dock_menu(vec![gpui::MenuItem::action(
+        "Open Window",
+        actions::OpenChild,
+    )]);
     actions::apply_menus(cx);
     platform::set_help_menu();
 

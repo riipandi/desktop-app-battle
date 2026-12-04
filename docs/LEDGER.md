@@ -48,9 +48,9 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 6   | Clipboard and drag and drop           | partial KI-097 | partial KI-075 | partial KI-077 |
 | 7   | Dialogs                               | partial KI-098 | partial KI-078 | partial KI-082 |
 | 8   | Notifications                         | partial KI-097 | partial KI-080 | partial KI-089 |
-| 9   | Single instance and deep link         | todo           | partial KI-114 | todo           |
-| 10  | Dock and autostart                    | todo           | partial KI-115 | todo           |
-| 11  | Secure storage                        | todo           | done           | todo           |
+| 9   | Single instance and deep link         | todo           | partial KI-114 | partial KI-116 |
+| 10  | Dock and autostart                    | todo           | partial KI-115 | partial KI-117 |
+| 11  | Secure storage                        | todo           | done           | done           |
 | 12  | Animation                             | todo           | todo           | todo           |
 | 13  | Web view                              | todo           | partial KI-109 | partial KI-113 |
 | 14  | Crash handling                        | done KI-100    | done           | done           |

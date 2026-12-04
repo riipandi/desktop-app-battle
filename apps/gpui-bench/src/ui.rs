@@ -350,7 +350,11 @@ impl MainView {
         let start_route = endpoints.start_route;
         let search = cx.new(|cx| TextInput::new("Search items", cx));
         let subscriptions = vec![
-            cx.observe(&shared, |_, _, cx| cx.notify()),
+            cx.observe(&shared, |_, shared, cx| {
+                // The Dock badge counts the open child windows.
+                platform::set_dock_badge(shared.read(cx).children.len());
+                cx.notify();
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 actions::sync_system_appearance(cx, Theme::is_dark_appearance(window.appearance()));
                 actions::refresh_system_settings(cx);

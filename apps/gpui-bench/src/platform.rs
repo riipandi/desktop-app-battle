@@ -365,6 +365,29 @@ mod mac {
         style == 0
     }
 
+    /// The Dock tile badge (`NSApp.dockTile.badgeLabel`); `None` clears it.
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn set_dock_badge(label: Option<&str>) {
+        let (Some(application), Some(string_class)) =
+            (AnyClass::get(c"NSApplication"), AnyClass::get(c"NSString"))
+        else {
+            return;
+        };
+        let text = std::ffi::CString::new(label.unwrap_or("")).unwrap_or_default();
+        // SAFETY: AppKit calls on the main thread (the view's update runs there); the NSString
+        // is autoreleased and `setBadgeLabel:` copies it.
+        unsafe {
+            let shared: *mut AnyObject = msg_send![application, sharedApplication];
+            let tile: *mut AnyObject = msg_send![shared, dockTile];
+            let value: *mut AnyObject = if label.is_some() {
+                msg_send![string_class, stringWithUTF8String: text.as_ptr()]
+            } else {
+                std::ptr::null_mut()
+            };
+            let _: () = msg_send![tile, setBadgeLabel: value];
+        }
+    }
+
     pub fn show_about_panel() {
         let Some(application) = AnyClass::get(c"NSApplication") else {
             return;
@@ -637,6 +660,14 @@ pub fn scrollers_always_visible() -> bool {
     {
         false
     }
+}
+
+/// The Dock badge shows `count` (the open child windows); zero clears it. macOS only.
+pub fn set_dock_badge(count: usize) {
+    #[cfg(all(target_os = "macos", not(test)))]
+    mac::set_dock_badge((count > 0).then(|| count.to_string()).as_deref());
+    #[cfg(any(not(target_os = "macos"), test))]
+    let _ = count;
 }
 
 /// Drags the file at `path` out of the window (macOS only; false elsewhere or when AppKit

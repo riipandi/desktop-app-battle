@@ -18,6 +18,9 @@ use crate::ui::{MainView, Theme, button, enabled_when, layout};
 
 pub const SIDEBAR_WIDTH: f32 = 200.0;
 
+/// The dummy API token of Settings > API Token.
+const DUMMY_TOKEN: &str = "battle-gpui-dummy-token-0123456789";
+
 /// How many `SettingsView`s were built. A test reads it to show the page is rebuilt on every
 /// visit.
 pub static SETTINGS_BUILT: AtomicUsize = AtomicUsize::new(0);
@@ -278,6 +281,28 @@ impl MainView {
             .into_any_element()
     }
 
+    /// A `battle://` link (or a message from a second instance): `row/<id>` opens that row's
+    /// page, `route/<path>` any route.
+    pub fn open_deep_link(
+        &mut self,
+        link: crate::integration::DeepLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::integration::DeepLink;
+        let route = match link {
+            DeepLink::Row(id) => Some(Route::Item(id)),
+            DeepLink::Route(path) => Route::parse(&path),
+        };
+        match route {
+            Some(route) => self.navigate(route, window, cx),
+            None => {
+                self.status = "That link does not name a page in this app.".into();
+                cx.notify();
+            }
+        }
+    }
+
     /// Shows the Files page and opens `path` in it: a file dropped on the window, a Home list
     /// drop that is not JSON, or File > Open File.
     pub fn open_in_files(
@@ -415,6 +440,11 @@ pub fn on_navigation_buttons(
 pub struct SettingsView {
     /// Text size steps picked but not yet applied.
     pending_zoom: i32,
+    /// What the Keychain row says: the result of the last Save, Read or Remove.
+    token_status: SharedString,
+    /// The login item (a LaunchAgent) exists.
+    launch_at_login: bool,
+    launch_status: Option<SharedString>,
 }
 
 impl SettingsView {
@@ -446,7 +476,61 @@ impl SettingsView {
         SETTINGS_BUILT.fetch_add(1, Ordering::Relaxed);
         Self {
             pending_zoom: cx.global::<UiState>().zoom_steps,
+            token_status: "Nothing read yet".into(),
+            launch_at_login: crate::integration::home()
+                .is_some_and(|home| crate::integration::launch_at_login(&home)),
+            launch_status: None,
         }
+    }
+
+    /// Saves the dummy API token in the Keychain.
+    fn save_token(&mut self, cx: &mut Context<Self>) {
+        self.token_status = match crate::integration::keychain_set(DUMMY_TOKEN) {
+            Ok(()) => "Saved to the Keychain".into(),
+            Err(error) => format!("Could not save: {error}").into(),
+        };
+        cx.notify();
+    }
+
+    /// Reads it back (the token itself is not shown, only that it matches).
+    fn read_token(&mut self, cx: &mut Context<Self>) {
+        self.token_status = match crate::integration::keychain_get() {
+            Ok(Some(token)) if token == DUMMY_TOKEN => {
+                "Read back from the Keychain: it matches".into()
+            }
+            Ok(Some(_)) => "Read back a different value".into(),
+            Ok(None) => "The Keychain has no token".into(),
+            Err(error) => format!("Could not read: {error}").into(),
+        };
+        cx.notify();
+    }
+
+    fn remove_token(&mut self, cx: &mut Context<Self>) {
+        self.token_status = match crate::integration::keychain_delete() {
+            Ok(()) => "Removed from the Keychain".into(),
+            Err(error) => format!("Could not remove: {error}").into(),
+        };
+        cx.notify();
+    }
+
+    /// Adds or removes the login item.
+    fn toggle_launch_at_login(&mut self, cx: &mut Context<Self>) {
+        let on = !self.launch_at_login;
+        let result = crate::integration::home()
+            .ok_or_else(|| "no home folder".to_string())
+            .and_then(|home| {
+                let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+                crate::integration::set_launch_at_login(&home, &exe, on)
+                    .map_err(|error| error.to_string())
+            });
+        match result {
+            Ok(()) => {
+                self.launch_at_login = on;
+                self.launch_status = None;
+            }
+            Err(error) => self.launch_status = Some(format!("Could not change it: {error}").into()),
+        }
+        cx.notify();
     }
 }
 
@@ -551,6 +635,99 @@ impl Render for SettingsView {
                                         |dir| dir.display().to_string().into(),
                                     )),
                             ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.spacing_sm))
+                    .child(div().font_weight(FontWeight::MEDIUM).child("API Token"))
+                    .child(
+                        div()
+                            .text_color(theme.text_muted)
+                            .child("Stores a dummy token in the macOS Keychain and reads it back."),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(layout::GAP))
+                            .mt(px(theme.spacing_sm))
+                            .child(
+                                button("token-save", "Save Token", 112.0, 5, theme)
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_token(cx))),
+                            )
+                            .child(
+                                button("token-read", "Read Back", 104.0, 6, theme)
+                                    .on_click(cx.listener(|this, _, _, cx| this.read_token(cx))),
+                            )
+                            .child(
+                                button("token-remove", "Remove", 88.0, 7, theme)
+                                    .on_click(cx.listener(|this, _, _, cx| this.remove_token(cx))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_color(theme.text_muted)
+                                    .child(self.token_status.clone()),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.spacing_sm))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Launch at Login"),
+                    )
+                    .child(div().text_color(theme.text_muted).child(
+                        "Starts the app when you log in (a LaunchAgent in ~/Library/LaunchAgents).",
+                    ))
+                    .child(
+                        div()
+                            .id("launch-at-login")
+                            .tab_index(8)
+                            .flex()
+                            .items_center()
+                            .gap(px(theme.spacing_sm))
+                            .mt(px(theme.spacing_sm))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .size(px(16.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(if self.launch_at_login {
+                                        theme.accent
+                                    } else {
+                                        theme.border
+                                    })
+                                    .bg(if self.launch_at_login {
+                                        theme.accent
+                                    } else {
+                                        theme.surface
+                                    })
+                                    .text_size(px(theme.font_sm))
+                                    .text_color(theme.background)
+                                    .child(if self.launch_at_login { "\u{2713}" } else { "" }),
+                            )
+                            .child("Launch at login")
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.toggle_launch_at_login(cx)),
+                            ),
+                    )
+                    .children(
+                        self.launch_status
+                            .clone()
+                            .map(|status| div().text_color(theme.danger).child(status)),
                     ),
             )
     }

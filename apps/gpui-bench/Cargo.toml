@@ -35,6 +35,7 @@ syntect = { version = "5", default-features = false, features = ["default-syntax
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"
 notify-rust = "4"
+security-framework = "3"
 
 [features]
 # Development only: hot patching through `dx serve --hotpatch` (not part of release builds).
