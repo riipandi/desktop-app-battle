@@ -978,9 +978,34 @@ and three manifests with the `minisign` crate:
 
 The public key goes in with `--update-pubkey=<base64>` (extra flag: the key is random per run).
 Timing: manifest 119 to 214 ms (most of it creating a `reqwest` blocking client and loading the
-system roots), download plus verify of the 8 KiB artifact 109 to 185 ms. Install, relaunch,
-progress and rollback are not wired (spec: verified at the packaging stage); the crate offers
-`download_extended` with a chunk callback and `install`, with no rollback and no channels.
+system roots), download plus verify of the 8 KiB artifact 109 to 185 ms. Progress and rollback
+are not wired; the crate offers `download_extended` with a chunk callback and `install`, with no
+rollback and no channels.
+
+**Install and relaunch** (wired in the packaging stage, `src/update.rs`). The check keeps the
+verified bytes, so the main window shows "Install and Relaunch" next to "Check for Updates…" once
+the status reads "Version <v> is available." The button runs `Update::install` on a worker thread
+(it extracts the `.app.tar.gz`, moves the running bundle to a temp folder, renames the new one into
+place and touches it), then spawns `sh` that waits for this process to exit and runs
+`open -n <bundle>`; the app quits on the install result. The new process has to start after the old
+one has gone, because the single-instance socket would otherwise send it away. The button path was
+not clicked (KI-136); the scenario path was run. `--scenario=update-install` opens no window and
+does the same steps in `main`, then spawns `<exe> --exit-after-first-frame` with its stdout appended
+to `BATTLE_RELAUNCH_LOG`. `make update-e2e APP=cpui` (0.1.0 installed in a temp folder, signed 0.2.0
+payload, local fixture server) passes, last run on this laptop:
+
+| Field                     | Value                                                                           |
+| ------------------------- | ------------------------------------------------------------------------------- |
+| `download_ms`             | 120.93 (first run 124.86): request to verified bytes                            |
+| `install_ms`              | 62.6 (first run 66.45): extract, swap, touch                                    |
+| `relaunch_first_frame_ms` | 532.6 (first run 564.5): the relaunched 0.2.0 instance                          |
+| `total_ms`                | 1120 (first run 1138): positive case, launch to the relaunch's first frame line |
+| `bundle_version_after`    | `0.2.0`; `codesign --verify --deep --strict` passes                             |
+| `tamper_rejected`         | `true`: `signature_valid` false, bundle stays `0.1.0`                           |
+
+`Update::install` swaps the directory and does not re-sign it; the bundle still verifies because
+the 0.2.0 payload was packaged (ad-hoc signed) before it was archived. A replaced bundle is a new
+code identity for Gatekeeper and the Keychain in a signed release; that was not tried.
 
 **Binary size added by the updater**: not measured by removing it (a build without it was not
 allowed in this session). `cargo bloat --crates` on an unstripped build (11.8 MiB file, 6.3 MiB
@@ -1589,15 +1614,39 @@ Verdict: **neither is in cpui; both are hand-built (a socket and an Apple event 
   handles a queued line in `update`: it brings the main window forward (`show_main`, which also
   reopens it) and follows the link. Verified live: a second launch with `battle://row/3` made the
   running window show the item 3 page, and a launch without a link only focused it.
+
 - **Links**: `battle://row/<id>` opens the row's detail page (and starts loading the list when the
   row is not loaded yet); `battle://route/<path>` navigates to a route. Anything else is refused
   by the parser (unit tested), so the socket and the system event can only navigate.
+
 - **System delivery**: macOS sends a URL as the Apple event `GURL`/`GURL` to an app whose
   `Info.plist` declares the scheme. `links.rs` registers an `NSAppleEventManager` handler through
-  `objc2` (`define_class!`) before the event loop starts, so the link that launched the app is
-  kept. winit does not forward it and cpui has no URL event. It was not exercised: it needs the
-  bundle (KI-114).
-- **Effort**: about 1.5 h; `define_class!` and `AnyThread::alloc` were the only API lookups.
+  `objc2` (`define_class!`) before the event loop starts, so the link that launched the app is kept.
+  winit does not forward it and cpui has no URL event. Verified from a packaged bundle
+  (`scripts/package-macos.sh --out=results/tmp/phase3/cpui cpui`, never `/Applications`), always
+  with `open -a "<path>/Battle CPUI.app" ...` because three apps register `battle://`. The app
+  prints `LINK_OPENED=<url> ROUTE=<route>` and `FILE_OPENED=<path>` (read with `open --stdout`):
+
+  | Case                       | Cold (app not running)         | Warm (running)                                                           |
+  | -------------------------- | ------------------------------ | ------------------------------------------------------------------------ |
+  | `battle://row/12`          | pass, `ROUTE=/item/12`         | pass (`row/7` gave `/item/7`)                                            |
+  | `battle://route/files`     | pass, `ROUTE=/files`           | pass, `ROUTE=/files`                                                     |
+  | `data.csv` with `open -a`  | pass, Files shows 100,000 rows | pass                                                                     |
+  | `doc.md` with `open -a`    | pass                           | pass                                                                     |
+  | second `open -n -a` launch | n/a                            | pass: `INSTANCE=running`, the new process exited, the first kept its PID |
+
+  The CSV case was also checked on a screenshot of the window (Files route, `data.csv`, status
+  "100,000 rows · 12 columns").
+
+- **Open-file events**: not in winit or cpui, so a document opened with the bundle did nothing at
+  first (the `Viewer` document types were declared, no handler existed). `links.rs` now also
+  handles the `aevt`/`odoc` Apple event and queues `file <path>`; the Files route opens it. The
+  handler must be registered from `NSApplicationWillFinishLaunchingNotification`: registered
+  before the event loop AppKit's own `odoc` handler replaced it (no event arrived, cold or warm),
+  and registered in the first `update` it worked warm but missed the file that launched the app.
+
+- **Effort**: about 1.5 h for the socket and the URL handler; the open-file handler and its
+  three tries about 1 h. `define_class!` and `AnyThread::alloc` were the only API lookups.
 
 ## Dock and autostart
 
@@ -1947,6 +1996,18 @@ Friction log, in the order it happened. Times are rough.
     widths do not fit 1024 px (a truncated `Jan 1, 2...` date showed it), found by screenshot.
     A test that dragged the thumb failed because it pressed where the thumb had been before the
     page click moved it (my test, not the bar).
+50. **Install and relaunch** (1 h). `Update::install(bytes)` took the bytes `download` already
+    returned, so keeping them in the report was the whole change; the scenario contract fitted a
+    window-less path in `main`. The one trap was the relaunch: a child spawned while the first
+    instance still held the single-instance socket exits at once ("asked it to come forward"), so
+    the UI path waits for the parent PID in a shell. `make update-e2e` passed on the first run.
+51. **Deep links and open-file from a bundle** (2 h). The URL handler from earlier worked cold and
+    warm on the first try. Opening a `.csv` did nothing: no error, no stdout. Two wrong guesses
+    (registering `odoc` before `cpui::run`, then in the first `update`) before the
+    `NSApplicationWillFinishLaunching` observer. A first build also failed with
+    `error[E0599]: no method named `path` found for enum \`Route\``: the method was `#[cfg(test)]`.
+    Reading app output from `open` needed `--stdout`/`--stderr`, which `open` has but its man page
+    barely mentions.
 
 ## Next steps
 
@@ -1959,8 +2020,9 @@ person at the machine or the bundle, each with a KNOWN_ISSUES entry:
   shell and IME in the terminal (KI-107), the Dock menu clicked and the badge seen (KI-115), a real
   mouse on the scrollbars and the "Always show scroll bars" setting (KI-125), shortcuts while the
   web view has focus (KI-110);
-- the bundle: `battle://` links through the system's URL event (KI-114), which needs
-  `CFBundleURLTypes` at the packaging stage.
+- the bundle: `battle://` links and open-file events through Launch Services were checked at the
+  packaging stage (KI-114); a link clicked in a browser and the focus change on a second launch
+  were not.
 
 Known gaps recorded rather than faked: Markdown rows are wrapped by hand and cannot be selected
 (KI-094), Table has no horizontal scroll (KI-095), the live chart runs at about 18 frames per
