@@ -1576,6 +1576,29 @@ same in the main window next to the sidebar. This needs the internet, unlike the
   app RSS 133 to 153 MB, the WebKit helpers went from 1 to 4 processes and from 2 to 138 MB, both
   messages arrived.
 
+## Single instance and deep links
+
+Verdict: **neither is in cpui; both are hand-built (a socket and an Apple event handler).**
+`instance.rs` (single instance, link parsing) and `links.rs` (the system URL event).
+
+- **Single instance**: a normal launch (no scenario, state or `--exit-after-first-frame`, and not
+  `--no-single-instance`) tries to connect to a Unix socket in the user's temporary folder
+  (`battle-cpui-<uid>.sock`, mode 0600). If someone answers, it sends `focus` (or
+  `open battle://...`) and exits printing `INSTANCE=running`; otherwise it removes a stale socket,
+  binds, and serves lines from a thread that queues them and wakes the app. The first instance
+  handles a queued line in `update`: it brings the main window forward (`show_main`, which also
+  reopens it) and follows the link. Verified live: a second launch with `battle://row/3` made the
+  running window show the item 3 page, and a launch without a link only focused it.
+- **Links**: `battle://row/<id>` opens the row's detail page (and starts loading the list when the
+  row is not loaded yet); `battle://route/<path>` navigates to a route. Anything else is refused
+  by the parser (unit tested), so the socket and the system event can only navigate.
+- **System delivery**: macOS sends a URL as the Apple event `GURL`/`GURL` to an app whose
+  `Info.plist` declares the scheme. `links.rs` registers an `NSAppleEventManager` handler through
+  `objc2` (`define_class!`) before the event loop starts, so the link that launched the app is
+  kept. winit does not forward it and cpui has no URL event. It was not exercised: it needs the
+  bundle (KI-114).
+- **Effort**: about 1.5 h; `define_class!` and `AnyThread::alloc` were the only API lookups.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1785,6 +1808,11 @@ Friction log, in the order it happened. Times are rough.
     name across the machine; wry has no back or forward calls.
 44. **AI-assistant fit, Web view**: no wrong APIs; I first assumed wry would hand back a history
     API. Checking `wry-0.58.2/src/lib.rs` showed `evaluate_script` and `reload` only.
+45. **Single instance and deep links** (1.5 h). A socket was the least code; the live check found
+    a bug in my own code (the filter returned the URL without its `open` prefix, so the first
+    instance came forward but did not navigate), 10 min. `objc2` 0.6 needed `use
+    objc2::AnyThread` for `alloc` on a `define_class!` type: `error[E0599]: no associated function
+    or constant named alloc found for struct UrlHandler`, which does not mention the trait.
 
 ## Next steps
 

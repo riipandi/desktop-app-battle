@@ -20,7 +20,9 @@ mod hotkey;
 mod http;
 mod images;
 mod import;
+mod instance;
 mod layout_ui;
+mod links;
 mod markdown;
 mod menu;
 mod metrics;
@@ -68,10 +70,42 @@ fn main() {
         }
     };
     crash::install_hook();
+    if config.single_instance() && !claim_instance(&config) {
+        return;
+    }
     let options = app::main_options(&config, &keymap);
     if let Err(error) = cpui::run(options, app::Bench::new(config, keymap)) {
         eprintln!("cpui-bench: {error}");
         std::process::exit(1);
+    }
+}
+
+/// Single instance: becomes the running instance (true), or tells the one that runs to come
+/// forward, with the link given on the command line, and returns false.
+fn claim_instance(config: &cli::Config) -> bool {
+    let line = match &config.open_url {
+        Some(url) if instance::parse_link(url).is_some() => format!("open {url}"),
+        _ => "focus".to_string(),
+    };
+    match instance::claim(&instance::socket_path(), std::slice::from_ref(&line)) {
+        Ok(instance::Claim::Second) => {
+            println!("INSTANCE=running: asked it to come forward");
+            flush_stdout();
+            false
+        }
+        Ok(instance::Claim::First(listener)) => {
+            // Registered before the event loop starts so a link that launched the app is kept.
+            links::install();
+            instance::serve(listener);
+            if line.starts_with("open ") {
+                instance::push(line);
+            }
+            true
+        }
+        Err(error) => {
+            eprintln!("cpui-bench: single instance unavailable: {error}");
+            true
+        }
     }
 }
 

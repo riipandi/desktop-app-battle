@@ -1882,7 +1882,22 @@ fn the_live_chart_appends_the_next_rows_at_a_fixed_rate() {
         harness.frame();
     }
     let added = harness.app.charts.appended - before;
-    assert!((6..=20).contains(&added), "{added} rows in 200 ms");
+    // The schedule is absolute (row n is due at n / 60 s after the history), so a stalled machine
+    // catches up but never runs ahead of it: the total stays under 60 per second.
+    let since = harness
+        .app
+        .charts
+        .history_at
+        .unwrap()
+        .elapsed()
+        .as_secs_f64();
+    let limit = (since * 60.0) as usize + 8;
+    assert!(added >= 3, "{added} rows in 200 ms");
+    assert!(
+        harness.app.charts.appended <= limit,
+        "{} rows in {since:.2} s",
+        harness.app.charts.appended
+    );
     assert_eq!(harness.app.charts.live[1].len(), crate::charts::HISTORY);
     // Row t = 10,000 is the first one after the history: series 1 reads 10 + 10000 % 7.
     assert_eq!(
@@ -2114,4 +2129,42 @@ fn the_web_view_window_has_a_toolbar_and_explains_when_there_is_no_window_to_emb
     let back = harness.node(Role::Button, "Back");
     assert!(back.is_disabled());
     assert!(harness.has_label("https://browserleaks.com/webgl"));
+}
+
+// ---- single instance and deep links -----------------------------------------------------------
+
+#[test]
+fn a_row_link_loads_the_list_and_shows_the_rows_page_and_a_route_link_navigates() {
+    use crate::app::Outcome;
+    use crate::router::Route;
+    let db = TempDb::new("links");
+    let mut harness = Harness::new(bench(Some(&db)));
+    let mut outcome = Outcome::default();
+    harness
+        .app
+        .apply_links(vec!["open battle://row/7".into()], true, &mut outcome);
+    assert_eq!(harness.app.router.current(), Route::Item(7));
+    // The row is not loaded yet: the link started the load, and the page shows it when it is in.
+    harness.wait_for("the list", wait_done);
+    assert!(harness.has_label("Item 7"));
+    assert!(harness.has_label("Name"));
+    harness.app.apply_links(
+        vec!["open battle://route/settings".into()],
+        true,
+        &mut outcome,
+    );
+    assert_eq!(harness.app.router.current(), Route::Settings);
+    // A link that is not one of the two forms, and a bare `focus`, change nothing.
+    harness.app.apply_links(
+        vec!["open battle://row/x".into(), "focus".into()],
+        true,
+        &mut outcome,
+    );
+    assert_eq!(harness.app.router.current(), Route::Settings);
+    assert!(outcome.open.is_empty(), "the main window was open already");
+    // With the main window closed, a link asks to open it.
+    harness
+        .app
+        .apply_links(vec!["focus".into()], false, &mut outcome);
+    assert_eq!(outcome.open.len(), 1);
 }

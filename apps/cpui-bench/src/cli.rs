@@ -209,6 +209,10 @@ pub struct Config {
     /// Draw the live chart's lines decimated to one segment pair per pixel column (default: every
     /// segment, the stress case).
     pub chart_decimate: bool,
+    /// A `battle://` link given on the command line, for the running instance to open.
+    pub open_url: Option<String>,
+    /// `--no-single-instance`: do not look for a running instance.
+    pub no_single_instance: bool,
     /// Start with the routing sidebar collapsed (`--sidebar=collapsed`).
     pub sidebar_collapsed: bool,
     /// Take the reports of the panic hook (`crash.rs`). On for the app; the hook's queue is
@@ -250,6 +254,8 @@ impl Default for Config {
             files_dir: None,
             open: None,
             chart_decimate: false,
+            open_url: None,
+            no_single_instance: false,
             sidebar_collapsed: false,
             watch_panics: false,
             http_base: DEFAULT_HTTP_BASE.to_string(),
@@ -285,6 +291,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--images-dir" => config.images_dir = Some(PathBuf::from(need(value)?)),
             "--files-dir" => config.files_dir = Some(PathBuf::from(need(value)?)),
             "--chart-decimate" => config.chart_decimate = true,
+            "--no-single-instance" => config.no_single_instance = true,
+            _ if arg.starts_with("battle://") => config.open_url = Some(arg.clone()),
             "--open" => config.open = Some(PathBuf::from(need(value)?)),
             "--sidebar" => {
                 config.sidebar_collapsed = match need(value)?.as_str() {
@@ -362,6 +370,17 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
         config.route = Some(crate::router::Route::Files);
     }
     Ok(config)
+}
+
+impl Config {
+    /// A normal launch looks for a running instance; scenarios, states and the first-frame probe
+    /// never do (they must be able to run next to the app and next to each other).
+    pub fn single_instance(&self) -> bool {
+        !self.no_single_instance
+            && self.scenario.is_none()
+            && self.state.is_none()
+            && !self.exit_after_first_frame
+    }
 }
 
 #[cfg(test)]

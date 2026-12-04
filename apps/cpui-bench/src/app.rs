@@ -27,6 +27,7 @@ use crate::hotkey::Hotkey;
 use crate::http::{self, HttpHandle};
 use crate::images::{self, ImagesState};
 use crate::import;
+use crate::instance::{self, Link};
 use crate::layout_ui;
 use crate::menu::{AppMenu, MenuState};
 use crate::metrics::{self, FrameRecorder};
@@ -735,6 +736,7 @@ impl Bench {
             }
             self.waker = Some(waker.clone());
             crash::set_waker(waker.clone());
+            instance::set_waker(waker.clone());
             if let Some(path) = self.cfg.theme_file.clone() {
                 self.use_theme_file(&path);
             }
@@ -800,6 +802,7 @@ impl Bench {
                 }
             }
         }
+        self.apply_pending_links(main_open, &mut outcome);
         // A click on the "insert finished" notification is "Show": the window and the list.
         if self.alerts.as_ref().is_some_and(Alerts::clicked) {
             self.navigate(Route::Home);
@@ -879,6 +882,31 @@ impl Bench {
                 .push((Window::MAIN, main_options(&self.cfg, &self.keymap)));
         }
         self.hidden_by_tray = false;
+    }
+
+    /// Handles what the second launch and the system's URL events queued: bring the main window
+    /// forward, then follow a `battle://` link (the row's page, or a route).
+    fn apply_pending_links(&mut self, main_open: bool, outcome: &mut Outcome) {
+        self.apply_links(instance::take_pending(), main_open, outcome);
+    }
+
+    pub fn apply_links(&mut self, lines: Vec<String>, main_open: bool, outcome: &mut Outcome) {
+        for line in lines {
+            self.show_main(main_open, outcome);
+            let Some(link) = line.strip_prefix("open ").and_then(instance::parse_link) else {
+                continue;
+            };
+            match link {
+                Link::Row(id) => {
+                    // A row that is not loaded yet: load the list so the page can show it.
+                    if self.find_row(id).is_none() && self.cfg.db.is_some() {
+                        self.start_query(None);
+                    }
+                    self.navigate(Route::Item(id));
+                }
+                Link::Route(route) => self.navigate(route),
+            }
+        }
     }
 
     fn hide_main(&mut self, main_open: bool, outcome: &mut Outcome) {
