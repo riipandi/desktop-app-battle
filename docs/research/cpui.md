@@ -1097,6 +1097,43 @@ Verdict: **theme system built in; accent, theme files and the menu are app code.
   change p50 8.8 ms; `file_load_ms` 0.12; `file_visible_ms` 267 ms (fade plus about 17 ms of
   watcher latency).
 
+## Text input and editor
+
+Verdict: **built-in single and multi-line text input; no undo, no code editor.** The code editor
+is hand-built (`editor.rs` 816 lines with tests, `editor_ui.rs` 580 lines).
+
+- `Ui::text_input` and `Ui::textarea` (`textarea` is `multiline(3)`) give selection, caret by
+  grapheme and word (`edit.rs`), IME composition, bidi, password and clear buttons, and wrapping
+  (`ui/text_input.rs`, `ui/text_input/editor.rs`). They have no undo and redo (KI-012), no font
+  option (KI-010: the UI font, so the plain tab is not Obel Mono) and no line numbers.
+- The plain tab is that textarea with the 10,001-line `plain.txt`: 300 keystrokes at 30 keys/s cost
+  17.3 ms p50 and 25.5 ms p99 to the presented frame, 23 % of a core. It did not choke on 500 KB.
+- The code tab is a `canvas` that takes focus, keys and text (`.focusable().keys(..).ime()`), draws
+  only the visible lines, and keeps its own scroll offset. `syntect` 5 (pure-Rust `regex-fancy`, no
+  `onig`) highlights: parse state is saved every 64 lines so any window costs a few dozen lines,
+  and an edit drops the cache below the changed line. Features: line numbers, current-line
+  highlight, selection (keys, mouse drag, double click for a word), undo and redo with typing runs
+  joined, Home to the first non-blank, word movement, auto-indent on Enter, copy and cut through the
+  clipboard, IME preedit at the caret. Missing: multiple cursors, find, folding, horizontal scroll,
+  a blinking caret (a blink would keep the idle app redrawing, because cpui draws on demand), and
+  paste of a rich selection (paste arrives as text).
+- Immediate mode costs one trick here: `Canvas::paint` returns the `Response` after drawing, so a
+  key would show one frame late. The pass handles input first, from the focus and rectangle of the
+  previous pass, and draws from the result (`editor_ui.rs` header). cpui runs several passes per
+  frame and clears the input after the first, so the input is applied exactly once.
+- Open (`editor-open`, one run): read both files, build the buffer, load syntect and highlight
+  48 lines on a thread: 36 ms; first frame with the code editor 41 ms.
+- Typing (`editor-type`): 20.8 ms p50, 45.8 ms p95, 59.2 ms p99 over 300 keys; select all + delete
+  0.8 ms to the frame; undo 13 ms. Scrolling at 2,000 lines/s (`editor-scroll`): 16.4 ms p50, 27 ms
+  p99, 35 % of a core, 589 frames in 10 s.
+- `input-latency` (100 clicks and 100 keys): click to frame 16.8 ms p50, 24.8 ms p99; key to frame
+  16.6 ms p50, 17.5 ms p99. The frame interval is the floor: cpui presents at the display rate.
+- Synthetic input: cpui exposes no way to push input into a windowed app, and winit's
+  `insertText:` ignores text without a marked range. The scenarios deliver `NSEvent` key and mouse
+  events to the content view (`keyDown:`, `mouseDown:`), which winit and cpui handle as a real
+  keyboard and mouse (`platform::send_key`, `send_click`). The key code is a stand-in; the text
+  decides.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1196,3 +1233,17 @@ Friction log, in the order it happened. Times are rough.
     type checking of the selector; it worked first time.
 24. **AI-assistant fit, themes**: guessed `Color::luma` (absent; `Theme::is_dark` exists) and a
     `Palette`-like struct in cpui (there is none, `set_themes(light, dark)` takes two themes).
+25. **Editor** (5 h). `canvas().focusable().keys().ime()` plus `ui.input()` were enough for a code
+    editor; the model and highlighter were plain Rust and passed their tests at once. Time went to
+    three things. (a) The one-frame-late input described above; `Painter::ime()` and
+    `Ui::input()` made the fix possible, and nothing in the docs says how a canvas editor should
+    order input and drawing. (b) A test that failed because the click put the caret mid-file (my
+    mistake). (c) Synthetic typing: `insertText:` does nothing without marked text, found by
+    reading `winit-0.30.13/src/platform_impl/macos/view.rs:393-416`; `keyDown:` works.
+26. **Borrow errors, editor**: `Ui::font_system()` borrows the whole `Ui`, so a measure closure
+    cannot live across `ui.canvas(..)`; inside the paint closure `Painter::measure` does the same
+    job. Worst message: `cannot borrow *ui as mutable because it is also borrowed as immutable`,
+    clear and on the right line.
+27. **AI-assistant fit, editor**: guessed `Key::Char` (keys are named; text comes separately),
+    `Ime::commit()` (it is `text()`), and a `Response::dragged()` (none; `pressed()` plus
+    `ui.pointer()` do it). Three corrections by compile.

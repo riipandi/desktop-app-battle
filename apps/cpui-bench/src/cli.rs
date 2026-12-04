@@ -22,6 +22,11 @@ pub enum Scenario {
     TableResize,
     Routes,
     ThemeSwitch,
+    TextareaType,
+    EditorOpen,
+    EditorType,
+    EditorScroll,
+    InputLatency,
 }
 
 impl Scenario {
@@ -42,6 +47,11 @@ impl Scenario {
             "table-resize" => Scenario::TableResize,
             "routes" => Scenario::Routes,
             "theme-switch" => Scenario::ThemeSwitch,
+            "textarea-type" => Scenario::TextareaType,
+            "editor-open" => Scenario::EditorOpen,
+            "editor-type" => Scenario::EditorType,
+            "editor-scroll" => Scenario::EditorScroll,
+            "input-latency" => Scenario::InputLatency,
             _ => return None,
         })
     }
@@ -63,6 +73,11 @@ impl Scenario {
             Scenario::TableResize => "table-resize",
             Scenario::Routes => "routes",
             Scenario::ThemeSwitch => "theme-switch",
+            Scenario::TextareaType => "textarea-type",
+            Scenario::EditorOpen => "editor-open",
+            Scenario::EditorType => "editor-type",
+            Scenario::EditorScroll => "editor-scroll",
+            Scenario::InputLatency => "input-latency",
         }
     }
 }
@@ -80,6 +95,7 @@ pub enum State {
     TrayOnly,
     About,
     Context,
+    Editor,
 }
 
 impl State {
@@ -95,6 +111,7 @@ impl State {
             "tray-only" => State::TrayOnly,
             "about" => State::About,
             "context" => State::Context,
+            "editor" => State::Editor,
             _ => return None,
         })
     }
@@ -117,6 +134,8 @@ pub struct Config {
     pub route: Option<crate::router::Route>,
     /// Design tokens loaded at start and reloaded when the file changes (`--theme-file`).
     pub theme_file: Option<PathBuf>,
+    /// Directory with `plain.txt` and `sample.rs` (default: `results/tmp/editor`).
+    pub editor_dir: Option<PathBuf>,
     pub http_base: String,
     pub update_url: Option<String>,
     /// Base64 minisign public key (the content of the `.pub` file, base64 encoded), as
@@ -148,6 +167,7 @@ impl Default for Config {
             keymap: None,
             route: None,
             theme_file: None,
+            editor_dir: None,
             http_base: DEFAULT_HTTP_BASE.to_string(),
             update_url: None,
             update_pubkey: None,
@@ -174,6 +194,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--native-titlebar" => config.native_titlebar = true,
             "--tray-only" => config.tray_only = true,
             "--keymap" => config.keymap = Some(PathBuf::from(need(value)?)),
+            "--editor-dir" => config.editor_dir = Some(PathBuf::from(need(value)?)),
             "--theme-file" => config.theme_file = Some(PathBuf::from(need(value)?)),
             "--route" => {
                 let path = need(value)?;
@@ -279,6 +300,11 @@ mod tests {
             "table-resize",
             "routes",
             "theme-switch",
+            "textarea-type",
+            "editor-open",
+            "editor-type",
+            "editor-scroll",
+            "input-latency",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

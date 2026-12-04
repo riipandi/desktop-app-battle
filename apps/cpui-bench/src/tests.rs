@@ -713,6 +713,107 @@ fn a_theme_file_is_loaded_and_reloaded_when_it_changes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// ---- editor ------------------------------------------------------------------------------
+
+/// A bench whose editor reads small fixtures from a temporary directory.
+fn editor_bench(name: &str) -> (Harness, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("cpui-bench-editor-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let plain: String = (1..=200).map(|i| format!("plain line {i}\n")).collect();
+    std::fs::write(dir.join("plain.txt"), plain).unwrap();
+    let code: String = (1..=300)
+        .map(|i| format!("fn f{i}() {{ let x = {i}; }} // c\n"))
+        .collect();
+    std::fs::write(dir.join("sample.rs"), code).unwrap();
+    let config = Config {
+        tray: false,
+        placeholder: true,
+        editor_dir: Some(dir.clone()),
+        ..Config::default()
+    };
+    let mut harness = Harness::new(Bench::new(config, default_keymap()));
+    harness.app.navigate(Route::Editor);
+    harness.frame();
+    harness.wait_for("the editor files", |app| {
+        app.ed.load == crate::editor_ui::Load::Ready
+    });
+    (harness, dir)
+}
+
+#[test]
+fn the_code_editor_takes_typing_selection_and_undo() {
+    let (mut harness, dir) = editor_bench("code");
+    harness.click(Role::Tab, "Code");
+    harness.frame();
+    harness.click(Role::MultilineTextInput, "Code editor");
+    harness.frame();
+    let code = |h: &Harness| h.app.ed.code.as_ref().unwrap().text();
+    let original = code(&harness);
+    // The click put the caret somewhere on a line; typing goes there.
+    let at = harness.app.ed.code.as_ref().unwrap().caret;
+    harness.ctx.input.text.push_str("xyz");
+    harness.frame();
+    harness.frame();
+    let after = harness.app.ed.code.as_ref().unwrap();
+    assert!(after.line(at.line).contains("xyz"), "typed at the caret");
+    assert_eq!(after.caret.col, at.col + 3);
+    press(&mut harness, "mod-z");
+    harness.frame();
+    assert_eq!(code(&harness), original, "one undo removes the typed run");
+    // Select all, then delete.
+    harness.ctx.input.push_key(cpui::Key::SelectAll);
+    harness.frame();
+    harness.ctx.input.push_key(cpui::Key::Backspace);
+    harness.frame();
+    assert_eq!(code(&harness), "");
+    press(&mut harness, "mod-z");
+    harness.frame();
+    assert_eq!(code(&harness), original, "undo restores the 300 lines");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_code_editor_scrolls_and_draws_only_the_visible_lines() {
+    let (mut harness, dir) = editor_bench("scroll");
+    harness.click(Role::Tab, "Code");
+    harness.frame();
+    harness.frame();
+    assert_eq!(harness.app.ed.scroll, 0.0);
+    harness.ctx.input.pointer = Some((500.0, 400.0));
+    harness.ctx.input.scroll = 400.0;
+    harness.frame();
+    assert_eq!(harness.app.ed.scroll, 400.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_plain_tab_is_cpuis_textarea() {
+    let (mut harness, dir) = editor_bench("plain");
+    assert_eq!(harness.app.ed.plain.lines().count(), 200);
+    harness.click(Role::MultilineTextInput, "Plain text");
+    harness.ctx.input.text.push_str("hi");
+    harness.frame();
+    assert!(harness.app.ed.plain.contains("hi"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_missing_fixture_directory_shows_an_error_not_a_crash() {
+    let config = Config {
+        tray: false,
+        placeholder: true,
+        editor_dir: Some(std::env::temp_dir().join("cpui-bench-no-such-editor-dir")),
+        ..Config::default()
+    };
+    let mut harness = Harness::new(Bench::new(config, default_keymap()));
+    harness.app.navigate(Route::Editor);
+    harness.frame();
+    harness.wait_for("the failure", |app| {
+        matches!(app.ed.load, crate::editor_ui::Load::Failed(_))
+    });
+    assert!(harness.has_label("Could not open the documents"));
+}
+
 // ---- what the framework cannot test ------------------------------------------------------
 
 #[test]

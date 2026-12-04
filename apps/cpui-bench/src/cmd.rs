@@ -42,6 +42,8 @@ pub enum Cmd {
     Recent(usize),
     /// A View > Theme radio item.
     Theme(ThemeChoice),
+    /// File > Open Editor.
+    OpenEditor,
 }
 
 impl Cmd {
@@ -67,6 +69,7 @@ impl Cmd {
             "docs" => Cmd::Docs,
             "hide_dock" => Cmd::ToggleDock,
             "about" => Cmd::About,
+            "editor" => Cmd::OpenEditor,
             other if ThemeChoice::from_id(other).is_some() => {
                 Cmd::Theme(ThemeChoice::from_id(other)?)
             }
@@ -104,6 +107,7 @@ cpui::actions! {
         /// Second half of the chord; only enabled while the prefix is pending.
         ChordDark = "chord_dark",
         Docs = "docs",
+        OpenEditor = "open_editor",
         /// Back in the route history (`mod-[`).
         GoBack = "go_back",
         /// Forward in the route history (`mod-]`).
@@ -129,6 +133,7 @@ pub fn default_keymap() -> Keymap {
         .bind("mod-shift-o", Command::FetchHttp)
         .bind("mod-,", Command::Settings)
         .bind("mod-f", Command::Find)
+        .bind("mod-e", Command::OpenEditor)
         .bind("mod-=", Command::ZoomIn)
         .bind("mod--", Command::ZoomOut)
         .bind("mod-0", Command::ZoomReset)

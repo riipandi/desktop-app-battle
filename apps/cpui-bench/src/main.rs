@@ -6,6 +6,8 @@ mod cli;
 mod cmd;
 mod data;
 mod db;
+mod editor;
+mod editor_ui;
 mod fonts;
 mod grid;
 mod hotkey;

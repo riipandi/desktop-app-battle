@@ -100,6 +100,7 @@ mod mac {
             let load = item("load", "Load from DB", keymap, Some(Command::LoadDb));
             let fetch = item("fetch", "Fetch from HTTP", keymap, Some(Command::FetchHttp));
             let insert = item("insert", "Insert 10k", keymap, None);
+            let editor = item("editor", "Open Editor", keymap, Some(Command::OpenEditor));
             let recent = [0, 1, 2]
                 .map(|n| MenuItem::with_id(MenuId::new(format!("recent{n}")), "-", false, None));
             let recent_menu = submenu("Recent", &[&recent[0], &recent[1], &recent[2]])?;
@@ -110,6 +111,7 @@ mod mac {
                     &load,
                     &fetch,
                     &insert,
+                    &editor,
                     &recent_menu,
                     &separator(),
                     &PredefinedMenuItem::close_window(None),

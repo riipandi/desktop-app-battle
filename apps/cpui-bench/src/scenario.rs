@@ -13,8 +13,10 @@ use cpui::{Sort, Ui};
 use serde_json::{Map, Value, json};
 
 use crate::app::{Bench, MAX_CHILDREN, child_options, child_window};
+use crate::app::{InputEffect, InputProbe, MAIN_TITLE};
 use crate::cli::{Scenario, State};
 use crate::cmd::Cmd;
+use crate::editor_ui::{self, Probe, Tab};
 use crate::grid;
 use crate::metrics::{self, ms};
 use crate::router::Route;
@@ -61,6 +63,14 @@ const ROUTE_PASSES: usize = 100;
 /// `theme-switch`: alternating light and dark switches, and the pause between two of them.
 const THEME_SWITCHES: usize = 20;
 const THEME_PAUSE: Duration = Duration::from_millis(150);
+/// `textarea-type` and `editor-type`: 300 keystrokes, one every 1/30 s on a fixed schedule.
+const TYPE_KEYS: usize = 300;
+const TYPE_KEYS_PER_S: f64 = 30.0;
+/// `editor-scroll`: the code editor scrolls this many lines per second.
+const EDITOR_LINES_PER_S: f64 = 2_000.0;
+/// `input-latency`: 100 clicks, then 100 keystrokes, 100 ms apart.
+const LATENCY_EVENTS: usize = 100;
+const LATENCY_PAUSE: Duration = Duration::from_millis(100);
 
 /// One measured window: from the scenario's trigger to its end.
 struct Window {
@@ -96,6 +106,13 @@ pub struct Run {
     /// `theme-switch`: the directory of the token file it rewrites, and the file's load time.
     scratch: Option<std::path::PathBuf>,
     file_load_ms: f64,
+    /// Keystrokes sent so far, the base `Editor`/text marker, and a click offset (`dy`).
+    sent: usize,
+    base: u64,
+    dy: f64,
+    /// Fields kept while a later stage of the scenario runs, and a time carried over.
+    extra_pending: Option<Map<String, Value>>,
+    mark_ms: f64,
 }
 
 impl Run {
@@ -120,6 +137,11 @@ impl Run {
             finished: false,
             scratch: None,
             file_load_ms: 0.0,
+            sent: 0,
+            base: 0,
+            dy: 0.0,
+            extra_pending: None,
+            mark_ms: 0.0,
         }
     }
 
@@ -208,6 +230,17 @@ impl Bench {
                         goto(self, 3);
                     }
                 }
+                Some(State::Editor) => {
+                    self.ed.tab = crate::editor_ui::Tab::Code;
+                    self.ed.want_focus = true;
+                    if !self.editor_seen {
+                        if age >= Duration::from_millis(50) {
+                            self.apply_cmd(Cmd::OpenEditor, ui);
+                        }
+                    } else if self.ed.code_drawn {
+                        goto(self, 3);
+                    }
+                }
                 Some(State::About) => {
                     if !self.about_seen {
                         if age >= Duration::from_millis(50) {
@@ -230,6 +263,30 @@ impl Bench {
             }
             _ => {}
         }
+    }
+}
+
+/// Milliseconds from send to the frame that showed it, for each probe.
+fn probe_times(probes: &[Probe]) -> Vec<f64> {
+    probes
+        .iter()
+        .filter_map(|p| p.visible.map(|v| ms(v.saturating_duration_since(p.sent))))
+        .collect()
+}
+
+/// `<prefix>_p50`, `_p95`, `_p99` (and `_max`) of `values`.
+fn insert_percentiles(extra: &mut Map<String, Value>, prefix: &str, values: &[f64], max: bool) {
+    for (suffix, percent) in [("p50", 50.0), ("p95", 95.0), ("p99", 99.0)] {
+        extra.insert(
+            format!("{prefix}_{suffix}"),
+            json!(round2(metrics::percentile(values, percent))),
+        );
+    }
+    if max {
+        extra.insert(
+            format!("{prefix}_max"),
+            json!(round2(values.iter().copied().fold(0.0, f64::max))),
+        );
     }
 }
 
@@ -303,6 +360,7 @@ impl Bench {
                 | Scenario::TableSort
                 | Scenario::TableResize
                 | Scenario::Routes
+                | Scenario::InputLatency
         );
         if needs_db && self.cfg.db.is_none() {
             fail("--scenario needs --db=<path>");
@@ -988,6 +1046,303 @@ impl Bench {
                 }
             }
 
+            // textarea-type and editor-type: 300 keys at 30 keys/s into the editor route.
+            (Scenario::TextareaType | Scenario::EditorType, 0) if settled => {
+                self.ed.tab = if kind == Scenario::EditorType {
+                    Tab::Code
+                } else {
+                    Tab::Plain
+                };
+                self.navigate(Route::Editor);
+                self.run().goto(1);
+            }
+            (Scenario::TextareaType | Scenario::EditorType, 1) => {
+                self.ed.want_focus = true;
+                let ready = self.ed.load == editor_ui::Load::Ready && self.ed.is_focused();
+                if let editor_ui::Load::Failed(error) = &self.ed.load {
+                    fail(error);
+                }
+                if ready && run_stage_age(&self.scenario) >= SETTLE {
+                    self.ed.want_focus = false;
+                    self.ed.probes.clear();
+                    self.begin_window();
+                    let base = self.ed.seen;
+                    let run = self.run();
+                    run.base = base;
+                    run.sent = 0;
+                    run.mark = Some(now);
+                    run.goto(2);
+                } else if !ready {
+                    self.run().goto(1);
+                }
+            }
+            (Scenario::TextareaType | Scenario::EditorType, 2) => {
+                let started = self.run().mark.unwrap_or(now);
+                let due = ((now.duration_since(started).as_secs_f64() * TYPE_KEYS_PER_S) as usize
+                    + 1)
+                .min(TYPE_KEYS);
+                while self.run().sent < due {
+                    let (sent, base) = (self.run().sent, self.run().base);
+                    let letter = char::from(b'a' + (sent % 26) as u8).to_string();
+                    if !crate::platform::send_key(MAIN_TITLE, &letter) {
+                        fail("cannot send a key to the main window");
+                    }
+                    self.ed.probes.push(Probe {
+                        sent: Instant::now(),
+                        target: base + sent as u64 + 1,
+                        visible: None,
+                    });
+                    self.run().sent += 1;
+                }
+                let all_seen = self.run().sent >= TYPE_KEYS
+                    && self.ed.probes.iter().all(|probe| probe.visible.is_some());
+                if all_seen {
+                    let times = probe_times(&self.ed.probes);
+                    let lines = if kind == Scenario::EditorType {
+                        self.ed.lines()
+                    } else {
+                        self.ed.plain.lines().count()
+                    };
+                    let mut extra = Map::new();
+                    extra.insert("lines".into(), json!(lines));
+                    extra.insert("keystrokes".into(), json!(times.len()));
+                    extra.insert("keys_per_s".into(), json!(TYPE_KEYS_PER_S));
+                    insert_percentiles(&mut extra, "key_to_frame_ms", &times, true);
+                    if kind == Scenario::TextareaType {
+                        self.run().notes.push(
+                            "keys go through the view's keyDown: into cpui's own textarea (UI \
+                             font, KI-010); each is timed from the send to the first presented \
+                             frame whose text is as long as it needs to be"
+                                .into(),
+                        );
+                        self.finish(Some(ui), extra);
+                    } else {
+                        // Keep the typing numbers; the bulk edits follow.
+                        self.run().list = times.iter().map(|t| json!(t)).collect();
+                        let target = self.ed.bulk_delete();
+                        self.ed.probes.clear();
+                        self.ed.probes.push(Probe {
+                            sent: Instant::now(),
+                            target,
+                            visible: None,
+                        });
+                        self.run().extra_pending = Some(extra);
+                        self.run().goto(3);
+                    }
+                }
+            }
+            (Scenario::EditorType, 3) => {
+                if let Some(visible) = self.ed.probes.first().and_then(|p| p.visible) {
+                    let sent = self.ed.probes[0].sent;
+                    let deleted = ms(visible.saturating_duration_since(sent));
+                    let target = self.ed.undo();
+                    self.ed.probes.clear();
+                    self.ed.probes.push(Probe {
+                        sent: Instant::now(),
+                        target,
+                        visible: None,
+                    });
+                    self.run().mark_ms = deleted;
+                    self.run().goto(4);
+                }
+            }
+            (Scenario::EditorType, 4) => {
+                if let Some(visible) = self.ed.probes.first().and_then(|p| p.visible) {
+                    let sent = self.ed.probes[0].sent;
+                    let undone = ms(visible.saturating_duration_since(sent));
+                    let run = self.run();
+                    let mut extra = run.extra_pending.take().unwrap_or_default();
+                    extra.insert("bulk_delete_visible_ms".into(), json!(round2(run.mark_ms)));
+                    extra.insert("bulk_undo_visible_ms".into(), json!(undone));
+                    run.notes.push(
+                        "keys go through the view's keyDown: into the code editor and are timed \
+                         from the send to the first presented frame that draws the new buffer \
+                         version; select all + delete and undo call the editor functions the \
+                         Cmd+A, Backspace and Cmd+Z keys call (trigger to the frame showing \
+                         the result)"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
+            // editor-open: open the Editor route on the Code tab; the file is read, the buffer
+            // built and the first screen highlighted on a thread.
+            (Scenario::EditorOpen, 0) if settled => {
+                self.begin_window();
+                self.ed.tab = Tab::Code;
+                self.ed.start_load(ui.waker());
+                self.navigate(Route::Editor);
+                self.run().goto(1);
+            }
+            (Scenario::EditorOpen, 1) => {
+                if let editor_ui::Load::Failed(error) = &self.ed.load {
+                    fail(error);
+                }
+                if let (Some(requested), Some(done), Some(visible)) =
+                    (self.ed.requested, self.ed.done_at, self.ed.code_visible)
+                {
+                    let mut extra = Map::new();
+                    extra.insert("lines".into(), json!(self.ed.lines()));
+                    extra.insert(
+                        "open_done_ms".into(),
+                        json!(ms(done.saturating_duration_since(requested))),
+                    );
+                    extra.insert(
+                        "open_visible_ms".into(),
+                        json!(ms(visible.saturating_duration_since(requested))),
+                    );
+                    self.run().notes.push(
+                        "the trigger starts a thread that reads both files, builds the buffer \
+                         and loads syntect's syntaxes and themes and highlights the first 48 \
+                         lines (open_done_ms); open_visible_ms is the first presented frame \
+                         with the code editor"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
+            // editor-scroll: scroll the code editor at 2,000 lines per second.
+            (Scenario::EditorScroll, 0) if settled => {
+                self.ed.tab = Tab::Code;
+                self.navigate(Route::Editor);
+                self.run().goto(1);
+            }
+            (Scenario::EditorScroll, 1) => {
+                if let editor_ui::Load::Failed(error) = &self.ed.load {
+                    fail(error);
+                }
+                if self.ed.load == editor_ui::Load::Ready
+                    && self.ed.code_drawn
+                    && run_stage_age(&self.scenario) >= SETTLE
+                {
+                    self.begin_window();
+                    self.run().mark = Some(now);
+                    self.run().goto(2);
+                }
+            }
+            (Scenario::EditorScroll, 2) => {
+                let started = self.run().mark.unwrap_or(now);
+                let elapsed = now.duration_since(started).as_secs_f64();
+                let lines = self.ed.lines().max(1) as f64;
+                self.ed.scroll =
+                    ((elapsed * EDITOR_LINES_PER_S) % lines) as f32 * editor_ui::LINE_HEIGHT;
+                if elapsed >= self.cfg.duration {
+                    let mut extra = Map::new();
+                    extra.insert("lines".into(), json!(self.ed.lines()));
+                    extra.insert("lines_per_s".into(), json!(EDITOR_LINES_PER_S));
+                    extra.insert("duration_s".into(), json!(self.cfg.duration));
+                    self.finish(Some(ui), extra);
+                }
+            }
+
+            // input-latency: 100 clicks on grid rows, then 100 keystrokes in the search box.
+            (Scenario::InputLatency, 0) if settled => {
+                self.start_query(None);
+                self.run().goto(1);
+            }
+            (Scenario::InputLatency, 1) => {
+                if self.query_times().is_some() {
+                    self.run().goto(2);
+                }
+            }
+            // One click to find where the rows are: aim at row 4 and see which one is selected.
+            (Scenario::InputLatency, 2) if settled => {
+                let Some(rect) = self.table_rect else { return };
+                self.selected = Some(0);
+                self.run().dy = 4.0 * 28.0;
+                let y = f64::from(rect.y) + 28.0 + 14.0 + self.run().dy;
+                crate::platform::send_click(MAIN_TITLE, f64::from(rect.x) + 300.0, y);
+                self.run().goto(3);
+            }
+            (Scenario::InputLatency, 3) if run_stage_age(&self.scenario) >= LATENCY_PAUSE * 3 => {
+                let Some(got) = self.selected.filter(|row| *row != 0) else {
+                    fail("the calibration click selected no row");
+                };
+                // Rows are 28 px: move the aim by the rows it missed.
+                self.run().dy += (4.0 - got as f64) * 28.0;
+                self.begin_window();
+                self.input_probes.clear();
+                let run = self.run();
+                run.index = 0;
+                run.goto(4);
+            }
+            (Scenario::InputLatency, 4) if run_stage_age(&self.scenario) >= LATENCY_PAUSE => {
+                let (n, dy) = (self.run().index, self.run().dy);
+                let Some(rect) = self.table_rect else { return };
+                let row = if n % 2 == 0 { 8 } else { 2 };
+                let y = f64::from(rect.y) + 28.0 + 14.0 + dy + (row as f64 - 4.0) * 28.0;
+                self.input_probes.push(InputProbe {
+                    sent: Instant::now(),
+                    effect: InputEffect::Row(row),
+                    visible: None,
+                });
+                crate::platform::send_click(MAIN_TITLE, f64::from(rect.x) + 300.0, y);
+                let run = self.run();
+                run.index += 1;
+                if run.index >= LATENCY_EVENTS {
+                    run.goto(5);
+                } else {
+                    run.goto(4);
+                }
+            }
+            (Scenario::InputLatency, 5) => {
+                if self.input_probes.iter().all(|p| p.visible.is_some()) {
+                    self.focus_search_box();
+                    self.run().index = 0;
+                    self.run().goto(6);
+                }
+            }
+            (Scenario::InputLatency, 6) if run_stage_age(&self.scenario) >= SETTLE / 2 => {
+                self.run().goto(7);
+            }
+            (Scenario::InputLatency, 7) if run_stage_age(&self.scenario) >= LATENCY_PAUSE => {
+                let n = self.run().index;
+                let letter = char::from(b'a' + (n % 26) as u8).to_string();
+                self.input_probes.push(InputProbe {
+                    sent: Instant::now(),
+                    effect: InputEffect::SearchLen(self.search.len() + 1),
+                    visible: None,
+                });
+                crate::platform::send_key(MAIN_TITLE, &letter);
+                let run = self.run();
+                run.index += 1;
+                if run.index >= LATENCY_EVENTS {
+                    run.goto(8);
+                } else {
+                    run.goto(7);
+                }
+            }
+            (Scenario::InputLatency, 8) => {
+                if self.input_probes.iter().all(|p| p.visible.is_some()) {
+                    let times = |want_row: bool| -> Vec<f64> {
+                        self.input_probes
+                            .iter()
+                            .filter(|p| matches!(p.effect, InputEffect::Row(_)) == want_row)
+                            .filter_map(|p| {
+                                p.visible.map(|v| ms(v.saturating_duration_since(p.sent)))
+                            })
+                            .collect()
+                    };
+                    let (clicks, keys) = (times(true), times(false));
+                    let mut extra = Map::new();
+                    extra.insert("clicks".into(), json!(clicks.len()));
+                    extra.insert("keystrokes".into(), json!(keys.len()));
+                    insert_percentiles(&mut extra, "click_to_frame_ms", &clicks, false);
+                    insert_percentiles(&mut extra, "key_to_frame_ms", &keys, false);
+                    self.run().notes.push(
+                        "clicks are NSEvent mouse down/up delivered to the content view, keys \
+                         are NSEvent key down/up (keyDown:) into the focused search box, 100 ms \
+                         apart; each is timed from the send to the first presented frame that \
+                         shows the selected row or the longer search text; every keystroke also \
+                         starts a database query, as in normal use"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
             // db-write: click "Insert 10k", measure until the result is painted.
             (Scenario::DbWrite, 0) if settled => {
                 self.begin_window();
@@ -1157,6 +1512,11 @@ impl Bench {
                 .saturating_duration_since(track.requested)))
         };
         Some((last(&track.seen)?, last(&track.started)?))
+    }
+
+    fn focus_search_box(&mut self) {
+        self.search.clear();
+        self.request_search_focus();
     }
 
     fn run(&mut self) -> &mut Run {

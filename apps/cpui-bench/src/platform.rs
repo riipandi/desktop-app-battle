@@ -174,6 +174,100 @@ mod mac {
         SENDING.set(false);
     }
 
+    /// Sends one typed character to the window's content view as a key press (down and up),
+    /// through `keyDown:` as the keyboard does: winit turns it into a keyboard event with text and
+    /// cpui hands the text to the focused widget. The key code is a stand-in (the text decides).
+    pub fn send_key(title: &str, text: &str) -> bool {
+        let Ok(text) = std::ffi::CString::new(text) else {
+            return false;
+        };
+        // SAFETY: documented AppKit calls on the main thread, as in `send_command_key`.
+        unsafe {
+            let Some(window) = window_titled(title) else {
+                return false;
+            };
+            let view: *mut AnyObject = msg_send![window, contentView];
+            if view.is_null() {
+                return false;
+            }
+            let number: isize = msg_send![window, windowNumber];
+            let characters: *mut AnyObject =
+                msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()];
+            let null: *mut AnyObject = std::ptr::null_mut();
+            for kind in [KEY_DOWN, KEY_UP] {
+                let event: *mut AnyObject = msg_send![
+                    class!(NSEvent),
+                    keyEventWithType: kind,
+                    location: Point { x: 0.0, y: 0.0 },
+                    modifierFlags: 0usize,
+                    timestamp: 0.0f64,
+                    windowNumber: number,
+                    context: null,
+                    characters: characters,
+                    charactersIgnoringModifiers: characters,
+                    isARepeat: Bool::NO,
+                    keyCode: 0u16
+                ];
+                if event.is_null() {
+                    return false;
+                }
+                if kind == KEY_DOWN {
+                    let _: () = msg_send![view, keyDown: event];
+                } else {
+                    let _: () = msg_send![view, keyUp: event];
+                }
+            }
+            true
+        }
+    }
+
+    /// A left click at `(x, y)` in the window's content area (logical pixels, origin top left),
+    /// delivered to the content view as mouse down and up events.
+    pub fn send_click(title: &str, x: f64, y: f64) -> bool {
+        const LEFT_DOWN: usize = 1;
+        const LEFT_UP: usize = 2;
+        // SAFETY: documented AppKit calls on the main thread.
+        unsafe {
+            let Some(window) = window_titled(title) else {
+                return false;
+            };
+            let view: *mut AnyObject = msg_send![window, contentView];
+            if view.is_null() {
+                return false;
+            }
+            let number: isize = msg_send![window, windowNumber];
+            let bounds: Rect = msg_send![view, bounds];
+            let at = Point {
+                x,
+                y: bounds.size.h - y,
+            };
+            let null: *mut AnyObject = std::ptr::null_mut();
+            for kind in [LEFT_DOWN, LEFT_UP] {
+                let event: *mut AnyObject = msg_send![
+                    class!(NSEvent),
+                    mouseEventWithType: kind,
+                    location: at,
+                    modifierFlags: 0usize,
+                    timestamp: 0.0f64,
+                    windowNumber: number,
+                    context: null,
+                    eventNumber: 0isize,
+                    clickCount: 1isize,
+                    pressure: 1.0f32
+                ];
+                if event.is_null() {
+                    return false;
+                }
+                if kind == LEFT_DOWN {
+                    let _: () = msg_send![view, mouseDown: event];
+                } else {
+                    let _: () = msg_send![view, mouseUp: event];
+                }
+            }
+            true
+        }
+    }
+
     extern "C-unwind" fn edit_cut(view: *mut AnyObject, _: Sel, _: *mut AnyObject) {
         send_command_key(view, c"x", 7);
     }
@@ -431,6 +525,28 @@ pub fn system_accent() -> Option<cpui::Color> {
     });
     #[cfg(not(target_os = "macos"))]
     None
+}
+
+/// Types `text` into the window titled `title` as a key press, through the view's `keyDown:`.
+pub fn send_key(title: &str, text: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::send_key(title, text);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (title, text);
+        false
+    }
+}
+
+/// Clicks at `(x, y)` (logical pixels from the top left of the content) in the window.
+pub fn send_click(title: &str, x: f64, y: f64) -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::send_click(title, x, y);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (title, x, y);
+        false
+    }
 }
 
 /// Brings the app to the front (macOS).

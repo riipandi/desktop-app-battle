@@ -14,6 +14,7 @@ use crate::cli::Config;
 use crate::cmd::{self, Cmd, Command};
 use crate::data::{Row, Source};
 use crate::db::{self, DbHandle};
+use crate::editor_ui::{self, EditorState};
 use crate::fonts::{self, HELVETICA_NEUE, MENLO};
 use crate::grid;
 use crate::hotkey::Hotkey;
@@ -72,6 +73,14 @@ pub fn next_free_child(is_open: impl Fn(Window) -> bool) -> Option<u32> {
 }
 
 pub const MAIN_TITLE: &str = about::APP_NAME;
+
+pub fn editor_window() -> Window {
+    Window::named("editor")
+}
+
+pub fn editor_options() -> Options {
+    Options::new("Editor").size(900, 640).min_size(480, 320)
+}
 
 pub fn about_window() -> Window {
     Window::named("about")
@@ -260,6 +269,22 @@ pub struct ThemeTrack {
     pub seen: [Option<Instant>; 1 + MAX_CHILDREN as usize],
 }
 
+/// A synthetic click or keystroke of the `input-latency` scenario, timed until a frame shows it.
+#[derive(Debug, Clone, Copy)]
+pub struct InputProbe {
+    pub sent: Instant,
+    pub effect: InputEffect,
+    pub visible: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum InputEffect {
+    /// The grid's selection is this row.
+    Row(usize),
+    /// The search text is at least this long.
+    SearchLen(usize),
+}
+
 /// State of the Settings page. Created on each visit and dropped when the user leaves: the page
 /// is rebuilt, unlike Home, which keeps its search text, selection and scroll position.
 #[derive(Debug, Default)]
@@ -314,6 +339,12 @@ pub struct Bench {
     pub cmd_tx: Sender<Cmd>,
     cmd_rx: Receiver<Cmd>,
     pub router: Router,
+    pub ed: EditorState,
+    pub input_probes: Vec<InputProbe>,
+    /// The grid's rectangle in the latest Home pass, the selection it drew and the search text.
+    pub table_rect: Option<Rect>,
+    selected_seen: Option<usize>,
+    search_seen: usize,
     pub settings: Option<SettingsPage>,
     pub nav: Option<NavTrack>,
     /// The last row the Home grid built in its latest frame, and the value kept while another
@@ -359,6 +390,7 @@ pub struct Bench {
     announced: Vec<Window>,
     pub fonts_seen: bool,
     pub about_seen: bool,
+    pub editor_seen: bool,
     about_icon: Option<cpui::Bitmap>,
     pub state_run: Option<crate::scenario::StateRun>,
     pub tray_error: Option<String>,
@@ -393,6 +425,7 @@ impl Bench {
         let (cmd_tx, cmd_rx) = channel();
         let (sort_tx, sort_rx) = channel();
         let start_route = cfg.route.unwrap_or(Route::Home);
+        let editor_dir = cfg.editor_dir.clone();
         Bench {
             cfg,
             started: false,
@@ -433,6 +466,11 @@ impl Bench {
             cmd_tx,
             cmd_rx,
             router: Router::new(start_route),
+            ed: EditorState::new(editor_dir),
+            input_probes: Vec::new(),
+            table_rect: None,
+            selected_seen: None,
+            search_seen: 0,
             settings: (start_route == Route::Settings).then(SettingsPage::default),
             nav: None,
             home_rows: None,
@@ -469,6 +507,7 @@ impl Bench {
             announced: Vec::new(),
             fonts_seen: false,
             about_seen: false,
+            editor_seen: false,
             about_icon: None,
             state_run: None,
             tray_error: None,
@@ -917,6 +956,11 @@ impl Bench {
         }
     }
 
+    /// Focuses the search box on the next pass.
+    pub fn request_search_focus(&mut self) {
+        self.focus_search = true;
+    }
+
     pub fn insert_busy(&self) -> bool {
         self.insert_requested.is_some() && self.insert_done.is_none()
     }
@@ -970,6 +1014,10 @@ impl Bench {
                 });
             }
             Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
+            Cmd::OpenEditor => {
+                host.open(editor_window(), editor_options());
+                self.note_recent("Open Editor", command);
+            }
             // Opening an open window raises it, so a second click focuses the first.
             Cmd::About => host.open(about_window(), about_options()),
             Cmd::AboutPanel => platform::show_standard_about(
@@ -1039,6 +1087,7 @@ impl Bench {
     pub fn drain(&mut self) {
         let now = Instant::now();
         self.drain_theme_file();
+        self.ed.drain();
         if let Some(rx) = &self.db_rx {
             let messages: Vec<db::Msg> = rx.try_iter().collect();
             for message in messages {
@@ -1583,6 +1632,7 @@ impl Bench {
                         .w(SEARCH_WIDTH)
                         .small()
                         .response();
+                    self.search_seen = self.search.len();
                     if search.changed() {
                         self.on_search_changed();
                     }
@@ -1754,6 +1804,8 @@ impl Bench {
                                     cells.text(format_args!("{:.2}", row.price));
                                     cells.text(grid::format_created(row.created_at()));
                                 });
+                            self.table_rect = Some(table.response().rect());
+                            self.selected_seen = self.selected;
                             if built.0 != usize::MAX && self.home_restore.is_none() {
                                 self.home_rows = Some(built.1);
                             }
@@ -2000,11 +2052,16 @@ impl Bench {
             });
     }
 
-    /// Editor route (not built yet).
+    /// Editor route: the same view as the Editor window.
     fn editor_ui(&mut self, ui: &mut Ui<'_>) {
-        ui.empty("No document open")
-            .icon(IconName::Code)
-            .description("The text editor is not available in this build.");
+        // Title bar, tab strip, status line and padding take about 150 px of the window.
+        let height = ui.window_size().1 - 150.0;
+        editor_ui::show(ui, &mut self.ed, height);
+    }
+
+    fn editor_window_ui(&mut self, ui: &mut Ui<'_>) {
+        let height = ui.window_size().1 - 110.0;
+        editor_ui::show(ui, &mut self.ed, height);
     }
 
     /// The row with `id` in the loaded data, if it is there.
@@ -2294,6 +2351,9 @@ impl Bench {
         }
         if window == Window::MAIN {
             self.main_ui(ui);
+        } else if window == editor_window() {
+            self.editor_seen = true;
+            self.editor_window_ui(ui);
         } else if window == fonts_window() {
             self.fonts_seen = true;
             self.fonts_ui(ui);
@@ -2317,6 +2377,8 @@ impl Bench {
             ("Fonts".to_string(), "fonts".to_string())
         } else if window == about_window() {
             (about::WINDOW_TITLE.to_string(), "about".to_string())
+        } else if window == editor_window() {
+            ("Editor".to_string(), "editor".to_string())
         } else if let Some(n) = child_number(window) {
             (child_title(n), format!("child-{n}"))
         } else {
@@ -2346,6 +2408,17 @@ impl Bench {
     /// Marks the first painted frame that shows rows applied for the latest query or fetch.
     fn mark_visible(&mut self, now: Instant) {
         self.theme_seen(0, now);
+        self.ed.mark_visible(now);
+        let (selected, search) = (self.selected_seen, self.search_seen);
+        for probe in self.input_probes.iter_mut().filter(|p| p.visible.is_none()) {
+            let shown = match probe.effect {
+                InputEffect::Row(row) => selected == Some(row),
+                InputEffect::SearchLen(len) => search >= len,
+            };
+            if shown {
+                probe.visible = Some(now);
+            }
+        }
         if let Some(track) = &mut self.track {
             if track.visible.is_none() && track.first_update.is_some() {
                 track.visible = Some(now);
