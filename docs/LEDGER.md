@@ -42,8 +42,8 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 1   | Editor window (textarea, code editor) | partial KI-083 | partial KI-010 | partial KI-066 |
 | 2   | Layout window                         | partial KI-090 | partial KI-067 | partial KI-068 |
 | 3   | Images window                         | done           | done           | done           |
-| 4   | Accessibility                         | todo           | partial KI-070 | gap KI-053     |
-| 5   | IME and i18n                          | todo           | partial KI-071 | partial KI-072 |
+| 4   | Accessibility                         | partial KI-093 | partial KI-070 | gap KI-053     |
+| 5   | IME and i18n                          | partial KI-093 | partial KI-071 | partial KI-072 |
 | 6   | Clipboard and drag and drop           | todo           | partial KI-075 | partial KI-077 |
 | 7   | Dialogs                               | todo           | partial KI-078 | partial KI-082 |
 | 8   | Notifications                         | todo           | partial KI-080 | partial KI-089 |

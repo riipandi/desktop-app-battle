@@ -221,7 +221,12 @@ fn grid(s: &State, t: &Tokens) -> El {
         (THUMB, THUMB),
         |_: &State, i| format!("thumb-{i}").into(),
         move |s: &State, i| {
-            let tile = el().size(THUMB, THUMB).radius(radius).fill(fill);
+            let tile = el()
+                .size(THUMB, THUMB)
+                .radius(radius)
+                .fill(fill)
+                .role("image")
+                .label(format!("Thumbnail {}", i + 1));
             match s.images.list.get(i) {
                 Some(image) if image.is_ready() => {
                     tile.pixels_fit(image.pixels(), SurfaceFit::Fill)

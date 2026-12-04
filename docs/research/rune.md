@@ -1079,6 +1079,58 @@ screenshots, and the `images` scenario through `scripts/bench-scenario.sh` (sche
   mipmaps are 196.6 MB for 1,000 images, 196,600 bytes each), scroll p50 16.67 ms, p99 16.67 ms, no
   dropped frames over 300 frames.
 
+## Accessibility
+
+Verdict: **done in the tree, VoiceOver itself not listened to.** Rune builds an AccessKit tree
+from the same elements it draws (role, name, state, actions, position in set), including for
+virtualised rows, so labeling is one call per control (`El::role`, `El::label`); the debug build
+also warns about a focusable control with no name (`a focusable text field has no name a screen
+reader can say (give it El::label ...)`, silenced by `RUNE_A11Y_WARN=0`). The headless runtime
+exposes the tree (`Runtime::accessibility_json`), so the checks are tests, not eyeballing.
+
+- Tests (`tests.rs`): every focusable or pressable node has a name on all seven routes of the
+  main window and in all seven windows (child, Fonts, Settings, About, Editor, Layout, Images);
+  every node has a role; Tab visits the search box, the sidebar list (one stop that lands on the
+  selected row), the six toolbar buttons in order, then the grid, and Shift+Tab goes back; the grid
+  is a table with five column headers (each with a "Resize <column>" splitter), rows named by their
+  cells (`1 bravo-000001 books 9.99 Jan 1, 2024, 00:00`) with `position`, and grid cells; the
+  sidebar is a list named "Sections" of six items with a selected state; the image tiles are
+  images named `Thumbnail <n>`.
+- On a real window (System Events reading the AX tree of the running app, no keys sent):
+  `AXTextField "Search items"`, six named `AXButton`s, `AXTable "Items"` with an `AXRow` header and
+  `AXCell`s, `AXStaticText` for the status line and title, and the traffic lights. This is the
+  native tree VoiceOver reads. Rune does not run on Linux or Windows here: AccessKit has adapters
+  for both in the lock file (`accesskit_windows`, `accesskit_unix`), not tried.
+- Focus order is the layout order (no `tabindex`); the focus ring is the accent color, 2 px
+  (`focus_ring(2.0, 1.0, accent)`).
+- Reduce motion and Increase Contrast: `Cx::system_reduced_motion` and `system_increased_contrast`
+  exist; kit components shorten their springs under Reduce Motion, and the app maps Increase
+  Contrast to the High Contrast tokens (see Themes). Neither setting was switched by hand (KI-093).
+- Not done: a live VoiceOver session (announcements of rows while scrolling, the editor's text
+  role, the progress bar) needs a person (KI-093).
+
+## IME and internationalization
+
+Verdict: **works; a live input source was not tried.** Text input, editing and shaping all come
+from Rune (`TextEdit`, Parley shaping, fontique fallback); the app wrote only the test string and
+the tests.
+
+- Mixed-script line: the Fonts window starts with `ui::MIXED_SCRIPTS`, the same string in every
+  app (Latin, Japanese, Chinese, Arabic, Devanagari, Thai and an emoji ZWJ family). In the
+  screenshot the Han and kana come from the system fallback (neither Allo nor Obel Mono has them),
+  the Arabic is joined and runs right to left inside the line, the Devanagari conjunct and the
+  Thai marks are shaped, and the family is one glyph. No tofu boxes.
+- Input methods: `Runtime::ime(Ime::Preedit(..))` and `Ime::Commit(..)` drive the same path the
+  macOS input method uses. Tests: a Japanese composition in the search box (marked text is not in
+  `TextEdit::text` until it is committed, then it is), Chinese and Arabic text, one Backspace
+  removes a whole ZWJ family (carets move by grapheme), and a composition at the caret of the code
+  editor. `Ime::Select` (reconversion), clause ranges and the candidate-window rectangle are in the
+  API; the app does not use them beyond what `TextEdit` does itself.
+- RTL: see Layout system (`El::dir`). Bidi inside one line is UAX #9 (`text_byte_order` turns it
+  off for code).
+- Not verified (KI-093): composition with a real input source (Hiragana, Pinyin) and where the
+  candidate window sits; caret movement inside the right-to-left run was not looked at.
+
 ## Themes
 
 Verdict: **partial.** Runtime-swappable tokens, View > Theme, a theme file with reload, the system
@@ -1322,6 +1374,16 @@ history; the other agents were compiling at the same time on this machine.
   - Mistakes of mine: none in the app code; `images_poll` had to be in `poll` (a decode that ends
     between frames only shows when something polls, which the cache's waker does).
   - AI-assistant fit: 0 invented APIs.
+- **Accessibility and IME (batch B, items 4 and 5).**
+  - Looking for how to check accessibility (about 10 min): `Runtime::accessibility_json` was in
+    `runtime/api/a11y.rs`; with it the checks are ordinary tests and nothing was missing from the
+    tree (the labels from batch A held). Reading the real AX tree with System Events worked
+    without Accessibility prompts for a process we launched ourselves.
+  - IME (about 15 min): `Runtime::ime(Ime::Preedit/Commit)` is in the headless API; all three
+    tests passed on the first run.
+  - Only app change: tile labels in the Images window and the mixed-script line.
+  - AI-assistant fit: 0 invented APIs; 1 test bug (`window_runtime` has no `poll`, so a decode
+    test waited for ever until it called `images_poll` itself).
 
 ## Next steps
 

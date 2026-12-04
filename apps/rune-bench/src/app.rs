@@ -891,7 +891,7 @@ impl State {
             return;
         }
         self.fonts_open = true;
-        let spec = SharedWindowSpec::new("fonts", "Fonts", (620.0, 560.0), fonts_view)
+        let spec = SharedWindowSpec::new("fonts", "Fonts", (680.0, 520.0), fonts_view)
             .min_size((300.0, 200.0))
             // A standard titled window: content starts below the native titlebar.
             .chrome(rune::Chrome {

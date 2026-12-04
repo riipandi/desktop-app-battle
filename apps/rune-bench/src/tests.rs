@@ -828,3 +828,283 @@ fn list_thumbs_takes_only_thumbnail_pngs_in_order() {
         ["thumb_0000.png", "thumb_0001.png", "thumb_0002.png"]
     );
 }
+
+// ---- accessibility ------------------------------------------------------------------------
+
+/// Every node of an accessibility tree (`Runtime::accessibility_json`), depth first.
+fn a11y_nodes(node: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
+    out.push(node.clone());
+    for child in node["children"].as_array().into_iter().flatten() {
+        a11y_nodes(child, out);
+    }
+}
+
+fn a11y_of(rt: &Runtime<State>) -> Vec<serde_json::Value> {
+    let mut nodes = Vec::new();
+    a11y_nodes(&rt.accessibility_json(), &mut nodes);
+    nodes
+}
+
+/// Controls a user can focus or press that a screen reader would announce without a name.
+fn unnamed_controls(nodes: &[serde_json::Value]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|n| {
+            n["actions"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x == "focus" || x == "click"))
+        })
+        .filter(|n| n["name"].as_str().is_none_or(str::is_empty))
+        .map(|n| format!("{} ({})", n["key"].as_str().unwrap_or("?"), n["role"]))
+        .collect()
+}
+
+fn focused_key(rt: &Runtime<State>) -> Option<String> {
+    a11y_of(rt)
+        .iter()
+        .find(|n| {
+            n["states"]
+                .as_array()
+                .is_some_and(|s| s.iter().any(|x| x == "focused"))
+        })
+        .and_then(|n| n["key"].as_str().map(str::to_owned))
+}
+
+type View = fn(&State, &mut rune::Cx<State>) -> rune::El;
+
+/// A runtime that shows one window's view over a fresh state (the fixtures of the editor and
+/// the images windows are small temporary ones).
+fn window_runtime(view: View, tag: &str) -> Runtime<State> {
+    let mut state = State::new(
+        Arc::new(Config {
+            route: crate::router::Route::Editor,
+            fixtures: Some(temp_fixtures(tag)),
+            ..Config::default()
+        }),
+        None,
+    );
+    state.detail = Some(db::Row {
+        id: 7,
+        name: "bravo-000007".into(),
+        category: "books".into(),
+        price: 1.5,
+        created_at: "2024-01-01 00:00:00".into(),
+    });
+    let mut rt = Runtime::new(state, view, (700.0, 560.0), Env::new(false, 1.0));
+    rt.frame(DT);
+    rt
+}
+
+const ROUTES: [crate::router::Route; 7] = [
+    crate::router::Route::Home,
+    crate::router::Route::Data,
+    crate::router::Route::Files,
+    crate::router::Route::Editor,
+    crate::router::Route::Settings,
+    crate::router::Route::About,
+    crate::router::Route::Item(1),
+];
+
+#[test]
+fn every_control_of_the_main_window_has_a_role_and_a_name_on_every_route() {
+    for route in ROUTES {
+        let mut rt = headless_with(Config {
+            route,
+            db: Some(temp_db("a11y-route")),
+            fixtures: Some(temp_fixtures("a11y-route")),
+            ..Config::default()
+        });
+        rt.frame(DT);
+        let nodes = a11y_of(&rt);
+        assert!(nodes.len() > 8, "{route:?} exposes a tree");
+        assert_eq!(unnamed_controls(&nodes), Vec::<String>::new(), "{route:?}");
+        assert!(
+            nodes
+                .iter()
+                .all(|n| n["role"].as_str().is_some_and(|r| !r.is_empty())),
+            "{route:?}: every node has a role"
+        );
+    }
+}
+
+#[test]
+fn every_control_of_every_window_has_a_name() {
+    let views: [(&str, View); 7] = [
+        ("child", app::child_view),
+        ("fonts", app::fonts_view),
+        ("settings", app::settings_view),
+        ("about", crate::about::view),
+        ("editor", crate::editor::editor_view),
+        ("layout", crate::layout::layout_view),
+        ("images", crate::images::images_view),
+    ];
+    for (name, view) in views {
+        let rt = window_runtime(view, name);
+        let nodes = a11y_of(&rt);
+        assert!(nodes.len() > 5, "{name} exposes a tree");
+        assert_eq!(unnamed_controls(&nodes), Vec::<String>::new(), "{name}");
+    }
+}
+
+#[test]
+fn tab_walks_the_search_box_sidebar_toolbar_and_grid_in_that_order() {
+    let mut rt = headless(Some(temp_db("a11y-tab")));
+    let mut order = Vec::new();
+    for _ in 0..9 {
+        press(&mut rt, Key::Tab, Mods::default());
+        order.extend(focused_key(&rt));
+    }
+    assert_eq!(
+        order,
+        [
+            "search",
+            "route/",
+            "db-load",
+            "db-insert",
+            "http-fetch",
+            "http-fetch-100",
+            "open-child",
+            "check-update",
+            "list"
+        ]
+    );
+    // Shift+Tab goes back the same way.
+    press(
+        &mut rt,
+        Key::Tab,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    assert_eq!(focused_key(&rt).as_deref(), Some("check-update"));
+}
+
+#[test]
+fn the_grid_exposes_a_header_row_rows_and_cells() {
+    let rt = headless(Some(temp_db("a11y-grid")));
+    let nodes = a11y_of(&rt);
+    let role = |r: &str| nodes.iter().filter(|n| n["role"] == r).count();
+    assert_eq!(role("column-header"), 5);
+    assert!(role("row") > 10, "visible rows are rows");
+    assert!(role("grid-cell") >= 5 * 10);
+    let first = nodes
+        .iter()
+        .find(|n| n["role"] == "row" && n["position"] == 1)
+        .expect("row 1");
+    assert!(
+        first["name"]
+            .as_str()
+            .is_some_and(|n| n.starts_with("1 bravo-000001"))
+    );
+    // The sidebar is a named list of selectable items.
+    let list = nodes
+        .iter()
+        .find(|n| n["key"] == "sidebar-list")
+        .expect("sidebar list");
+    assert_eq!(list["name"], "Sections");
+    assert_eq!(role("list-item"), 6);
+}
+
+#[test]
+fn thumbnails_have_a_role_and_a_name() {
+    let mut rt = window_runtime(crate::images::images_view, "a11y-images");
+    rt.state.cfg = Arc::new(Config {
+        fixtures: Some(image_fixtures("a11y-thumbs", 12)),
+        ..Config::default()
+    });
+    // A bare view runtime has no `poll` and no `setup`: wake nothing, count by hand.
+    rt.state.images.waker = Some(Arc::new(|| {}));
+    rt.state.start_images(2.0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(rt.state.images_poll() || rt.state.images.load == crate::images::Load::Done) {
+        assert!(Instant::now() < deadline, "thumbnails never decoded");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    rt.invalidate();
+    rt.frame(DT);
+    let nodes = a11y_of(&rt);
+    let thumbs: Vec<_> = nodes.iter().filter(|n| n["role"] == "image").collect();
+    assert!(!thumbs.is_empty());
+    assert!(thumbs.iter().all(|n| {
+        n["name"]
+            .as_str()
+            .is_some_and(|n| n.starts_with("Thumbnail "))
+    }));
+}
+
+// ---- IME and international text -----------------------------------------------------------
+
+const FAMILY: &str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
+
+#[test]
+fn the_search_box_takes_japanese_composition_arabic_and_an_emoji_family() {
+    let mut rt = headless(Some(temp_db("ime-search")));
+    click(&mut rt, "search");
+    // A Japanese composition: marked text first, then the converted text replaces it.
+    rt.ime(rune::Ime::Preedit("にほんご".into(), None, Vec::new()));
+    rt.frame(DT);
+    assert!(rt.state.query.is_composing());
+    assert_eq!(
+        rt.state.query.text, "",
+        "marked text is not part of the text yet"
+    );
+    rt.ime(rune::Ime::Commit("日本語".into()));
+    rt.frame(DT);
+    assert!(!rt.state.query.is_composing());
+    assert_eq!(rt.state.query.text, "日本語");
+    // Chinese and Arabic arrive as ordinary text.
+    for word in ["中文", "مرحبا"] {
+        rt.ime(rune::Ime::Commit(word.into()));
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.query.text, "日本語中文مرحبا");
+    // One Backspace removes a whole family: a ZWJ sequence is one grapheme.
+    rt.ime(rune::Ime::Commit(FAMILY.into()));
+    rt.frame(DT);
+    assert!(rt.state.query.text.ends_with(FAMILY));
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert!(rt.state.query.text.ends_with("مرحبا"));
+}
+
+#[test]
+fn the_code_editor_takes_composition_at_the_caret() {
+    let mut rt = editor_runtime("ime-editor");
+    rt.state.editor.code.set_caret(0);
+    rt.state.editor.code.focused = true;
+    rt.invalidate();
+    rt.frame(DT);
+    rt.ime(rune::Ime::Preedit("ちゅうごく".into(), None, Vec::new()));
+    rt.frame(DT);
+    assert!(rt.state.editor.code.is_composing());
+    rt.ime(rune::Ime::Commit("中国".into()));
+    rt.frame(DT);
+    assert!(rt.state.editor.code.text.starts_with("中国fn item_1"));
+}
+
+#[test]
+fn the_fonts_window_shows_the_mixed_script_line_in_every_script() {
+    let rt = window_runtime(app::fonts_view, "fonts-mixed");
+    let nodes = a11y_of(&rt);
+    let line = nodes
+        .iter()
+        .find(|n| n["key"] == "font-mixed")
+        .expect("the mixed-script line");
+    assert_eq!(line["name"], crate::ui::MIXED_SCRIPTS);
+    // Every script of the spec is in the string.
+    for (name, range) in [
+        ("Latin", 0x41..=0x7a),
+        ("CJK", 0x4e00..=0x9fff),
+        ("Arabic", 0x600..=0x6ff),
+        ("Devanagari", 0x900..=0x97f),
+        ("Thai", 0xe00..=0xe7f),
+        ("emoji", 0x1f300..=0x1faff),
+    ] {
+        assert!(
+            crate::ui::MIXED_SCRIPTS
+                .chars()
+                .any(|c| range.contains(&(c as u32))),
+            "{name}"
+        );
+    }
+}
