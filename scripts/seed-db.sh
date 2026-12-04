@@ -18,6 +18,8 @@ Create a deterministic SQLite database with the sqlite3 CLI:
   - $ROWS rows from a recursive CTE; every column is a fixed formula of the
     row number, so there is no randomness and every run produces the same data
   - index idx_items_name on items(name)
+  metrics(series, t, value)   4 series x 20,000 points for charts and sparklines
+  points(id, x, y, category)  100,000 points for the scatter plot
 
 An existing <out.db> is replaced. The file is built under a temporary name and
 moved into place only after the row count and index are verified.
@@ -80,11 +82,49 @@ JOIN words ON words.i = n % 10
 JOIN cats ON cats.i = (n / 10) % 8
 ORDER BY n;
 CREATE INDEX idx_items_name ON items(name);
+-- Time series for the charts and sparklines: 4 series x 20,000 points. Apps read the first
+-- 10,000 per series as history and stream the rest at 60 points/s to simulate live data.
+CREATE TABLE metrics (
+  series INTEGER NOT NULL,
+  t      INTEGER NOT NULL,
+  value  REAL NOT NULL,
+  PRIMARY KEY (series, t)
+) WITHOUT ROWID;
+WITH RECURSIVE
+  ts(t) AS (SELECT 0 UNION ALL SELECT t + 1 FROM ts WHERE t < 19999),
+  ss(s) AS (VALUES (0), (1), (2), (3))
+INSERT INTO metrics (series, t, value)
+SELECT s, t,
+  round(50 + 30 * sin(t / (50.0 + s * 13)) + 10 * sin(t / 7.0 + s)
+        + ((t * 7919 + s * 104729) % 1000) / 100.0 - 5, 3)
+FROM ss, ts
+ORDER BY s, t;
+-- Scatter plot data: 100,000 points in 8 categories.
+CREATE TABLE points (
+  id       INTEGER PRIMARY KEY,
+  x        REAL NOT NULL,
+  y        REAL NOT NULL,
+  category TEXT NOT NULL
+);
+WITH RECURSIVE
+  seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100000),
+  cats(i, c) AS (VALUES
+    (0, 'books'), (1, 'games'), (2, 'garden'), (3, 'groceries'),
+    (4, 'music'), (5, 'office'), (6, 'sports'), (7, 'tools'))
+INSERT INTO points (id, x, y, category)
+SELECT n,
+  round(((n * 7919) % 100000) / 1000.0, 3),
+  round(50 + 40 * sin(((n * 7919) % 100000) / 10000.0) + ((n * 104729) % 2000) / 100.0 - 10, 3),
+  c
+FROM seq JOIN cats ON cats.i = n % 8
+ORDER BY n;
 COMMIT;
 SQL
 
 COUNT="$(sqlite3 "$TMP" 'SELECT count(*) FROM items;')"
 [[ "$COUNT" == "$ROWS" ]] || die "expected $ROWS rows, got $COUNT"
+[[ "$(sqlite3 "$TMP" 'SELECT count(*) FROM metrics;')" == "80000" ]] || die "expected 80000 metrics rows"
+[[ "$(sqlite3 "$TMP" 'SELECT count(*) FROM points;')" == "100000" ]] || die "expected 100000 points rows"
 IDX="$(sqlite3 "$TMP" "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_items_name';")"
 [[ "$IDX" == "1" ]] || die "index idx_items_name is missing"
 CHECK="$(sqlite3 "$TMP" 'PRAGMA integrity_check;')"
