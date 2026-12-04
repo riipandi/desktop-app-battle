@@ -302,6 +302,7 @@ Collected by `scripts/project-health.sh` (uses `gh` and the crates.io API) into
 ```text
 apps/<key>-bench/         Standalone Cargo crate per framework (no shared workspace)
 scripts/                  Measurement and packaging scripts (bash, POSIX tools + jq)
+shared/                   Framework-independent source copied unchanged into each app (`term_input.rs`, `make check-shared`)
 results/<date>/           Raw output per run: CSV/JSON + machine.txt
 docs/research/<key>.md    Research notes per framework
 docs/REPORT.md            Final comparison report
