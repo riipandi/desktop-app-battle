@@ -130,7 +130,7 @@ fn report_first_frame(ms: f64) -> bool {
     true
 }
 
-/// Ctrl+Opt+Space (rebindable) shows or hides the main window while the app is in the
+/// Ctrl+Opt+Cmd+B (rebindable) shows or hides the main window while the app is in the
 /// background: Rune's built-in global shortcuts (Carbon hot keys on macOS).
 fn register_global_hotkey(handle: &rune::AppHandle<State>) {
     let spec = keymap::spec("global_hotkey");
