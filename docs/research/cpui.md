@@ -774,7 +774,13 @@ practical (about 2,000 runs per variant).
 Mitigation: the app now quits with `std::process::exit(0)` after `shutdown()` and the JSON line,
 so winit never drops the windows. Nothing is lost: SQLite transactions are atomic, and the OS
 closes windows and removes the status item. The check that this works is a soak of 500 runs of
-the fixed binary; its result is added below when it finishes.
+the fixed binary.
+
+Result of the soak (`0f59a4e`, 500 sequential `--scenario=multiwindow` runs of the
+fixed binary): 498 clean exits. The other two runs ended with status 137 because the run was
+killed by hand to clear the screen for a UI check, not by a crash. At the observed rate of about
+one crash in 500 runs of the old binary, 498 clean runs are weak evidence (the chance of seeing
+none by luck is about 37 %), so the entry stays at `workaround`, not `fixed`.
 
 Whether this is a winit/cpui teardown bug or an AppKit bug on the macOS 26+ glass frame is not
 decided. The gap counts against the stack as a whole: a bench app has no way to run the normal
