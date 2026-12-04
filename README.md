@@ -81,7 +81,8 @@ Early findings from the research, before any measurement:
   bundling.
 
 Remaining work: [plan](docs/PLAN.md); status per item: [ledger](docs/LEDGER.md).
-Preliminary numbers and findings: [initial report](docs/reports/2026-12-04-initial.md). Final
+Preliminary numbers and findings: [initial report](docs/reports/2026-12-04-initial.md); status
+after packaging: [phase 3 report](docs/reports/2026-12-05-phase3.md). Final
 results will be published in `docs/REPORT.md`.
 
 ## Running it

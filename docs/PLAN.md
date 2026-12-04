@@ -20,7 +20,8 @@ flowchart LR
   `done`, `partial`, or `gap` in the ledger, with gaps in `KNOWN_ISSUES.md`.
 - Open before the full benchmark: KI-133 (Rune draws about 60 frames per second at 10–17% CPU
   while idle; needs a bisect) and KI-074 (keep the app window in front during scenarios).
-- Next: phase 3 (packaging).
+- Phase 3 (packaging) is done: see [`reports/2026-12-05-phase3.md`](reports/2026-12-05-phase3.md).
+- Next: phase 4 (verification and screenshots).
 - Preliminary benchmark and initial report: `results/2026-12-04-prelim/`,
   [`reports/2026-12-04-initial.md`](reports/2026-12-04-initial.md).
 
@@ -67,7 +68,7 @@ each app's `src/`; `make check-shared` verifies the copies match.
 
 Done when the same condition as phase 1 holds for these items.
 
-## Phase 3: packaging
+## Phase 3: packaging (done 2026-12-05)
 
 - `make bundles` for all three apps after phase 2.
 - Done (shared scripts): `scripts/package-macos.sh` registers the `battle://` URL scheme and the
