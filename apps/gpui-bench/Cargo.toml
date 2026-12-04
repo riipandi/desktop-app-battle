@@ -26,6 +26,7 @@ raw-window-handle = "=0.6.2"
 png = "=0.18.1"
 global-hotkey = "=0.11.0"
 notify = "9"
+csv = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 rio-vt = "0.5.32"
 rustc-hash = "2"

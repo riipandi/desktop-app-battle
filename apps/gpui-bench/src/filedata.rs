@@ -1,6 +1,6 @@
 //! File processing without any UI types, so it is tested without a window: text decoding (UTF-8
-//! with a byte order mark, invalid bytes), a streaming CSV parser (RFC 4180: quoted fields with
-//! commas, doubled quotes and newlines), and the sort of a column.
+//! with a byte order mark, invalid bytes), CSV chunking on the `csv` crate (RFC 4180: quoted fields
+//! with commas, doubled quotes and newlines), and the sort of a column.
 //!
 //! A CSV table is stored compactly: rows come in chunks of `CHUNK_ROWS`, each chunk is one
 //! `String` that holds every field back to back plus one end offset per field. 100,000 rows of
@@ -119,135 +119,57 @@ impl CsvTable {
     }
 }
 
-/// Streaming CSV reader over decoded text.
+/// Streaming CSV reader over decoded text, on the `csv` crate (RFC 4180: quoted commas, doubled
+/// quotes, newlines inside fields, CRLF; blank lines are skipped). Rows of any length are read
+/// (`flexible`), and `next_chunk` pads or cuts them to the header's width.
 pub struct CsvParser<'a> {
-    text: &'a str,
-    pos: usize,
+    reader: csv::Reader<&'a [u8]>,
+    length: usize,
+    record: csv::StringRecord,
 }
 
 impl<'a> CsvParser<'a> {
     pub fn new(text: &'a str) -> Self {
-        Self { text, pos: 0 }
+        Self {
+            reader: csv::ReaderBuilder::new()
+                .has_headers(false)
+                .flexible(true)
+                .from_reader(text.as_bytes()),
+            length: text.len(),
+            record: csv::StringRecord::new(),
+        }
     }
 
     /// Fraction of the text consumed.
     pub fn progress(&self) -> f32 {
-        if self.text.is_empty() {
+        if self.length == 0 {
             1.0
         } else {
-            self.pos as f32 / self.text.len() as f32
+            (self.reader.position().byte() as f32 / self.length as f32).min(1.0)
         }
     }
 
-    /// Reads one record, appending its fields to `data` and their end offsets to `ends`.
-    /// Returns the number of fields, or `None` at the end of the text. A blank line is skipped.
-    fn read_record(&mut self, data: &mut String, ends: &mut Vec<u32>) -> Option<usize> {
-        let bytes = self.text.as_bytes();
-        loop {
-            if self.pos >= bytes.len() {
-                return None;
-            }
-            // Blank line.
-            match bytes[self.pos] {
-                b'\n' => {
-                    self.pos += 1;
-                    continue;
-                }
-                b'\r' if bytes.get(self.pos + 1) == Some(&b'\n') => {
-                    self.pos += 2;
-                    continue;
-                }
-                _ => break,
-            }
-        }
-        let mut fields = 0;
-        loop {
-            if bytes.get(self.pos) == Some(&b'"') {
-                self.pos += 1;
-                loop {
-                    let start = self.pos;
-                    while self.pos < bytes.len() && bytes[self.pos] != b'"' {
-                        self.pos += 1;
-                    }
-                    data.push_str(&self.text[start..self.pos]);
-                    if self.pos >= bytes.len() {
-                        break; // unterminated quote: the rest of the file is the field
-                    }
-                    self.pos += 1; // the quote
-                    if bytes.get(self.pos) == Some(&b'"') {
-                        data.push('"'); // doubled quote
-                        self.pos += 1;
-                    } else {
-                        break;
-                    }
-                }
-                // Anything between the closing quote and the separator is kept as it is.
-                let start = self.pos;
-                while self.pos < bytes.len() && !matches!(bytes[self.pos], b',' | b'\n' | b'\r') {
-                    self.pos += 1;
-                }
-                data.push_str(&self.text[start..self.pos]);
-            } else {
-                let start = self.pos;
-                while self.pos < bytes.len() && !matches!(bytes[self.pos], b',' | b'\n' | b'\r') {
-                    self.pos += 1;
-                }
-                data.push_str(&self.text[start..self.pos]);
-            }
-            ends.push(data.len() as u32);
-            fields += 1;
-            match bytes.get(self.pos) {
-                Some(b',') => self.pos += 1,
-                Some(b'\r') => {
-                    self.pos += 1;
-                    if bytes.get(self.pos) == Some(&b'\n') {
-                        self.pos += 1;
-                    }
-                    return Some(fields);
-                }
-                Some(_) => {
-                    self.pos += 1; // '\n'
-                    return Some(fields);
-                }
-                None => return Some(fields),
-            }
-        }
-    }
-
-    /// The header record.
+    /// The header record (empty at the end of the text or on a read error).
     pub fn headers(&mut self) -> Vec<String> {
-        let (mut data, mut ends) = (String::new(), Vec::new());
-        if self.read_record(&mut data, &mut ends).is_none() {
-            return Vec::new();
+        match self.reader.read_record(&mut self.record) {
+            Ok(true) => self.record.iter().map(str::to_string).collect(),
+            _ => Vec::new(),
         }
-        let mut start = 0;
-        ends.iter()
-            .map(|end| {
-                let name = data[start..*end as usize].to_string();
-                start = *end as usize;
-                name
-            })
-            .collect()
     }
 
     /// The next chunk of up to `CHUNK_ROWS` rows of `columns` fields (short records are padded
-    /// with empty fields, long ones cut). `None` at the end of the text.
+    /// with empty fields, long ones cut). `None` at the end of the text. A record the reader
+    /// cannot parse ends the file.
     pub fn next_chunk(&mut self, columns: usize) -> Option<Chunk> {
         let mut chunk = Chunk::default();
         let mut rows = 0;
         while rows < CHUNK_ROWS {
-            let ends_before = chunk.ends.len();
-            let Some(fields) = self.read_record(&mut chunk.data, &mut chunk.ends) else {
+            if !matches!(self.reader.read_record(&mut self.record), Ok(true)) {
                 break;
-            };
-            if fields > columns {
-                chunk.ends.truncate(ends_before + columns);
-                chunk
-                    .data
-                    .truncate(chunk.ends[ends_before + columns - 1] as usize);
-            } else {
-                let end = chunk.data.len() as u32;
-                chunk.ends.resize(ends_before + columns, end);
+            }
+            for index in 0..columns {
+                chunk.data.push_str(self.record.get(index).unwrap_or(""));
+                chunk.ends.push(chunk.data.len() as u32);
             }
             rows += 1;
         }
