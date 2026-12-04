@@ -15,8 +15,8 @@ source, `~/.cargo/registry/src/index.crates.io-*/rio-vt-0.5.32/`. The chart sect
   parsed true color, bold, underline, and wide characters, resized, and shut down.
 - Not in `rio-vt` 0.5.32: key encoding, mouse-report encoding, and bracketed-paste encoding. The
   first two live in `librio` (`vendor/rio/librio/src/key.rs`, `lib.rs:780`), which is not on
-  crates.io; `rio_vt::paste` exists only at git HEAD (no `paste.rs` in 0.5.32). Each app writes a
-  small encoder; the spec is in "Gotchas".
+  crates.io; `rio_vt::paste` exists only at git HEAD (no `paste.rs` in 0.5.32). The apps share one
+  encoder, `shared/term_input.rs` (spec in "Gotchas"), copied unchanged into each app.
 - libghostty-vt was not evaluated, because Rio-VT builds (AGENTS.md allows the fallback only when it
   does not). Zig 0.17.1 is already installed at `/opt/homebrew/bin/zig`; nothing was installed.
 - Chart drawing: all three frameworks can draw lines, filled polygons, and rounded rectangles in a

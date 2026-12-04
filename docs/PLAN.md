@@ -64,8 +64,8 @@ each new scenario passes `scripts/check-schema.sh`.
 | 18 Charts window                          | Seed tables `metrics`, `points`                                                                   | `chart-stream`, `chart-interact`                             |
 | 19 Terminal window                        | [`research/terminal-engine.md`](research/terminal-engine.md): `rio-vt` 0.5.32, shared key encoder | `term-flood`, `term-echo`, `term-resize`                     |
 
-Write the shared terminal key and mouse encoder once (`assets/` or a copied file with the same
-checksum in each app) before the three agents start item 19.
+Item 19 uses the shared encoder in `shared/term_input.rs` (done, `c9f433c`): copy it unchanged into
+each app's `src/`; `make check-shared` verifies the copies match.
 
 Done when the same condition as phase 1 holds for these items.
 
