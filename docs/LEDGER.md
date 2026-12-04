@@ -20,6 +20,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 1   | Main window, custom titlebar, 10,000-row list   | done           | done                  | done           |
 | 1b  | Data grid (sortable, resizable columns)         | done           | done                  | done           |
 | 1c  | Design spec applied (`docs/design.md`)          | partial KI-063 | partial KI-050 KI-051 | partial KI-053 |
+| 1d  | Scrollbars on every scrollable area             | todo           | todo                  | todo           |
 | 2   | Child windows (frameless, vibrancy), live theme | partial KI-020 | done                  | done           |
 | 3a  | Tray with template icons                        | done           | done                  | done           |
 | 3b  | Dynamic tray icon (animation, title, tooltip)   | done           | done                  | done           |
@@ -92,6 +93,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 2026-12-04 | Data shown as a table (data grid), and all simulated data read from seed tables (`items`, `metrics`, `points`)                                             | Chosen by the user; the same data in every app, no per-app generators                                     |
 | 2026-12-04 | One shared design spec (`docs/design.md`) for layout, labels, formatting, and states                                                                       | Requested by the user: the apps should be professional, and identical design keeps screenshots comparable |
 | 2026-12-04 | The routing sidebar expands and collapses (button, menu, Ctrl+Cmd+S, drag)                                                                                 | Requested by the user; standard macOS sidebar behavior                                                    |
+| 2026-12-04 | Every scrollable area has a macOS-style scrollbar that follows the system "Show scroll bars" setting                                                       | Requested by the user                                                                                     |
 
 ## Work log
 

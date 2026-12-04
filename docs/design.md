@@ -67,6 +67,16 @@ Main window, 1024×768, minimum 800×560:
   the window. The width animates over 200 ms (none with Reduce Motion), the selected route stays
   selected, and the state survives route changes and child windows opening.
 
+Scrollbars: every scrollable area has one (data grid, sidebar, editor, Markdown, CSV table,
+images, layout demo, terminal scrollback, About credits), vertical and horizontal where content
+overflows (the data grid scrolls horizontally when columns are wider than the window). They follow
+macOS: overlay scrollbars that fade out after scrolling by default, always visible when System
+Settings → Appearance → "Show scroll bars" is "Always" (or a mouse is connected and the setting is
+"Automatic"); thumb length proportional to the visible fraction, with a 24 px minimum; drag the
+thumb to scroll; click the track to jump a page (Option-click jumps to the spot); thumb widens on
+hover; colors from the theme (`text_muted` at 50% opacity on the thumb, no visible track in
+overlay mode).
+
 Child window, 400×300, frameless, 12 px corner radius: a 32 px drag area with custom close and
 minimize buttons, then the content with 16 px padding.
 

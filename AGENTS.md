@@ -171,6 +171,10 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
   snapshot/visual tests, and accessibility tree access for end-to-end tools.
   Each app must have tests (see "Test app" item 9), and we record how much code
   they needed, which ones were impossible, and `cargo test --release` run time.
+- **Scrollbars**: built-in scrollbars for scroll containers (vertical and horizontal), overlay
+  versus legacy style following the macOS "Show scroll bars" setting, auto-hide, thumb drag,
+  click on the track to page, proportional thumb size, styling, and whether every scrollable
+  widget (lists, tables, text areas, custom canvases) gets one without extra code.
 - **Table / data grid**: built-in table or data-grid widget, or one built from the list and layout
   primitives; sticky header, sort indicators, column resize and reorder, cell alignment, virtualized
   rows and columns, keyboard navigation, selection, and how much code the grid needed.
