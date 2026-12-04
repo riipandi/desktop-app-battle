@@ -202,7 +202,9 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
   scheme, file associations, opening files dropped on the Dock icon.
 - **Autostart, Dock, and taskbar**: login item, Dock badge, taskbar progress, Dock menu.
 - **Secure storage**: Keychain / Credential Manager / Secret Service.
-- **Animation**: animation/transition API, springs, interruptible animations, reduce motion.
+- **Animation and micro-interactions**: animation/transition API, springs, interruptible
+  animations, Reduce Motion, and how much code the micro-animations in `docs/design.md` "Motion"
+  need (hover, press, focus, toggles, row selection, tooltips, banners, progress).
 - **Widget breadth**: ready widgets (button, input, textarea, select, checkbox, radio, slider,
   table, tree, tabs, date picker, tooltip, popover, rich text); count those written by hand.
 - **Theme support**: theme system and design tokens (colors, typography, spacing, radii,
@@ -474,8 +476,8 @@ app, gaps recorded instead of faked.
 10. **Dock and autostart**: Dock badge with the number of open child windows, Dock menu with
     "Open child", "Launch at login" toggle in Settings.
 11. **Secure storage**: Settings stores a dummy API token in the Keychain and reads it back.
-12. **Animation**: child windows fade/slide in; list selection animates; both respect reduce
-    motion.
+12. **Animation**: every micro-animation in `docs/design.md` "Motion", plus child windows fading in;
+    all respect Reduce Motion.
 13. **Web view**: View → Web View (Cmd+Shift+W) opens `https://browserleaks.com/webgl` in an
     in-app web view embedded in a native layout (toolbar with Back, Forward, Reload, URL label
     above it). Use the framework's web view if it has one, otherwise `wry` (pinned). Send one

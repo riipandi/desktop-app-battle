@@ -80,6 +80,34 @@ overlay mode).
 Child window, 400×300, frameless, 12 px corner radius: a 32 px drag area with custom close and
 minimize buttons, then the content with 16 px padding.
 
+## Motion
+
+Small, fast animations that confirm an action without slowing the user down. Durations and easing
+come from the theme's `motion` tokens (`fast_ms` 120, `normal_ms` 200, `slow_ms` 300, easing
+`cubic-bezier(0.2, 0, 0, 1)`). With Reduce Motion on, movement and scaling are replaced by a
+short opacity fade or dropped; color changes stay.
+
+| Element                     | Animation                                                                    | Duration   |
+| --------------------------- | ---------------------------------------------------------------------------- | ---------- |
+| Button, toolbar button      | Hover background fades in; press scales to `press_scale` and darkens         | `fast_ms`  |
+| Disabled → enabled          | Opacity fades from 40% to 100%                                               | `fast_ms`  |
+| Focus ring                  | Fades in and grows from 0 to 2 px                                            | `fast_ms`  |
+| Checkbox, radio, toggle     | Check mark draws in; toggle knob slides                                      | `fast_ms`  |
+| Grid row hover, selection   | Background fades; selection highlight follows the keyboard selection         | `fast_ms`  |
+| Sort arrow                  | Rotates 180° when the sort direction flips                                   | `fast_ms`  |
+| Sidebar selection           | Highlight slides to the new row                                              | `normal_ms`|
+| Sidebar collapse            | Width animates (see Layout)                                                  | `normal_ms`|
+| Tooltip                     | Fades in after `tooltip_delay_ms`, out at once                               | `fast_ms`  |
+| Error banner, status text   | Slides down 8 px and fades in; slides up to dismiss                          | `normal_ms`|
+| Progress bar                | Value changes ease; indeterminate state shimmers                             | `normal_ms`|
+| Long-running button         | Label swaps to a small spinner plus the loading text                         | `fast_ms`  |
+| Child window open           | Fades and scales from 96% (see AGENTS.md phase 2 item 12)                    | `normal_ms`|
+| Empty state → loaded rows   | Rows fade in; no layout jump                                                 | `normal_ms`|
+
+Animations must be interruptible (a second hover or click starts from the current value) and must
+not delay input handling. Measure their cost in the scenarios that already cover these views; a
+micro-animation that drops frames is a finding, not something to hide.
+
 ## Type and spacing
 
 Use the tokens in the theme files; this table is the mapping.
