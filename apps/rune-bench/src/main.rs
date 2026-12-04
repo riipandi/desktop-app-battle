@@ -5,10 +5,12 @@ mod about;
 mod app;
 mod bench;
 mod bench_editor;
+mod bench_layout;
 mod db;
 mod editor;
 mod http;
 mod keymap;
+mod layout;
 mod platform;
 mod router;
 #[cfg(test)]
@@ -110,7 +112,8 @@ fn parse_cli() -> Result<Cli, String> {
                     format!(
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
                          db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim, routes, theme-switch, \
-                         textarea-type, editor-open, editor-type, editor-scroll, input-latency)"
+                         textarea-type, editor-open, editor-type, editor-scroll, input-latency, \
+                         layout-stress, resize)"
                     )
                 })?);
             }

@@ -737,3 +737,33 @@ fn byte_of_line_finds_the_start_of_a_line() {
     assert_eq!(byte_of_line("a\nbb\nccc\n", 3), 5);
     assert_eq!(byte_of_line("a\nbb", 9), 4);
 }
+
+// ---- layout demo --------------------------------------------------------------------------
+
+fn layout_runtime() -> Runtime<State> {
+    let state = State::new(Arc::default(), None);
+    let mut rt = Runtime::new(
+        state,
+        crate::layout::layout_view,
+        (760.0, 600.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn the_layout_demo_mirrors_when_the_direction_is_right_to_left() {
+    let mut rt = layout_runtime();
+    let (ltr_x, _) = rt.find("layout-rtl").expect("toggle button");
+    assert!(ltr_x > 380.0, "the toggle sits at the end (right) edge");
+    click(&mut rt, "layout-rtl");
+    assert!(rt.state.layout_rtl);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let (rtl_x, _) = rt.find("layout-rtl").expect("toggle button");
+    assert!(rtl_x < 380.0, "and at the left edge when mirrored");
+    click(&mut rt, "layout-rtl");
+    assert!(!rt.state.layout_rtl);
+}

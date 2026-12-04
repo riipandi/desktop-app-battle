@@ -176,6 +176,14 @@ pub struct State {
     /// The plain textarea and the code editor (the Editor window and the Editor route).
     pub editor: crate::editor::Editor,
     pub editor_window: Option<WindowHandle>,
+    /// The layout demo window and its right-to-left toggle.
+    pub layout_open: bool,
+    pub layout_rtl: bool,
+    pub layout_window: Option<WindowHandle>,
+    /// `layout-stress`: the 5,000-element tree shown instead of the app.
+    pub stress: Option<crate::layout::Stress>,
+    /// The main window's size at its last view (points), for the resize scenarios.
+    pub win_size: Cell<(f32, f32)>,
 }
 
 impl State {
@@ -253,6 +261,11 @@ impl State {
             item: None,
             editor: crate::editor::Editor::new(),
             editor_window: None,
+            layout_open: false,
+            layout_rtl: false,
+            layout_window: None,
+            stress: None,
+            win_size: Cell::new((0.0, 0.0)),
         }
     }
 
@@ -990,6 +1003,7 @@ impl State {
             "toggle_dark" => self.toggle_dark(tx),
             "show_fonts" => self.open_fonts(tx),
             "open_editor" => self.open_editor(tx),
+            "show_layout" => self.open_layout(tx),
             "hide_dock" => self.set_hide_dock(!self.hide_dock),
             "zoom_in" => self.zoom = (self.zoom * 1.1).min(2.0),
             "zoom_out" => self.zoom = (self.zoom / 1.1).max(0.6),
@@ -1288,6 +1302,7 @@ pub fn menu_items(
     });
     items.push(MenuItem::submenu("Theme", themes).id("theme").menu("View"));
     items.push(menu_action("Show Fonts Window", "show_fonts").menu("View"));
+    items.push(menu_action("Layout Demo", "show_layout").menu("View"));
     if mac {
         items.push(
             menu_action("Hide from Dock", "hide_dock")

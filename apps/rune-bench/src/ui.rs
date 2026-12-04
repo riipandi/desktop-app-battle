@@ -479,6 +479,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let theme = theme_for(s, cx);
     let t = &*theme;
     let accent = t.accent_or(cx.accent());
+    s.win_size.set(cx.window_size());
+    if let Some(stress) = &s.stress {
+        return crate::layout::stress_view(s, stress, t, cx.window_size());
+    }
     let insets = cx.chrome_insets();
     let custom_bar = insets.height > 0.0;
 

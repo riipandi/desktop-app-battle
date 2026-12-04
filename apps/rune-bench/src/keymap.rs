@@ -24,6 +24,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("find", "mod+f"),
     ("toggle_dark", ""),
     ("show_fonts", ""),
+    ("show_layout", ""),
     ("zoom_in", "mod+="),
     ("zoom_out", "mod+-"),
     ("zoom_reset", "mod+0"),

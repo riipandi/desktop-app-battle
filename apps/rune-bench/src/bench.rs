@@ -30,6 +30,7 @@ use serde_json::{Map, Value, json};
 
 use crate::app::{MAX_CHILDREN, ROW_H, State};
 use crate::bench_editor::{self, EditorRun};
+use crate::bench_layout::{self, LayoutRun};
 use crate::router::Route;
 use crate::theme::Tokens;
 use crate::update;
@@ -59,10 +60,12 @@ pub enum Scenario {
     EditorType,
     EditorScroll,
     InputLatency,
+    LayoutStress,
+    Resize,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 20] = [
+    pub const ALL: [Scenario; 22] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -83,6 +86,8 @@ impl Scenario {
         Scenario::EditorType,
         Scenario::EditorScroll,
         Scenario::InputLatency,
+        Scenario::LayoutStress,
+        Scenario::Resize,
     ];
 
     pub fn parse(name: &str) -> Option<Scenario> {
@@ -111,6 +116,8 @@ impl Scenario {
             Scenario::EditorType => "editor-type",
             Scenario::EditorScroll => "editor-scroll",
             Scenario::InputLatency => "input-latency",
+            Scenario::LayoutStress => "layout-stress",
+            Scenario::Resize => "resize",
         }
     }
 
@@ -128,6 +135,7 @@ impl Scenario {
                 | Scenario::EditorOpen
                 | Scenario::EditorType
                 | Scenario::InputLatency
+                | Scenario::LayoutStress
         )
     }
 
@@ -226,6 +234,22 @@ impl Scenario {
                  presented frame whose view showed it (the 100 queries run as in normal use); 50 \
                  ms pause between actions"
             }
+            Scenario::LayoutStress => {
+                "event driven, so frame_ms_* are null: the main window shows a 5,000-element tree \
+                 (grids with 1fr columns, columns and rows, text leaves) instead of the app. \
+                 Rune cannot time layout apart from the frame, so *_layout_ms is \
+                 FrameEncoded::update_ms of the first drawn frame showing the change (events, \
+                 poll, the view that builds the elements, layout and paint: an upper bound); \
+                 *_visible_ms ends at its presented timestamp. first: the tree appears; resize: \
+                 the window goes from its size to 1200x800 (resize_window_instant); leaf: the \
+                 text of one leaf changes"
+            }
+            Scenario::Resize => {
+                "per-frame heartbeat; one Tx::resize_window_instant per frame, 60 steps from \
+                 800x600 to 1600x1000 and 60 back, the normal UI on screen; the display may \
+                 clamp the largest size (see largest_size_reached); artifacts are not counted \
+                 by the app"
+            }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
                  the payload download plus minisign verification (the updater does not verify \
@@ -248,6 +272,10 @@ struct Recorder {
     intervals_ms: Vec<f64>,
     presented: u64,
     drawn: u64,
+    /// Encode-complete timestamps of the drawn frames, the fallback when the system reports no
+    /// presented timestamps (live resize).
+    last_encoded: Option<Instant>,
+    encoded_intervals_ms: Vec<f64>,
     refresh_hz: Option<f64>,
 }
 
@@ -264,6 +292,8 @@ thread_local! {
     static REC: RefCell<Recorder> = RefCell::new(Recorder::default());
     static MARK: RefCell<Mark> = RefCell::new(Mark::default());
     static ENCODED: Cell<u64> = const { Cell::new(0) };
+    /// `update_ms` of the frame that showed the marked change (`layout-stress`).
+    static MARK_UPDATE_MS: Cell<Option<f64>> = const { Cell::new(None) };
     static NOTES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -346,6 +376,11 @@ pub fn on_encoded(f: &FrameEncoded) {
         }
         if r.active && f.outcome() == FrameOutcome::Drawn {
             r.drawn += 1;
+            if let Some(last) = r.last_encoded {
+                r.encoded_intervals_ms
+                    .push(f.at().saturating_duration_since(last).as_secs_f64() * 1000.0);
+            }
+            r.last_encoded = Some(f.at());
         }
     });
     if f.outcome() == FrameOutcome::Drawn {
@@ -355,6 +390,7 @@ pub fn on_encoded(f: &FrameEncoded) {
                 m.landed = false;
                 m.seq = Some(f.seq());
                 m.encoded_at = Some(f.at());
+                MARK_UPDATE_MS.set(f.update_ms());
             }
         });
     }
@@ -398,7 +434,13 @@ pub fn mark_rows_landed() {
     });
 }
 
+/// `update_ms` of the frame that showed the last marked change, once.
+pub(crate) fn take_mark_update_ms() -> Option<f64> {
+    MARK_UPDATE_MS.take()
+}
+
 pub(crate) fn reset_mark() {
+    MARK_UPDATE_MS.set(None);
     MARK.with(|m| *m.borrow_mut() = Mark::default());
 }
 
@@ -438,8 +480,22 @@ pub(crate) fn rec_stop() -> Map<String, Value> {
         }
         let hz = reported.unwrap_or(60.0);
         let threshold = 2.0 * 1000.0 / hz;
-        let iv = &r.intervals_ms;
-        let have_times = r.continuous && r.presented >= 2;
+        // A window being resized gets few presented timestamps (the handler reports none for most
+        // frames): then the intervals between drawn frames' encode times stand in for them.
+        let fallback = r.continuous && r.drawn >= 10 && r.presented * 2 < r.drawn;
+        if fallback {
+            note(format!(
+                "presented timestamps arrived for {} of {} drawn frames, so the frame fields use \
+                 the intervals between encode-complete timestamps (frames is the drawn count)",
+                r.presented, r.drawn
+            ));
+        }
+        let iv = if fallback {
+            &r.encoded_intervals_ms
+        } else {
+            &r.intervals_ms
+        };
+        let have_times = r.continuous && (r.presented >= 2 || fallback);
         let times = |v: f64| {
             if have_times {
                 json!(round2(v))
@@ -462,7 +518,10 @@ pub(crate) fn rec_stop() -> Map<String, Value> {
                 0.0
             })),
         );
-        m.insert("frames".into(), json!(r.presented));
+        m.insert(
+            "frames".into(),
+            json!(if fallback { r.drawn } else { r.presented }),
+        );
         m.insert("frame_ms_p50".into(), times(percentile(iv, 50.0)));
         m.insert("frame_ms_p95".into(), times(percentile(iv, 95.0)));
         m.insert("frame_ms_p99".into(), times(percentile(iv, 99.0)));
@@ -582,6 +641,7 @@ pub struct Run {
     theme_file: Option<ThemeFile>,
     // editor scenarios
     ed: EditorRun,
+    layout: LayoutRun,
     /// The scenario changed state in this step: ask for a frame.
     dirty: bool,
 }
@@ -624,6 +684,9 @@ impl Run {
     }
     pub fn ed_mut(&mut self) -> &mut EditorRun {
         &mut self.ed
+    }
+    pub fn layout_mut(&mut self) -> &mut LayoutRun {
+        &mut self.layout
     }
 
     fn new(scenario: Scenario, duration: Duration) -> Run {
@@ -668,6 +731,7 @@ impl Run {
             theme_ms: Vec::new(),
             theme_file: None,
             ed: EditorRun::new(),
+            layout: LayoutRun::new(),
             dirty: false,
         }
     }
@@ -742,6 +806,7 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
         | Scenario::EditorType
         | Scenario::EditorScroll
         | Scenario::InputLatency => bench_editor::start(s, tx, run),
+        Scenario::LayoutStress | Scenario::Resize => bench_layout::start(s, tx, run),
         Scenario::TrayAnim => {
             rec_start(false);
             run.tray_updates_start =
@@ -883,6 +948,7 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         | Scenario::EditorType
         | Scenario::EditorScroll
         | Scenario::InputLatency => bench_editor::step(s, tx, run),
+        Scenario::LayoutStress | Scenario::Resize => bench_layout::step(s, tx, run),
         Scenario::TableSort => table_sort_step(s, tx, run),
         Scenario::TableResize => {
             let t = run.started.elapsed().as_secs_f32().min(1.0);
@@ -1543,6 +1609,8 @@ pub const STATES: &[&str] = &[
     "tray-only",
     "about",
     "editor",
+    "layout",
+    "layout-rtl",
 ];
 
 pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
@@ -1558,6 +1626,10 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
         "fonts" => s.open_fonts(tx),
         "tray-only" => s.set_hide_dock(true),
         "about" => crate::about::open(s, tx),
+        "layout" | "layout-rtl" => {
+            s.layout_rtl = name == "layout-rtl";
+            s.open_layout(tx);
+        }
         "editor" => {
             s.editor.tab = crate::editor::Tab::Code;
             s.open_editor(tx);

@@ -1018,6 +1018,39 @@ of `rune-kit`), so `syntect` is not used.
   results.
 - Input: no IME or pointer injection exists in the app API (KI-085).
 
+## Layout system
+
+Verdict: **done, with one gap in measurement.** Rune's layout model covers the whole demo with
+built-ins and nothing is mirrored or placed by hand, unlike the other two apps. Engine: taffy
+(`rune-taffy`), CSS-like.
+
+- Model: flexbox rows and columns (`row()`, `col()`, `grow`, `shrink`, `gap`, `items_*`,
+  `flex_wrap`), a grid with fractional tracks (`El::grid_columns(&[GridTrack::new(min, share)])`
+  with `grid_place(col, cols, row, rows)` for spans and rows added as needed; the demo uses
+  `1fr 2fr 1fr` and a two-track span), `min_w` and `max_w` (and heights), `w_full`, fractional
+  shares, wrapping text (`.wrap()`), absolute children (`absolute` and `pin` to any edges), scroll
+  containers (`scroll`, `scroll_x`) and auto-fill columns.
+- Right to left: `El::dir(Direction::Rtl)` on the root mirrors rows, grid tracks, start and end
+  alignment, padding, an edge-pinned overlay and the paragraph's bidi order; `Auto` takes the
+  direction of the text. The toggle in `layout.rs` is one argument. Screenshot check: in RTL the
+  columns read Inspector, Content, Sidebar, the overlay moves to the left corner, and the full
+  stop of the paragraph moves to the start of its last line. Layout changes animate by default
+  (a headless test needed 30 frames before the toggle reached its mirrored position).
+- Not tried: percentage sizes beyond `w_full`, aspect ratio (`set_window_aspect_ratio` exists for
+  windows), a layout debug overlay.
+- `layout-stress`: 5,000 elements built by the same recipe as the other apps (sections of a
+  four-column grid, cells of a column with two leaves and a row of two leaves, then single
+  leaves); the main window shows the tree instead of the app. Rune cannot time layout apart from
+  the frame, so `*_layout_ms` is `FrameEncoded::update_ms` of the first drawn frame that shows the
+  change: events, `poll`, the view that builds the elements, layout and paint, an upper bound
+  (KI-086). Single run on the dev machine: first layout 64.6 ms (visible 74.0 ms), resize to
+  1200x800 13.0 ms (visible 73.9 ms), one leaf's text 28.6 ms (visible 56.2 ms).
+- `resize`: one `Tx::resize_window_instant` per frame, 60 steps from 800x600 to 1600x1000 and
+  back with the normal UI on screen; the window reached 1600x1000 on the test display. Presented
+  timestamps arrive for only 3 of 122 drawn frames during a live resize, so the frame fields use
+  the intervals between encode-complete timestamps (KI-087): p50 16.65 ms, p99 18.3 ms, none over
+  33.3 ms in a single run. Artifacts (blank or stretched frames) are not counted by the app.
+
 ## Themes
 
 Verdict: **partial.** Runtime-swappable tokens, View > Theme, a theme file with reload, the system
@@ -1241,6 +1274,18 @@ history; the other agents were compiling at the same time on this machine.
     but the widget is slow without it too (single runs on a busy machine).
   - AI-assistant fit: 0 invented APIs; 2 self-inflicted bugs (the return value above; a
     `byte_of_line` off by one, caught by its test).
+- **Layout (batch B, item 2).**
+  - Looking for layout features (about 10 min): everything the demo needs is in `rune`: the grid
+    with fractional tracks is `grid_columns` (found by grepping `el/layout/place.rs`; the
+    `grid()` function in `el/grid.rs` is a terminal screen, not a layout grid), and RTL is
+    `El::dir`.
+  - Build (about 1.5 h): the demo compiled and looked right at the first screenshot, including
+    RTL. The time went into the two scenarios: timing layout (no API, KI-090) and finding that
+    live resizes carry almost no presented timestamps (KI-091).
+  - Tests: a headless RTL check failed until the frames were stepped further, because layout
+    changes animate.
+  - AI-assistant fit: 0 invented APIs; 1 wrong assumption (`.p(...)` is `.padding(...)`, a compile
+    error that named the fix).
 
 ## Next steps
 
