@@ -82,6 +82,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 2026-12-04 | Charts drawn with each framework's own drawing API                                          | A chart library would measure the library, not the framework                              |
 | 2026-12-04 | Embedded terminal uses Rio-VT by default, libghostty-vt as fallback                         | Rio-VT is Rust and includes a PTY; libghostty-vt needs a Zig/C build and a separate PTY   |
 | 2026-12-04 | One scenario JSON schema (`docs/scenario-schema.md`)                                        | The preliminary run showed the apps defined the same metrics differently (KI-002)         |
+| 2026-12-04 | Screenshots with `screencapture`; interaction demos from Screendrop recordings              | Chosen by the user: Screendrop's MCP server reads recordings but cannot capture           |
 
 ## Work log
 
