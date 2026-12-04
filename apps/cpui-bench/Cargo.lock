@@ -867,6 +867,7 @@ dependencies = [
  "rio-vt",
  "rusqlite",
  "rustc-hash",
+ "security-framework",
  "serde",
  "serde_json",
  "subsecond",

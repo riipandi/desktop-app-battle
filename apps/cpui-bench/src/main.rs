@@ -22,6 +22,7 @@ mod http;
 mod images;
 mod import;
 mod instance;
+mod keychain;
 mod layout_ui;
 mod links;
 mod login;

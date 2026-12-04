@@ -2196,3 +2196,29 @@ fn the_launch_at_login_switch_writes_and_removes_the_agent_file() {
     assert!(!crate::login::enabled(&dir), "turned off again");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ---- secure storage ------------------------------------------------------------------------
+
+#[test]
+fn settings_saves_a_token_in_the_keychain_and_reads_it_back() {
+    use crate::router::Route;
+    let service = format!("dev.battle.cpui.test-ui.{}", std::process::id());
+    let mut app = bench(None);
+    app.token = crate::keychain::TokenState::new(&service);
+    let mut harness = Harness::new(app);
+    harness.app.navigate(Route::Settings);
+    harness.frame();
+    harness.frame();
+    assert!(harness.has_label("API token"));
+    harness.click(Role::Button, "Save Token");
+    harness.wait_for("the save", |app| !app.token.busy);
+    assert_eq!(harness.app.token.status, "Saved to the Keychain.");
+    harness.frame();
+    harness.click(Role::Button, "Read Back");
+    harness.wait_for("the read", |app| !app.token.busy);
+    assert!(harness.app.token.status.contains("matches what was saved"));
+    harness.frame();
+    harness.click(Role::Button, "Remove");
+    harness.wait_for("the removal", |app| !app.token.busy);
+    assert_eq!(harness.app.token.status, "Removed from the Keychain.");
+}

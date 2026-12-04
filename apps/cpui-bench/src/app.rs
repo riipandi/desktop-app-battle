@@ -29,6 +29,7 @@ use crate::http::{self, HttpHandle};
 use crate::images::{self, ImagesState};
 use crate::import;
 use crate::instance::{self, Link};
+use crate::keychain::{self, TokenState};
 use crate::layout_ui;
 use crate::login;
 use crate::menu::{AppMenu, MenuState};
@@ -504,6 +505,8 @@ pub struct Bench {
     /// The child window count the Dock badge shows.
     badge_shown: usize,
     pub dock_menu: bool,
+    /// The dummy API token in the Keychain (Settings).
+    pub token: TokenState,
     pub nav: Option<NavTrack>,
     /// The last row the Home grid built in its latest frame, and the value kept while another
     /// route is shown (cpui drops the scroll state of a grid that is not drawn).
@@ -676,6 +679,7 @@ impl Bench {
             login_dir: login::agents_dir(),
             badge_shown: 0,
             dock_menu: false,
+            token: TokenState::new(keychain::SERVICE),
             nav: None,
             home_rows: None,
             home_saved: None,
@@ -1383,6 +1387,7 @@ impl Bench {
         self.images.drain();
         self.files.drain();
         self.charts.drain();
+        self.token.drain();
         if self.cfg.watch_panics
             && let Some(report) = crash::take_reports().pop()
         {
@@ -2872,6 +2877,21 @@ impl Bench {
                     .text_sm()
                     .text_color(danger);
             }
+            ui.text("API token").font_medium();
+            ui.row().gap(8).items_center().children(|ui| {
+                let busy = self.token.busy;
+                let waker = self.waker.clone();
+                for (label, action) in [
+                    ("Save Token", keychain::Action::Save),
+                    ("Read Back", keychain::Action::Read),
+                    ("Remove", keychain::Action::Delete),
+                ] {
+                    if ui.button(label).small().disabled(busy).clicked() {
+                        self.token.start(action, waker.clone());
+                    }
+                }
+            });
+            ui.text(self.token.status.as_str()).muted().text_sm();
             ui.text("Export folder").font_medium();
             ui.row().gap(8).items_center().children(|ui| {
                 let folder = self

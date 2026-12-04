@@ -1621,6 +1621,25 @@ Verdict: **none of it is in cpui; the badge, the Dock menu and the login item ar
 - **Effort**: about 2 h; the Dock menu was the only hard part (adding a method to a class cpui does
   not own).
 
+## Secure storage
+
+Verdict: **not in cpui; `security-framework` talks to the Keychain.** `keychain.rs`; Settings > API
+token has Save Token, Read Back and Remove for a dummy token.
+
+- **Calls**: `set_generic_password`, `get_generic_password` and `delete_generic_password` on service
+  `dev.battle.cpui`, account `api-token`. Saving again replaces the item; a missing item
+  (`errSecItemNotFound`, -25300) reads as none and deleting it is not an error. The crate was
+  already in the lockfile (3.7.0, the same in all three apps), so it adds no new crate.
+- **Threading**: each call runs on a worker thread and reports through a channel and the `Waker`,
+  because a read of an item that an older build of an ad-hoc signed binary wrote makes the system
+  ask the user for permission, which blocks the calling thread until answered. That prompt was not
+  seen: the items were written and read by the same binary.
+- **Check**: tests save, read back, replace and delete against the real login Keychain under a
+  service name that includes the process id, and click the three Settings buttons the same way. The
+  status line says whether the token read matches the one saved in this run, or came from an
+  earlier run.
+- **Effort**: about 40 minutes; no API surprises.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1841,6 +1860,10 @@ Friction log, in the order it happened. Times are rough.
     takes the function directly) and a manual C-string for the type encoding (clippy wants
     `c"@@:@"`). Checking it without clicking the Dock: call the method on the delegate and read the
     menu's titles (done in a trace line).
+47. **Secure storage** (40 min). The crate's three functions mapped to the three buttons. The
+    only design decision was the worker thread (a permission prompt would freeze the window). No
+    compile errors; the tests use the real Keychain, so a machine with a locked Keychain would fail
+    them with the system's error text.
 
 ## Next steps
 
