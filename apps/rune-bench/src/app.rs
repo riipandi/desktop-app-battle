@@ -105,6 +105,8 @@ pub struct State {
     /// What the native menu was last built from; it is rebuilt when this changes.
     pub menu_sig: String,
     pub state_run: Option<bench::StateRun>,
+    /// Whether the tray currently shows the busy icon.
+    pub tray_busy: bool,
 }
 
 pub fn synthetic_rows() -> Vec<Row> {
@@ -153,6 +155,7 @@ impl State {
             settings_open: false,
             menu_sig: String::new(),
             state_run: None,
+            tray_busy: false,
         }
     }
 
@@ -885,6 +888,11 @@ pub fn on_main_close(s: &mut State, _tx: &mut Tx) {
 /// Called every frame of the main window.
 pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     s.sync_menu();
+    let busy = s.writing || s.fetching;
+    if busy != s.tray_busy {
+        s.tray_busy = busy;
+        crate::tray::set_busy(busy);
+    }
     let mut changed = s.take_answer();
     changed |= bench::state_step(s, tx);
     changed |= bench::step(s, tx);

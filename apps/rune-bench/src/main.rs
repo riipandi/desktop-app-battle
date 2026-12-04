@@ -6,6 +6,7 @@ mod bench;
 mod db;
 mod http;
 mod keymap;
+mod tray;
 mod update;
 
 use std::io::Write;
@@ -264,6 +265,7 @@ fn main() -> ExitCode {
                 }
             });
             register_global_hotkey(&handle);
+            tray::create(handle);
         })
         .run();
     ExitCode::SUCCESS
