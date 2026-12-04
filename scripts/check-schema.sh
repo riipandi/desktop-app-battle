@@ -80,7 +80,29 @@ def extra: {
   resize: {from: "str", to: "str", steps: "int", artifacts: "int"},
   images: {images: "int", decode_done_ms: "num", first_visible_ms: "num",
     rss_before_bytes: "int", rss_after_bytes: "int"},
-  "panic-bg": {panicked: "bool", ui_alive: "bool", error_shown: "bool", error_visible_ms: "num"}
+  "panic-bg": {panicked: "bool", ui_alive: "bool", error_shown: "bool", error_visible_ms: "num"},
+  "csv-load": {rows: "int", columns: "int", file_bytes: "int", parse_done_ms: "num",
+    first_visible_ms: "num", rows_visible_ms: "num"},
+  "csv-sort": {rows: "int", column: "str", sort_done_ms: "num", rows_visible_ms: "num"},
+  "md-load": {bytes: "int", blocks: "int", images: "int", parse_done_ms: "num",
+    first_visible_ms: "num", rss_before_bytes: "int", rss_after_bytes: "int"},
+  "md-scroll": {bytes: "int", px_per_s: "num", duration_s: "num", rss_before_bytes: "int",
+    rss_after_bytes: "int"},
+  "file-watch": {writes: "int", write_to_visible_ms_p50: "num", write_to_visible_ms_max: "num",
+    watcher: "str"},
+  "chart-stream": {series: "int", history_points: "int", points_per_s: "num", duration_s: "num",
+    points_appended: "int", rss_start_bytes: "int", rss_growth_bytes: "int"},
+  "chart-interact": {points: "int", hover_probes: "int", hover_to_visible_ms_p50: "num",
+    hover_to_visible_ms_p95: "num", hover_to_visible_ms_max: "num", pan_zoom_ms: "num"},
+  "term-flood": {bytes: "int", scrollback_lines: "int", drain_done_ms: "num",
+    drain_visible_ms: "num"},
+  "term-echo": {keystrokes: "int", key_to_glyph_ms_p50: "num", key_to_glyph_ms_p95: "num",
+    key_to_glyph_ms_p99: "num", key_to_glyph_ms_max: "num"},
+  "term-resize": {scrollback_lines: "int", from: "str", to: "str", resize_done_ms: "num",
+    resize_visible_ms: "num", rss_full_bytes: "int"},
+  webview: {url: "str", embedded: "bool", load_ms: "num", rss_before_bytes: "int",
+    rss_after_bytes: "int", processes_before: "int", processes_after: "int",
+    js_to_rust_ok: "bool", rust_to_js_ok: "bool"}
 };
 def ok($t):
   if $t == "num" then type == "number"

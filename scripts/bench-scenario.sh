@@ -8,7 +8,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 RUNS="${SCENARIO_RUNS:-20}"
 WARMUP="${SCENARIO_WARMUP:-3}"
 TIMEOUT="${SCENARIO_TIMEOUT:-300}"
-SCENARIOS="idle scroll multiwindow db-load db-search db-write table-sort table-resize sidebar-toggle http-load http-concurrent http-slow update-check tray-anim routes theme-switch textarea-type editor-open editor-type editor-scroll input-latency layout-stress resize images panic-bg"
+SCENARIOS="idle scroll multiwindow db-load db-search db-write table-sort table-resize sidebar-toggle http-load http-concurrent http-slow update-check tray-anim routes theme-switch textarea-type editor-open editor-type editor-scroll input-latency layout-stress resize images panic-bg csv-load csv-sort md-load md-scroll file-watch chart-stream chart-interact term-flood term-echo term-resize webview"
 
 usage() {
   cat <<USAGE
