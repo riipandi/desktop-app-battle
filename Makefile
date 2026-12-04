@@ -31,7 +31,7 @@ endef
 # cargo_tool <crate> — prebuilt binary via cargo-binstall when available, else build from source.
 cargo_tool = if command -v cargo-binstall >/dev/null 2>&1; then $(CARGO) binstall --no-confirm $(1); else $(CARGO) install $(1) --locked; fi
 
-.PHONY: help prepare build run test check lint fmt fmt-md lint-md lint-sh
+.PHONY: check-diagrams help prepare build run test check lint fmt fmt-md lint-md lint-sh
 .PHONY: bundles icon seed fixtures fixtures-editor fixtures-images fixtures-files serve machine-info bench
 .PHONY: bench-startup bench-scenario bench-size bench-build bench-test bench-iterate
 .PHONY: bench-audit bench-soak health stats clean clean-results
@@ -65,6 +65,9 @@ fmt: fmt-md ## Format Rust (cargo fmt) and Markdown (rumdl)
 
 lint-md: ## Lint Markdown with rumdl
 	@rumdl check .
+
+check-diagrams: ## Parse every Mermaid block in tracked Markdown (needs bun)
+	@scripts/check-mermaid.sh
 
 fmt-md: ## Format Markdown with rumdl
 	@rumdl fmt .
