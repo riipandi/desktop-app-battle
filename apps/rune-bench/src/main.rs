@@ -14,6 +14,7 @@ mod bench_web;
 mod charts;
 mod crash;
 mod db;
+mod deep_link;
 mod editor;
 mod files;
 mod http;
@@ -86,6 +87,10 @@ fn parse_cli() -> Result<Cli, String> {
         theme_file: None,
     };
     for arg in std::env::args().skip(1) {
+        // A link (`battle://row/42`) is for `App::on_open_url`, not a flag.
+        if arg.starts_with("battle://") {
+            continue;
+        }
         let (flag, value) = match arg.split_once('=') {
             Some((f, v)) => (f.to_string(), Some(v.to_string())),
             None => (arg.clone(), None),
@@ -234,6 +239,14 @@ fn main() -> ExitCode {
     };
     let config = Arc::new(cli.config);
     let (exit_after, scenario) = (cli.exit_after_first_frame, cli.scenario);
+    // Only the real app is a single instance: a second launch hands its links (`battle://...`) to
+    // the first and exits. Scenarios and screenshot states run side by side with it.
+    if scenario.is_none() && !exit_after && cli.state.is_none() {
+        rune::url_schemes([deep_link::SCHEME]);
+        if !rune::single_instance(deep_link::APP_ID) {
+            return ExitCode::SUCCESS;
+        }
+    }
     let startup = Startup {
         exit_after,
         scenario,
@@ -347,6 +360,7 @@ fn main() -> ExitCode {
         })
         .on_close(app::on_main_close)
         .on_ime(terminal_ui::terminal_ime)
+        .on_open_url(deep_link::open_url)
         .on_frame_encoded(bench::on_encoded)
         .on_frame_presented(move |p| {
             if bench::on_presented(p) {

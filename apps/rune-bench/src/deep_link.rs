@@ -1,0 +1,90 @@
+//! `battle://` links: `battle://row/<id>` opens that row's page and `battle://route/<path>` goes to
+//! a route (`battle://route/data`, `battle://route/item/7`). Rune ships the pieces: `single_instance`
+//! makes the second launch hand its links to the first process and exit, `App::on_open_url` receives
+//! the links (from the system when the app is bundled, from a per-user socket otherwise), and
+//! `url_schemes` says which arguments are links. Registering the scheme with the system needs the
+//! bundled app (`Info.plist`), which is the packaging stage.
+
+use rune::Tx;
+
+use crate::app::State;
+use crate::router::Route;
+
+pub const SCHEME: &str = "battle";
+pub const APP_ID: &str = "dev.battle.rune";
+
+/// Where a link goes.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Link {
+    Row(i64),
+    Route(Route),
+}
+
+/// `battle://row/42` and `battle://route/<path>`; anything else (another scheme, a missing or bad id,
+/// an unknown route) is `None`.
+pub fn parse(url: &str) -> Option<Link> {
+    let rest = url.strip_prefix(SCHEME)?.strip_prefix("://")?;
+    let rest = rest.split(['?', '#']).next()?;
+    let (kind, tail) = rest.split_once('/')?;
+    match kind {
+        "row" => tail.trim_matches('/').parse().ok().map(Link::Row),
+        "route" => Route::parse(tail).map(Link::Route),
+        _ => None,
+    }
+}
+
+/// `App::on_open_url`: shows the window and goes where the link says.
+pub fn open_url(s: &mut State, url: &str, tx: &mut Tx) {
+    let Some(link) = parse(url) else {
+        s.notice = "Could not open the link.".into();
+        return;
+    };
+    let route = match link {
+        Link::Row(id) => Route::Item(id),
+        Link::Route(route) => route,
+    };
+    s.navigate(route, tx);
+    if let Some(handle) = s.handle.clone() {
+        crate::show_window(&handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_and_routes_parse_and_everything_else_is_refused() {
+        assert_eq!(parse("battle://row/42"), Some(Link::Row(42)));
+        assert_eq!(parse("battle://row/42/"), Some(Link::Row(42)));
+        assert_eq!(parse("battle://row/7?x=1#top"), Some(Link::Row(7)));
+        assert_eq!(parse("battle://route/data"), Some(Link::Route(Route::Data)));
+        assert_eq!(
+            parse("battle://route/item/9"),
+            Some(Link::Route(Route::Item(9)))
+        );
+        for bad in [
+            "battle://row/abc",
+            "battle://row/",
+            "battle://route/nowhere",
+            "battle://other/1",
+            "other://row/1",
+            "battle:row/1",
+            "",
+        ] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_row_link_opens_the_item_page_and_a_bad_one_says_so() {
+        let mut s = State::new(std::sync::Arc::default(), None);
+        open_url(&mut s, "battle://row/12", &mut Tx::default());
+        assert_eq!(s.route(), Route::Item(12));
+        open_url(&mut s, "battle://route/files", &mut Tx::default());
+        assert_eq!(s.route(), Route::Files);
+        open_url(&mut s, "battle://row/x", &mut Tx::default());
+        assert_eq!(s.route(), Route::Files, "a bad link goes nowhere");
+        assert_eq!(s.notice, "Could not open the link.");
+    }
+}

@@ -1521,6 +1521,30 @@ the native layout**, not a separate window.
   the area (`tests.rs`). The view itself needs a native window, so it is covered by the scenario and
   the screenshot state.
 
+## Single instance and deep links
+
+`rune::single_instance` and `App::on_open_url` do the work (`deep_link.rs`); the app adds the link
+format.
+
+- **Single instance.** `rune::single_instance("dev.battle.rune")` runs before any window opens (only
+  in the real app: scenarios and screenshot states skip it so they run beside it). A process started
+  from a bundle gets this from Launch Services; an unbundled executable (a `target/release` build)
+  claims a per-user socket in `/tmp/rune-<uid>` (mode 0700), and a later launch sends its links
+  there and exits (`vendor/rune/crates/rune/src/open_url/instance.rs` module doc). Checked here,
+  unbundled: with the app running, `rune-bench battle://row/12` exited 0 at once, only one process
+  stayed, and the first window showed `/item/12`; a launch without a link also exited 0 and left one
+  process (Rune's default `on_reopen` brings the window forward; the focus itself was not seen).
+- **Deep links.** `battle://row/<id>` opens the row's page and `battle://route/<path>` goes to a
+  route (`battle://route/data`, `battle://route/item/7`); a bad link sets the notice "Could not open
+  the link." and goes nowhere. `rune::url_schemes(["battle"])` says which launch arguments are
+  links, so a flag is never taken for one; the CLI skips `battle://` arguments.
+- **What needs the bundle.** `App::on_open_url` gets links from the system only when the app is
+  bundled with `CFBundleURLTypes` in `Info.plist`; registering the scheme is the packaging stage
+  (`AppHandle::register_url_scheme` and `RegisterUrlScheme` exist; not called). So the unbundled
+  test above went through Rune's socket, not through Launch Services.
+- Tests: the link parser (every shape accepted and refused) and a headless test that a row link, a
+  route link and a bad link move the router (`deep_link.rs`).
+
 ## Hot reload
 
 Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
@@ -1811,6 +1835,12 @@ history; the other agents were compiling at the same time on this machine.
     in. One real problem: the native window does not exist on the frame the window is requested, so
     the first `build_as_child` failed with "window is closed"; the app retries on the next frame
     until it works and only keeps wry's own errors.
+  - AI-assistant fit: 0 invented APIs.
+- **Single instance and deep link (item 9).**
+  - Checking Rune first (about 5 min): `single_instance`, `url_schemes` and `on_open_url` cover it,
+    and the module doc says what an unbundled process gets (the socket).
+  - Build (about 30 min): the first end-to-end check passed. `parse_cli` rejects unknown arguments,
+    so a `battle://` argument needed an explicit skip.
   - AI-assistant fit: 0 invented APIs.
 
 ## Next steps
