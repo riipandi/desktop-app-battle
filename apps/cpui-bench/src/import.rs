@@ -15,7 +15,11 @@ pub enum Msg {
         rows: Vec<Row>,
         ms: f64,
     },
+    /// The rows were written to `name`.
+    Exported { name: String, rows: usize, ms: f64 },
+    /// `what` ("import" or "export") failed for `name`.
     Failed {
+        what: &'static str,
         name: String,
         error: String,
     },
@@ -47,7 +51,11 @@ pub fn spawn(path: PathBuf, tx: Sender<Msg>, waker: Waker) {
                 rows,
                 ms: started.elapsed().as_secs_f64() * 1000.0,
             },
-            Err(error) => Msg::Failed { name, error },
+            Err(error) => Msg::Failed {
+                what: "import",
+                name,
+                error,
+            },
         };
         let _ = tx.send(message);
         waker.wake();
@@ -63,4 +71,33 @@ fn read(path: &Path) -> Result<Vec<Row>, String> {
             .map(|row| vec![row])
             .map_err(|_| array_error),
     }
+}
+
+/// Writes `rows` to `path` as a JSON array (the shape `read` accepts) on a thread.
+pub fn spawn_export(path: PathBuf, rows: std::sync::Arc<Vec<Row>>, tx: Sender<Msg>, waker: Waker) {
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let name = file_name(&path);
+        let write = || -> Result<(), String> {
+            let file = std::fs::File::create(&path).map_err(|error| error.to_string())?;
+            let mut out = std::io::BufWriter::new(file);
+            let values: Vec<serde_json::Value> = rows.iter().map(Row::json).collect();
+            serde_json::to_writer(&mut out, &values).map_err(|error| error.to_string())?;
+            std::io::Write::flush(&mut out).map_err(|error| error.to_string())
+        };
+        let message = match write() {
+            Ok(()) => Msg::Exported {
+                name,
+                rows: rows.len(),
+                ms: started.elapsed().as_secs_f64() * 1000.0,
+            },
+            Err(error) => Msg::Failed {
+                what: "export",
+                name,
+                error,
+            },
+        };
+        let _ = tx.send(message);
+        waker.wake();
+    });
 }

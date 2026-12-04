@@ -1285,6 +1285,40 @@ text, or nothing).
   `Input::dropped`; whether winit's drag-and-drop events reach `dropped_files()` on this macOS was
   not exercised (nothing here can start a drag).
 
+## Native dialogs
+
+Verdict: **native open, save and folder panels are built in; the confirm dialog is cpui's own,
+drawn in the window; no native alert, color or font picker.** Evidence: `file_dialog.rs`
+(`FileDialog::open_file`, `open_files`, `open_folder`, `save_file`, `Ui::show_file_dialog`,
+`file_dialog_result`), `ui/popup.rs` (`alert_dialog`).
+
+| Item                      | Result                                                                                                                                                                                                                  |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| File > Export…            | `FileDialog::save_file()` with the name `items.json`, a JSON filter and the Settings folder as start directory; the rows are written on a thread (`import::spawn_export`) and the status bar reports the count and time |
+| File > Import…            | `FileDialog::open_file()` with the JSON filter; same reader as the file drop                                                                                                                                            |
+| Folder picker in Settings | `FileDialog::open_folder()`; the chosen folder is shown and becomes the start directory of Export and Import                                                                                                            |
+| Confirm before Delete Row | `ui.alert_dialog(..).description(..).confirm("Delete").danger()`: modal, Escape cancels, focus starts on Cancel because of `danger()`; the app keeps the row in `pending_delete` until the answer                       |
+| Color and font pickers    | no native panel; cpui has an in-window `color_picker` widget, and no font picker                                                                                                                                        |
+
+- **Pattern**: dialogs do not block. `show_file_dialog(key, dialog)` records a request that the
+  frame hands to the platform; the answer arrives in a later frame through `file_dialog_result(key)`
+  (`FrameOutput::file_dialog` carries the request, which is how the tests see it). A menu command
+  has no `Ui`, so it sets `dialog_request` and wakes the loop; the next main-window frame shows
+  the dialog.
+- **Checked on the running app**: File > Export… clicked by menu path opened the system "Save"
+  window in the process (System Events lists it next to "Battle CPUI"). Its buttons are not
+  reachable through the accessibility tree (the panel is a remote view), so the process was killed
+  to close it; no file was written there.
+- **Headless** (`tests.rs`): the Export command asks for a save dialog with the right name and
+  filter; a chosen path (fed to the app as `Input::file_dialog`) writes 10,000 rows of valid JSON;
+  Import of that file reads them back; the Settings button asks for a folder dialog and the next
+  Export starts in it; Delete Row shows the question, Cancel keeps the row, Delete removes it.
+  Light and dark screenshots of the confirm dialog came from the headless `Offscreen::snapshot()`
+  (throwaway test, not committed).
+- **Gaps**: the confirm dialog is not a native sheet, so it does not look like an `NSAlert` and
+  is not announced by VoiceOver as one (not checked). Choosing a file in the real panels was not
+  exercised.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1421,6 +1455,13 @@ Friction log, in the order it happened. Times are rough.
     with no text on the clipboard. A synthetic right click for the row menu needed two frames
     (press, then the menu), found by trying. The editor strip first sat flush against the window
     edge: a padding and height budget, fixed after the screenshot.
+33. **Dialogs** (1.5 h). The file dialog and `alert_dialog` APIs matched their doctests. Two things
+    cost time: menu commands have no `Ui`, so Export and Import go through a request flag
+    that the next frame turns into `show_file_dialog`; and `alert_dialog` needs `open_dialog` once
+    and a call every frame afterwards, so the "closed by Cancel or Escape" case is found by asking
+    `is_dialog_open`. A test of the native panel is impossible (the panel is out of process): the
+    tests feed `Input::file_dialog` instead. Worst error: none; `FileDialog::directory(&PathBuf)`
+    compiled through `Into<PathBuf>` on the first try.
 
 ## Next steps
 

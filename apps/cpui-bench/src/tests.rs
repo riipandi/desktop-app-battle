@@ -1365,3 +1365,121 @@ fn a_pasted_image_shows_in_the_editor_window_and_clears() {
     harness.frame();
     assert!(harness.app.pasted.is_none());
 }
+
+// ---- dialogs ---------------------------------------------------------------------------------
+
+/// Runs a command, draws, and returns the system dialog the frame asked for.
+fn dialog_for(harness: &mut Harness, command: Cmd) -> (cpui::Id, cpui::FileDialog) {
+    let waker = harness.waker.clone();
+    harness.app.cmd_tx.send(command).unwrap();
+    harness.app.update_core(&[Window::MAIN], &waker, false);
+    harness
+        .frame()
+        .file_dialog
+        .expect("the frame asks for a dialog")
+}
+
+/// What the user choosing `path` in the dialog `id` looks like to the next frame.
+fn choose(harness: &mut Harness, id: cpui::Id, path: PathBuf) {
+    harness.ctx.input.file_dialog = Some((id, vec![path]));
+    harness.frame();
+    harness.ctx.input.file_dialog = None;
+}
+
+#[test]
+fn export_saves_the_rows_as_json_and_import_reads_them_back() {
+    let dir = std::env::temp_dir().join(format!("cpui-bench-test-{}-export", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("items.json");
+    let mut harness = Harness::new(bench(None));
+    let (id, dialog) = dialog_for(&mut harness, Cmd::Export);
+    assert_eq!(dialog.kind, cpui::FileDialogKind::SaveFile);
+    assert_eq!(dialog.file_name.as_deref(), Some("items.json"));
+    assert_eq!(dialog.filters[0].extensions, ["json"]);
+    choose(&mut harness, id, file.clone());
+    harness.wait_for("the export", |app| app.last_op.starts_with("Exported"));
+    assert!(
+        harness
+            .app
+            .last_op
+            .starts_with("Exported 10,000 rows to items.json in ")
+    );
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        written.as_array().unwrap().len(),
+        crate::data::PLACEHOLDER_ROWS
+    );
+    assert_eq!(written[2]["name"], "placeholder item 3");
+    // Import opens a file dialog and replaces the placeholder rows with what it reads.
+    let (id, dialog) = dialog_for(&mut harness, Cmd::Import);
+    assert_eq!(dialog.kind, cpui::FileDialogKind::OpenFile);
+    choose(&mut harness, id, file);
+    harness.wait_for("the import", |app| app.last_op.starts_with("Imported"));
+    assert!(matches!(harness.app.source, Source::Rows(_)));
+    assert_eq!(harness.app.source.len(), crate::data::PLACEHOLDER_ROWS);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_settings_folder_picker_sets_where_export_starts() {
+    let mut harness = Harness::new(bench(None));
+    harness.app.navigate(Route::Settings);
+    harness.frame();
+    assert!(harness.has_label("Not chosen"));
+    let out = harness.click(Role::Button, "Choose Folder");
+    let out = if out.file_dialog.is_some() {
+        out
+    } else {
+        harness.frame()
+    };
+    let (id, dialog) = out.file_dialog.expect("the folder dialog");
+    assert_eq!(dialog.kind, cpui::FileDialogKind::OpenFolder);
+    let folder = std::env::temp_dir();
+    choose(&mut harness, id, folder.clone());
+    assert_eq!(harness.app.export_dir.as_deref(), Some(folder.as_path()));
+    let (_, dialog) = dialog_for(&mut harness, Cmd::Export);
+    assert_eq!(dialog.directory.as_deref(), Some(folder.as_path()));
+}
+
+/// Right-click the third row and pick "Delete Row" from its menu.
+fn ask_to_delete(harness: &mut Harness) {
+    let rect = harness.app.table_rect.expect("the grid was drawn");
+    harness.ctx.input.pointer = Some((rect.x + 300.0, rect.y + 28.0 + 28.0 * 2.5));
+    harness.ctx.input.secondary = true;
+    harness.frame();
+    harness.ctx.input.secondary = false;
+    harness.frame();
+    harness.click(Role::MenuItem, "Delete Row");
+    harness.frame();
+    harness.frame();
+}
+
+#[test]
+fn delete_row_asks_first_and_cancel_keeps_the_row() {
+    let mut harness = Harness::new(bench(None));
+    ask_to_delete(&mut harness);
+    assert!(harness.has_label("Delete \u{201c}placeholder item 3\u{201d}?"));
+    assert_eq!(
+        harness.app.source.len(),
+        crate::data::PLACEHOLDER_ROWS,
+        "nothing is deleted yet"
+    );
+    harness.click(Role::Button, "Cancel");
+    harness.frame();
+    harness.frame();
+    assert_eq!(harness.app.source.len(), crate::data::PLACEHOLDER_ROWS);
+    assert!(harness.app.pending_delete.is_none());
+    assert!(!harness.has_label("Delete \u{201c}placeholder item 3\u{201d}?"));
+}
+
+#[test]
+fn delete_row_removes_the_row_after_the_confirmation() {
+    let mut harness = Harness::new(bench(None));
+    ask_to_delete(&mut harness);
+    harness.click(Role::Button, "Delete");
+    harness.frame();
+    assert_eq!(harness.app.source.len(), crate::data::PLACEHOLDER_ROWS - 1);
+    assert!(harness.app.pending_delete.is_none());
+    assert_ne!(harness.app.row_at(2).unwrap().name(), "placeholder item 3");
+}

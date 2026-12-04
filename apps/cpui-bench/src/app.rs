@@ -203,6 +203,14 @@ enum RowAction {
     Delete,
 }
 
+/// A system file dialog that a command asks the main window to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogKind {
+    Export,
+    Import,
+    Folder,
+}
+
 /// What `App::update` asks the framework to do.
 #[derive(Default)]
 pub struct Outcome {
@@ -379,6 +387,12 @@ pub struct Bench {
     import_rx: Receiver<import::Msg>,
     /// An image pasted into the editor window (shown, never saved).
     pub pasted: Option<cpui::Bitmap>,
+    /// A dialog a command asked for: the next main-window frame shows it.
+    pub dialog_request: Option<DialogKind>,
+    /// The row (of the sorted view) and its name that the "Delete Row" confirmation is about.
+    pub pending_delete: Option<(usize, String)>,
+    /// Folder chosen in Settings: where the Export dialog starts.
+    pub export_dir: Option<std::path::PathBuf>,
     pub images_seen: bool,
     pub layout_rtl: bool,
     pub layout_seen: bool,
@@ -523,6 +537,9 @@ impl Bench {
             import_tx,
             import_rx,
             pasted: None,
+            dialog_request: None,
+            pending_delete: None,
+            export_dir: None,
             layout_rtl: false,
             layout_seen: false,
             stress: None,
@@ -1079,6 +1096,14 @@ impl Bench {
             Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
             Cmd::ShowLayout => host.open(layout_window(), layout_options()),
             Cmd::ShowImages => host.open(images_window(), images_options()),
+            Cmd::Export => {
+                self.dialog_request = Some(DialogKind::Export);
+                self.nudge();
+            }
+            Cmd::Import => {
+                self.dialog_request = Some(DialogKind::Import);
+                self.nudge();
+            }
             Cmd::OpenEditor => {
                 host.open(editor_window(), editor_options());
                 self.note_recent("Open Editor", command);
@@ -1196,6 +1221,23 @@ impl Bench {
         import::spawn(path, self.import_tx.clone(), waker);
     }
 
+    /// Writes the rows in the grid to `path` as JSON, on a thread.
+    pub fn start_export(&mut self, path: std::path::PathBuf) {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        let rows = match &self.source {
+            Source::Rows(rows) => Arc::clone(rows),
+            Source::Placeholder => Arc::new(
+                (0..crate::data::PLACEHOLDER_ROWS)
+                    .map(crate::data::placeholder_row)
+                    .collect(),
+            ),
+        };
+        self.last_op = "Exporting rows…".into();
+        import::spawn_export(path, rows, self.import_tx.clone(), waker);
+    }
+
     fn apply_import(&mut self, message: import::Msg) {
         match message {
             import::Msg::Done { name, rows, ms } => {
@@ -1215,8 +1257,15 @@ impl Bench {
                     format_duration(ms)
                 );
             }
-            import::Msg::Failed { name, error } => {
-                self.last_op = format!("Could not import {name}: {error}");
+            import::Msg::Exported { name, rows, ms } => {
+                self.last_op = format!(
+                    "Exported {} rows to {name} in {}",
+                    thousands(rows),
+                    format_duration(ms)
+                );
+            }
+            import::Msg::Failed { what, name, error } => {
+                self.last_op = format!("Could not {what} {name}: {error}");
             }
         }
     }
@@ -2048,8 +2097,69 @@ impl Bench {
                     ui.copy_text(row.json());
                 }
             }
-            Some((view, RowAction::Delete)) => self.delete_row(view),
+            Some((view, RowAction::Delete)) => {
+                if let Some(row) = self.row_at(view) {
+                    self.pending_delete = Some((view, row.name().to_string()));
+                    ui.open_dialog("delete-row");
+                }
+            }
             None => {}
+        }
+        // The confirmation is cpui's own alert dialog (drawn in the window, not a native sheet).
+        if let Some((view, name)) = self.pending_delete.clone() {
+            let confirmed = ui
+                .alert_dialog("delete-row", format_args!("Delete \u{201c}{name}\u{201d}?"))
+                .description("The row leaves the list. The database is not changed.")
+                .confirm("Delete")
+                .danger()
+                .confirmed();
+            if confirmed {
+                self.delete_row(view);
+            }
+            if confirmed || !ui.is_dialog_open("delete-row") {
+                self.pending_delete = None;
+            }
+        }
+        self.file_dialogs(ui);
+    }
+
+    /// The system file dialogs of Export, Import and the Settings folder picker, and what they
+    /// return. The dialogs do not block the window; the result arrives in a later frame.
+    fn file_dialogs(&mut self, ui: &mut Ui<'_>) {
+        let json = |dialog: cpui::FileDialog| dialog.filter("JSON", &["json"]);
+        match self.dialog_request.take() {
+            Some(DialogKind::Export) => {
+                let mut dialog = json(cpui::FileDialog::save_file().title("Export Items"))
+                    .file_name("items.json");
+                if let Some(dir) = &self.export_dir {
+                    dialog = dialog.directory(dir);
+                }
+                ui.show_file_dialog("export", dialog);
+            }
+            Some(DialogKind::Import) => {
+                let mut dialog = json(cpui::FileDialog::open_file().title("Import Items"));
+                if let Some(dir) = &self.export_dir {
+                    dialog = dialog.directory(dir);
+                }
+                ui.show_file_dialog("import", dialog);
+            }
+            Some(DialogKind::Folder) => {
+                ui.show_file_dialog(
+                    "folder",
+                    cpui::FileDialog::open_folder().title("Choose Export Folder"),
+                );
+            }
+            None => {}
+        }
+        let first = |paths: Option<&[std::path::PathBuf]>| paths.and_then(|p| p.first().cloned());
+        if let Some(path) = first(ui.file_dialog_result("export")) {
+            self.start_export(path);
+        }
+        if let Some(path) = first(ui.file_dialog_result("import")) {
+            self.start_import(path);
+        }
+        if let Some(path) = first(ui.file_dialog_result("folder")) {
+            self.export_dir = Some(path);
         }
     }
 
@@ -2345,6 +2455,17 @@ impl Bench {
                 }
                 if ui.button("Reset").small().clicked() {
                     self.apply_cmd(Cmd::ZoomReset, ui);
+                }
+            });
+            ui.text("Export folder").font_medium();
+            ui.row().gap(8).items_center().children(|ui| {
+                let folder = self
+                    .export_dir
+                    .as_ref()
+                    .map_or("Not chosen".to_string(), |dir| dir.display().to_string());
+                ui.text(folder.as_str()).muted().text_sm();
+                if ui.button("Choose Folder\u{2026}").small().clicked() {
+                    self.dialog_request = Some(DialogKind::Folder);
                 }
             });
             ui.text("Scratch note").font_medium();

@@ -48,6 +48,10 @@ pub enum Cmd {
     ShowLayout,
     /// View > Images.
     ShowImages,
+    /// File > Export: save the loaded rows as JSON (save dialog).
+    Export,
+    /// File > Import: read rows from a JSON file (open dialog).
+    Import,
 }
 
 impl Cmd {
@@ -76,6 +80,8 @@ impl Cmd {
             "editor" => Cmd::OpenEditor,
             "layout" => Cmd::ShowLayout,
             "images" => Cmd::ShowImages,
+            "export" => Cmd::Export,
+            "import" => Cmd::Import,
             other if ThemeChoice::from_id(other).is_some() => {
                 Cmd::Theme(ThemeChoice::from_id(other)?)
             }
