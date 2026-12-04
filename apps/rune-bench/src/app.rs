@@ -7,22 +7,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use std::borrow::Cow;
+
 use rune::tok::{self, Theme};
 use rune::{
-    AppHandle, Color, ColorScheme, Cx, El, Family, GrowthSpec, KeyEvent, Latest, MenuItem,
-    PopupItem, PopupMenu, ScrollSpec, SharedWindowSpec, SystemMaterial, TextEdit, TextStyle,
-    Titlebar, Tx, WindowHandle, WindowOptions, col, el, row, text, text_input,
+    Align, AppHandle, Color, ColorScheme, Cx, El, Family, KeyEvent, Latest, MenuItem, PopupItem,
+    PopupMenu, SharedWindowSpec, SystemMaterial, TextEdit, TextStyle, Titlebar, Tx, WindowHandle,
+    WindowOptions, col, el, row, text, text_input,
 };
 
 use crate::bench::{self, Run};
 use crate::db::{self, Row};
 use crate::keymap;
 use crate::{http, update};
+use rune_kit::{Cell as GridCell, Kit, SortDir, Table, TableColumn, TableState, TableStyle};
 
-pub const ROW_H: f32 = 26.0;
+pub const ROW_H: f32 = 28.0;
 pub const MAX_CHILDREN: usize = 5;
 pub const CHILD_BAR_H: f32 = 34.0;
-pub const SYNTHETIC_ROWS: usize = 10_000;
 
 /// Command line configuration (see `main.rs`).
 #[derive(Clone, Debug)]
@@ -73,8 +75,16 @@ pub struct State {
     pub cfg: Arc<Config>,
     /// `None` in headless tests, where no event loop drains `AppHandle::update`.
     pub handle: Option<AppHandle<State>>,
-    pub source: Vec<Row>,
-    pub filtered: Option<Vec<Row>>,
+    /// Every loaded row. Shared with the sort worker, which reads it without a copy.
+    pub source: Arc<Vec<Row>>,
+    pub filtered: Option<Arc<Vec<Row>>>,
+    /// The visible rows in sorted order (indices into `source` or `filtered`); `None` is the
+    /// loaded order. A sort worker computes it, so sorting 100,000 rows never blocks the UI.
+    pub order: Option<Vec<u32>>,
+    /// Sort requests issued, so a slow worker's answer for an older sort is dropped.
+    pub sort_seq: u64,
+    /// The data grid: sort shown in the header, column widths, selection and cursor.
+    pub table: TableState,
     /// Bumped whenever the visible rows are replaced (not when they only grow).
     pub version: u64,
     pub query: TextEdit,
@@ -97,9 +107,7 @@ pub struct State {
     pub cancel: Arc<AtomicBool>,
     pub bench: Option<Run>,
     pub beat: u64,
-    /// Selected row (index into `visible()`), moved with the keyboard or a click.
-    pub selected: Option<usize>,
-    /// The row "Enter" opened in a child window.
+    /// The row Return or a double click opened in a child window.
     pub detail: Option<Row>,
     pub scheme: ColorScheme,
     /// The appearance the last view run saw (views cannot write state, hence the `Cell`).
@@ -126,30 +134,32 @@ pub struct State {
     pub about_copied: bool,
 }
 
-pub fn synthetic_rows() -> Vec<Row> {
-    (0..SYNTHETIC_ROWS as i64)
-        .map(|i| Row {
-            id: i,
-            text: format!("synthetic item {i}"),
-        })
-        .collect()
-}
-
 impl State {
+    /// The state with the initial rows: the first 10,000 of `items` (read on a task thread, or
+    /// right here in headless tests, which have no event loop to hand results back).
     pub fn new(cfg: Arc<Config>, handle: Option<AppHandle<State>>) -> State {
+        let mut state = State::blank(cfg, handle);
+        state.start_initial_load();
+        state
+    }
+
+    fn blank(cfg: Arc<Config>, handle: Option<AppHandle<State>>) -> State {
         let hide_dock = cfg.tray_only;
         State {
             cfg,
             handle,
-            source: synthetic_rows(),
+            source: Arc::new(Vec::new()),
             filtered: None,
+            order: None,
+            sort_seq: 0,
+            table: TableState::new().key("table"),
             version: 0,
             query: TextEdit::default(),
             // Debounce stays at zero (the default): keystroke-to-update is not padded.
             search: Latest::default(),
             applied_query: String::new(),
             last_answer_done: None,
-            status: "Ready. 10,000 synthetic rows.".into(),
+            status: "No data loaded".into(),
             http_status: String::new(),
             update_status: String::new(),
             children: Vec::new(),
@@ -164,7 +174,6 @@ impl State {
             cancel: Arc::new(AtomicBool::new(false)),
             bench: None,
             beat: 0,
-            selected: None,
             detail: None,
             scheme: ColorScheme::System,
             seen_dark: Cell::new(false),
@@ -184,15 +193,112 @@ impl State {
         }
     }
 
-    pub fn visible(&self) -> &[Row] {
-        self.filtered.as_deref().unwrap_or(&self.source)
+    /// The rows the grid shows before sorting: the search result, else everything loaded.
+    fn base(&self) -> &Arc<Vec<Row>> {
+        self.filtered.as_ref().unwrap_or(&self.source)
+    }
+
+    pub fn visible_len(&self) -> usize {
+        self.base().len()
+    }
+
+    /// Row `i` of the grid, in sorted order.
+    pub fn row(&self, i: usize) -> &Row {
+        let base = self.base();
+        match &self.order {
+            Some(order) => &base[order[i] as usize],
+            None => &base[i],
+        }
     }
 
     fn replace_source(&mut self, rows: Vec<Row>) {
-        self.source = rows;
+        self.source = Arc::new(rows);
         self.filtered = None;
+        self.order = None;
         self.version += 1;
-        self.selected = None;
+        self.table.clear_selection();
+    }
+
+    // ---- sorting ------------------------------------------------------------------------
+
+    /// Orders the visible rows by the sort the header shows, again after the rows changed. The
+    /// work runs on a task thread; only the finished order comes back.
+    pub fn resort(&mut self) {
+        if let Some((column, dir)) = self.table.sort().map(|(c, d)| (c.to_string(), d)) {
+            self.start_sort(&column, dir);
+        }
+    }
+
+    /// A header click (`Table::on_sort`): sort the visible rows by `column`.
+    pub fn start_sort(&mut self, column: &str, dir: SortDir) {
+        self.sort_seq += 1;
+        let seq = self.sort_seq;
+        let rows = self.base().clone();
+        let column = column.to_string();
+        let trigger = Instant::now();
+        let work = move || {
+            let order = sort_order(&rows, &column, dir);
+            (order, trigger.elapsed().as_secs_f64() * 1000.0)
+        };
+        let Some(handle) = self.handle.clone() else {
+            // Headless tests: no event loop, sort in place.
+            self.order = Some(work().0);
+            return;
+        };
+        let result = rune::task::spawn("table-sort", move || {
+            let (order, done_ms) = work();
+            let done_at = Instant::now();
+            handle.update(move |s, tx| {
+                tx.instant();
+                if seq != s.sort_seq {
+                    return;
+                }
+                s.order = Some(order);
+                s.version += 1;
+                if let Some(b) = s.bench.as_mut() {
+                    b.sort_ms = Some(done_ms);
+                    b.sort_finished = Some(done_at);
+                }
+                bench::mark_rows_landed();
+            });
+        });
+        if let Err(e) = result {
+            self.status = format!("cannot start task: {e}");
+        }
+    }
+
+    // ---- initial data ---------------------------------------------------------------------
+
+    fn start_initial_load(&mut self) {
+        let Some(path) = self.cfg.db.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            if let Ok(rows) = db::first_rows(&path, db::INITIAL_ROWS) {
+                self.source = Arc::new(rows);
+            }
+            return;
+        };
+        let started = Instant::now();
+        let result = rune::task::spawn("db-initial", move || {
+            let rows = db::first_rows(&path, db::INITIAL_ROWS);
+            let took = started.elapsed();
+            handle.update(move |s, tx| {
+                tx.instant();
+                // A "Load" or a fetch that finished first wins.
+                if let (Ok(rows), true) = (rows, s.source.is_empty() && !s.loading) {
+                    s.status = format!(
+                        "Loaded from SQLite in {:.0} ms",
+                        took.as_secs_f64() * 1000.0
+                    );
+                    s.replace_source(rows);
+                    s.resort();
+                }
+            });
+        });
+        if let Err(e) = result {
+            self.status = format!("cannot start task: {e}");
+        }
     }
 
     // ---- SQLite -------------------------------------------------------------------------
@@ -232,10 +338,7 @@ impl State {
             self.replace_source(chunk);
             bench::mark_rows_landed();
         } else {
-            self.source.extend(chunk);
-            if self.filtered.is_none() {
-                // Growing list: the existing keys do not change.
-            }
+            Arc::make_mut(&mut self.source).extend(chunk);
         }
         self.status = format!("Loading... {} rows", self.source.len());
     }
@@ -251,6 +354,7 @@ impl State {
             b.load_finished = Some(Instant::now());
             b.load_db_ms = Some(took.as_secs_f64() * 1000.0);
         }
+        self.resort();
     }
 
     /// "Insert 10k": one transaction on a task thread.
@@ -307,7 +411,9 @@ impl State {
             self.search.cancel();
             self.applied_query.clear();
             self.filtered = None;
+            self.order = None;
             self.version += 1;
+            self.resort();
             return;
         }
         let Some(path) = self.cfg.db.clone() else {
@@ -340,9 +446,11 @@ impl State {
                     answer.query,
                     answer.query_ms
                 );
-                self.filtered = Some(rows);
+                self.filtered = Some(Arc::new(rows));
+                self.order = None;
                 self.version += 1;
                 self.applied_query = answer.query;
+                self.resort();
                 bench::mark_rows_landed();
             }
             Err(e) => self.status = format!("Search failed: {e}"),
@@ -400,6 +508,7 @@ impl State {
                             b.http_finished = Some(Instant::now());
                         }
                         s.replace_source(rows);
+                        s.resort();
                         bench::mark_rows_landed();
                     }
                     Err(e) => {
@@ -682,45 +791,26 @@ impl State {
         tx.open_shared_window(spec);
     }
 
-    // ---- list selection --------------------------------------------------------------------
+    // ---- grid selection ---------------------------------------------------------------------
 
-    pub fn select(&mut self, index: usize, tx: &mut Tx) {
-        let len = self.visible().len();
-        if len == 0 {
-            return;
-        }
-        let index = index.min(len - 1);
-        self.selected = Some(index);
-        tx.scroll_into_view(format!("r{index}"));
-    }
-
-    fn move_selection(&mut self, delta: isize, tx: &mut Tx) {
-        let len = self.visible().len() as isize;
-        if len == 0 {
-            return;
-        }
-        let from = self
-            .selected
-            .map_or(if delta < 0 { len } else { -1 }, |i| i as isize);
-        self.select((from + delta).clamp(0, len - 1) as usize, tx);
-    }
-
+    /// The row under the grid's cursor (the table names rows by id, so it survives a re-sort).
     fn selected_row(&self) -> Option<Row> {
-        self.selected.and_then(|i| self.visible().get(i).cloned())
+        let id: i64 = self.table.cursor()?.parse().ok()?;
+        self.row_by_id(id)
     }
 
-    fn open_selected(&mut self, tx: &mut Tx) -> bool {
-        let Some(row) = self.selected_row() else {
-            return false;
+    /// Return or a double click on a row (`Table::on_open`): show it in a child window.
+    pub fn open_row(&mut self, id: &str, tx: &mut Tx) {
+        let Some(row) = id.parse().ok().and_then(|id| self.row_by_id(id)) else {
+            return;
         };
         self.detail = Some(row);
         if self.children.is_empty() {
             self.open_child(tx);
         }
-        true
     }
 
-    /// Right-click menu of a list row: Copy Name, Copy as JSON, Delete Row.
+    /// Right-click menu of a grid row: Copy Name, Copy as JSON, Delete Row.
     pub fn row_context_menu(&mut self, tx: &mut Tx, id: i64, at: impl Into<rune::PopupAnchor>) {
         let menu = PopupMenu::new()
             .item(PopupItem::new("copy-name", "Copy Name"))
@@ -730,71 +820,60 @@ impl State {
         tx.popup_menu(menu, at, move |s: &mut State, picked, tx| {
             let Some(row) = s.row_by_id(id) else { return };
             match picked {
-                Some("copy-name") => {
-                    tx.copy(row.text.split_whitespace().next().unwrap_or("").to_string())
-                }
-                Some("copy-json") => {
-                    tx.copy(serde_json::json!({"id": row.id, "text": row.text}).to_string())
-                }
+                Some("copy-name") => tx.copy(row.name.clone()),
+                Some("copy-json") => tx.copy(row.json().to_string()),
                 Some("delete") => s.delete_row(id),
                 _ => {}
             }
         });
     }
 
-    /// Opens the row context menu over row `index` (anchored to the row element).
+    /// Opens the row context menu over grid row `index` (anchored to the row element).
     pub fn open_row_context_menu(&mut self, tx: &mut Tx, index: usize) {
-        if let Some(row) = self.visible().get(index) {
-            let id = row.id;
-            self.row_context_menu(tx, id, format!("r{index}"));
+        if index < self.visible_len() {
+            let id = self.row(index).id;
+            self.row_context_menu(tx, id, id.to_string());
         }
     }
 
     pub fn delete_row(&mut self, id: i64) {
-        self.source.retain(|r| r.id != id);
+        Arc::make_mut(&mut self.source).retain(|r| r.id != id);
         if let Some(rows) = self.filtered.as_mut() {
-            rows.retain(|r| r.id != id);
+            Arc::make_mut(rows).retain(|r| r.id != id);
         }
+        self.order = None;
         self.version += 1;
-        self.selected = None;
+        self.table.clear_selection();
+        self.resort();
     }
 
     fn row_by_id(&self, id: i64) -> Option<Row> {
-        self.visible().iter().find(|r| r.id == id).cloned()
+        self.base().iter().find(|r| r.id == id).cloned()
     }
 
     /// Key bindings of the main window, after the focused control passed the key up (so a
-    /// focused search box keeps its editing keys). True when the key was used.
+    /// focused search box keeps its editing keys, and the focused grid its own navigation).
+    /// True when the key was used.
     pub fn handle_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if self.handle_chord(ev, tx) {
             return true;
         }
-        let page = 20;
         let hit = |action: &str| keymap::keybind(action).is_some_and(|k| k.matches(ev));
-        if hit("list_up") {
-            self.move_selection(-1, tx);
-        } else if hit("list_down") {
-            self.move_selection(1, tx);
-        } else if hit("list_page_up") {
-            self.move_selection(-page, tx);
-        } else if hit("list_page_down") {
-            self.move_selection(page, tx);
-        } else if hit("list_home") {
-            self.select(0, tx);
-        } else if hit("list_end") {
-            let last = self.visible().len().saturating_sub(1);
-            self.select(last, tx);
-        } else if hit("open_row") {
-            return self.open_selected(tx);
-        } else if hit("copy_row") {
+        if hit("copy_row") {
             let Some(row) = self.selected_row() else {
                 return false;
             };
-            tx.copy(format!("{}\t{}", row.id, row.text));
-        } else {
-            return false;
+            tx.copy(format!(
+                "{}\t{}\t{}\t{}\t{}",
+                row.id,
+                row.name,
+                row.category,
+                row.price_text(),
+                row.created_text()
+            ));
+            return true;
         }
-        true
+        false
     }
 
     /// Cmd+K then Cmd+T (default) toggles dark mode; any other key cancels the chord.
@@ -1034,32 +1113,109 @@ pub(crate) fn button(t: &Theme, z: f32, key: &'static str, caption: &str) -> El 
         )
 }
 
-fn row_el(s: &State, i: usize, t: &Theme, z: f32) -> El {
-    let r = &s.visible()[i];
-    let id = r.id;
-    let selected = s.selected == Some(i);
-    row()
-        .h(ROW_H * z)
-        .items_center()
-        .gap(14.0)
-        .px(10.0)
-        .radius(4.0)
-        .fill(if selected {
-            t.press
-        } else {
-            Color::TRANSPARENT
-        })
-        .on_press_tx(move |s: &mut State, tx| s.select(i, tx))
-        .on_secondary_press(move |s: &mut State, press, tx| {
+/// Sorted row indices for `column` (ties by id). Pure, so it runs on a task thread.
+pub fn sort_order(rows: &[Row], column: &str, dir: SortDir) -> Vec<u32> {
+    let mut order: Vec<u32> = (0..rows.len() as u32).collect();
+    let key = |a: &Row, b: &Row| match column {
+        "name" => a.name.cmp(&b.name),
+        "category" => a.category.cmp(&b.category),
+        "price" => a.price.total_cmp(&b.price),
+        "created" => a.created_at.cmp(&b.created_at),
+        _ => a.id.cmp(&b.id),
+    };
+    order.sort_by(|&i, &j| {
+        let (a, b) = (&rows[i as usize], &rows[j as usize]);
+        dir.apply(key(a, b)).then(a.id.cmp(&b.id))
+    });
+    order
+}
+
+/// The data grid: Rune-kit's `Table` (sticky header, sort, resizable columns, virtualized rows,
+/// keyboard navigation, selection) over the loaded rows; 80 / 240 / 140 / 110 / flexible columns.
+fn grid(s: &State, dark: bool, _accent: Color, z: f32) -> El {
+    let t = crate::theme::tokens(dark);
+    let body = TextStyle::new(t.font_md * z, 400.0);
+    let style = TableStyle {
+        row_height: t.row_height * z,
+        header_height: 28.0 * z,
+        cell_pad: t.space_md,
+        font: body,
+        mono: body.family(Family::Mono).features("'tnum' 1"),
+        header_font: TextStyle::new(t.font_sm * z, 500.0),
+        text: t.text,
+        muted: t.text_muted,
+        header_text: t.text_muted,
+        rule: t.border,
+        selected: t.selection,
+        stripe: t.surface,
+    };
+    let kit = Kit::neutral(dark);
+    Table::new(
+        |s: &State| &s.table,
+        |s: &mut State| &mut s.table,
+        |s: &State| s.visible_len(),
+        |s: &State, i| Cow::Owned(s.row(i).id.to_string()),
+    )
+    .column(
+        TableColumn::new("id", "ID")
+            .width(80.0)
+            .min(48.0)
+            .align(Align::End)
+            .sortable(),
+    )
+    .column(
+        TableColumn::new("name", "Name")
+            .width(240.0)
+            .min(80.0)
+            .sortable(),
+    )
+    .column(
+        TableColumn::new("category", "Category")
+            .width(140.0)
+            .min(80.0)
+            .sortable(),
+    )
+    .column(
+        TableColumn::new("price", "Price")
+            .width(110.0)
+            .min(64.0)
+            .align(Align::End)
+            .sortable(),
+    )
+    .column(
+        TableColumn::new("created", "Created")
+            .flex(1.0)
+            .min(140.0)
+            .sortable(),
+    )
+    .cell(|s: &State, i, column| {
+        let r = s.row(i);
+        match column {
+            "id" => GridCell::text(r.id.to_string()).mono(),
+            "name" => GridCell::text(&r.name),
+            "category" => GridCell::text(&r.category),
+            "price" => GridCell::text(r.price_text()),
+            _ => GridCell::text(r.created_text()),
+        }
+    })
+    .row(|s: &State, i, row| {
+        let id = s.row(i).id;
+        row.on_secondary_press(move |s: &mut State, press, tx| {
+            if !s.table.is_selected(&id.to_string()) {
+                s.table.select(id.to_string());
+            }
             s.row_context_menu(tx, id, press);
         })
-        .child(
-            text(r.id.to_string())
-                .font(TextStyle::new(12.0 * z, 400.0).family(Family::Mono))
-                .color(t.text_secondary)
-                .w(72.0 * z),
-        )
-        .child(text(r.text.clone()).font(ui(z)).color(t.text))
+    })
+    .on_sort(|s: &mut State, column, dir, _| s.start_sort(column, dir))
+    .on_open(|s: &mut State, id, tx| s.open_row(id, tx))
+    .zebra(true)
+    .style(style)
+    .name("Items")
+    .build(s, &kit)
+    .key("list")
+    .grow(1.0)
+    .min_h(0.0)
 }
 
 /// The search box: Obel Mono (the `Mono` font slot), single line.
@@ -1189,29 +1345,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         );
     }
 
-    let rows = s.visible();
-    let list = col()
-        .key("list")
-        .focusable(true)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .grow(1.0)
-        .min_h(0.0)
-        .child(
-            col()
-                .key("rows")
-                .growth(GrowthSpec::default())
-                // A new appearance rebuilds the rows too (their colors are baked in).
-                .virtual_rows_version((s.version, dark, s.selected, z.to_bits()))
-                .virtual_rows_append_only()
-                .virtual_rows(
-                    rows.len(),
-                    ROW_H * z,
-                    |_: &State, i| format!("r{i}").into(),
-                    move |s: &State, i| row_el(s, i, &tok::theme(dark), z),
-                ),
-        );
+    let list = grid(s, dark, cx.accent(), z);
 
     let body = col()
         .grow(1.0)
@@ -1295,7 +1429,7 @@ pub fn child_view(s: &State, cx: &mut Cx<State>) -> El {
         .child(label(
             &t,
             z,
-            format!("Rows in the main list: {}", s.visible().len()),
+            format!("Rows in the main list: {}", s.visible_len()),
         ))
         .child(
             button(&t, z, "child-increment", "Increment shared counter")

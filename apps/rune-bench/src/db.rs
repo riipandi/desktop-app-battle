@@ -6,6 +6,8 @@ use std::time::Instant;
 
 use rusqlite::{Connection, OpenFlags, params};
 
+/// Rows in the grid at start.
+pub const INITIAL_ROWS: usize = 10_000;
 /// Rows in the first chunk sent to the UI, so the first rows show up quickly.
 pub const FIRST_CHUNK: usize = 200;
 /// Rows per later chunk.
@@ -13,35 +15,81 @@ pub const CHUNK: usize = 5_000;
 /// Rows written by "Insert 10k".
 pub const INSERT_ROWS: usize = 10_000;
 
-/// One list row. The id column is drawn in Obel Mono, the label in Allo.
+/// One grid row: the `items` columns. The grid formats them (design.md "Formatting").
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub id: i64,
-    pub text: String,
+    pub name: String,
+    pub category: String,
+    pub price: f64,
+    pub created_at: String,
 }
 
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 impl Row {
-    pub fn from_columns(id: i64, name: &str, category: &str, price: f64, created_at: &str) -> Row {
-        Row {
-            id,
-            text: format!("{name:<16}  {category:<10}  {price:>8.2}  {created_at}"),
-        }
+    pub fn price_text(&self) -> String {
+        format!("{:.2}", self.price)
+    }
+
+    /// `2024-01-01 02:11:59` as `Jan 1, 2024, 02:11` (en-US `MMM d, yyyy, HH:mm`); a value in
+    /// another shape is shown as stored.
+    pub fn created_text(&self) -> String {
+        let t = self.created_at.as_str();
+        let parts = (|| {
+            let (date, time) = t.split_once(' ')?;
+            let mut d = date.split('-');
+            let (y, m, day) = (d.next()?, d.next()?.parse::<usize>().ok()?, d.next()?);
+            let hm = time.get(..5)?;
+            Some(format!(
+                "{} {}, {y}, {hm}",
+                MONTHS.get(m.checked_sub(1)?)?,
+                day.parse::<u32>().ok()?
+            ))
+        })();
+        parts.unwrap_or_else(|| t.to_string())
+    }
+
+    /// The row as the "Copy as JSON" and Cmd+C text.
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id, "name": self.name, "category": self.category,
+            "price": self.price, "created_at": self.created_at,
+        })
     }
 }
 
 fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
-    Ok(Row::from_columns(
-        row.get::<_, i64>(0)?,
-        &row.get::<_, String>(1)?,
-        &row.get::<_, String>(2)?,
-        row.get::<_, f64>(3)?,
-        &row.get::<_, String>(4)?,
-    ))
+    Ok(Row {
+        id: row.get::<_, i64>(0)?,
+        name: row.get::<_, String>(1)?,
+        category: row.get::<_, String>(2)?,
+        price: row.get::<_, f64>(3)?,
+        created_at: row.get::<_, String>(4)?,
+    })
 }
 
 const SELECT_ALL: &str = "SELECT id, name, category, price, created_at FROM items ORDER BY id";
 const SELECT_LIKE: &str =
     "SELECT id, name, category, price, created_at FROM items WHERE name LIKE ?1 ORDER BY id";
+
+/// The first `limit` rows of `items` by id (the grid's initial data set).
+pub fn first_rows(path: &Path, limit: usize) -> Result<Vec<Row>, String> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, category, price, created_at FROM items ORDER BY id LIMIT ?1")
+        .map_err(|e| e.to_string())?;
+    stmt.query_map(params![limit as i64], map_row)
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
 
 /// Streams every row of `items` to `sink` in chunks (the first one small). `sink` returns
 /// false to stop early. Returns the number of rows read.

@@ -26,7 +26,13 @@ struct Item {
 
 impl From<Item> for Row {
     fn from(i: Item) -> Row {
-        Row::from_columns(i.id, &i.name, &i.category, i.price, &i.created_at)
+        Row {
+            id: i.id,
+            name: i.name,
+            category: i.category,
+            price: i.price,
+            created_at: i.created_at,
+        }
     }
 }
 

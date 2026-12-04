@@ -44,11 +44,13 @@ pub enum Scenario {
     HttpConcurrent,
     HttpSlow,
     UpdateCheck,
+    TableSort,
+    TableResize,
     TrayAnim,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 11] = [
+    pub const ALL: [Scenario; 13] = [
         Scenario::Idle,
         Scenario::Scroll,
         Scenario::Multiwindow,
@@ -59,6 +61,8 @@ impl Scenario {
         Scenario::HttpConcurrent,
         Scenario::HttpSlow,
         Scenario::UpdateCheck,
+        Scenario::TableSort,
+        Scenario::TableResize,
         Scenario::TrayAnim,
     ];
 
@@ -78,6 +82,8 @@ impl Scenario {
             Scenario::HttpConcurrent => "http-concurrent",
             Scenario::HttpSlow => "http-slow",
             Scenario::UpdateCheck => "update-check",
+            Scenario::TableSort => "table-sort",
+            Scenario::TableResize => "table-resize",
             Scenario::TrayAnim => "tray-anim",
         }
     }
@@ -127,10 +133,22 @@ impl Scenario {
             Scenario::HttpSlow => {
                 "per-frame heartbeat (adds about one frame to rows_visible_ms, KI-004); the frame fields cover the 2,000 ms wait"
             }
+            Scenario::TableSort => {
+                "per-frame heartbeat (adds about one frame to rows_visible_ms, KI-004); loads \
+                 100,000 rows, settles 1 s, then runs the header-click handler on `price` \
+                 (ascending); the sort runs on a task thread over a shared row list and returns \
+                 an index order"
+            }
+            Scenario::TableResize => {
+                "per-frame heartbeat; the `name` column is resized with \
+                 TableState::set_column_width every frame for 1 s (not a pointer drag), which \
+                 relays out the grid each frame"
+            }
             Scenario::TrayAnim => {
-                "event driven: the main window draws nothing, so frame_ms_* are null; each frame \
-                 swaps the icon and sets the title and tooltip, tray_updates counts the icon \
-                 swaps; progress sweeps 0-100% every 6 s"
+                "event driven, frame_ms_* are null (frames counts the main-window frames Rune \
+                 drew on the 10 Hz wake-ups, not display frames); each tick swaps the icon and \
+                 sets the title and tooltip, tray_updates counts the icon swaps; progress sweeps \
+                 0-100% every 6 s"
             }
             Scenario::UpdateCheck => {
                 "per-frame heartbeat (adds about one frame to *_visible_ms, KI-004); check_ms is the manifest fetch and parse, verify_ms is \
@@ -452,6 +470,8 @@ pub struct Run {
     // results set by async work (app.rs)
     pub load_finished: Option<Instant>,
     pub load_db_ms: Option<f64>,
+    pub sort_ms: Option<f64>,
+    pub sort_finished: Option<Instant>,
     pub write_ms: Option<f64>,
     pub write_total: Option<u64>,
     pub write_finished: Option<Instant>,
@@ -474,6 +494,12 @@ const MULTI_SETTLE: Duration = Duration::from_millis(1500);
 const SCENARIO_TIMEOUT: Duration = Duration::from_secs(90);
 /// `scroll`: rows scrolled per second (schema).
 const SCROLL_ROWS_PER_S: f64 = 2000.0;
+/// `table-resize`: the column, and its width before and after (points).
+const RESIZE_COLUMN: &str = "name";
+const RESIZE_FROM: f32 = 240.0;
+const RESIZE_TO: f32 = 400.0;
+/// `table-sort`: the column sorted by the synthetic header click.
+const SORT_COLUMN: &str = "price";
 
 impl Run {
     fn new(scenario: Scenario, duration: Duration) -> Run {
@@ -498,6 +524,8 @@ impl Run {
             window_stats: None,
             load_finished: None,
             load_db_ms: None,
+            sort_ms: None,
+            sort_finished: None,
             write_ms: None,
             write_total: None,
             write_finished: None,
@@ -570,6 +598,11 @@ fn start_work(s: &mut State, tx: &mut Tx, run: &mut Run) {
             rec_start(true);
             s.start_update_check_with(true);
         }
+        Scenario::TableSort => {
+            run.phase = Phase::Loading;
+            s.start_load();
+        }
+        Scenario::TableResize => rec_start(true),
         Scenario::TrayAnim => {
             rec_start(false);
             run.tray_updates_start =
@@ -688,19 +721,34 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             let elapsed = run.started.elapsed();
             if elapsed >= run.duration {
                 let mut f = rec_stop();
-                f.insert("rows".into(), json!(s.visible().len()));
+                f.insert("rows".into(), json!(s.visible_len()));
                 f.insert("rows_per_s".into(), json!(SCROLL_ROWS_PER_S as u32));
                 emit(run.scenario, f, tx);
                 return true;
             }
             // Triangle wave over the list: down at a fixed rate, then back up.
-            let rows = s.visible().len().max(1) as f64;
+            let rows = s.visible_len().max(1) as f64;
             let at = (elapsed.as_secs_f64() * SCROLL_ROWS_PER_S) % (2.0 * rows);
             let row = if at <= rows { at } else { 2.0 * rows - at };
             tx.scroll_to_y("list", row as f32 * ROW_H);
             false
         }
         Scenario::Multiwindow => multiwindow_step(s, tx, run),
+        Scenario::TableSort => table_sort_step(s, tx, run),
+        Scenario::TableResize => {
+            let t = run.started.elapsed().as_secs_f32().min(1.0);
+            s.table
+                .set_column_width(RESIZE_COLUMN, RESIZE_FROM + (RESIZE_TO - RESIZE_FROM) * t);
+            if run.started.elapsed() >= Duration::from_secs(1) {
+                let mut f = rec_stop();
+                f.insert("column".into(), json!(RESIZE_COLUMN));
+                f.insert("from_px".into(), json!(RESIZE_FROM));
+                f.insert("to_px".into(), json!(RESIZE_TO));
+                emit(run.scenario, f, tx);
+                return true;
+            }
+            false
+        }
         Scenario::TrayAnim => {
             let elapsed = run.started.elapsed();
             if elapsed < run.duration {
@@ -852,6 +900,45 @@ fn multiwindow_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
     false
 }
 
+/// table-sort: load the 100,000 rows, settle, then click the `price` header (the same handler:
+/// the table shows the sort, the worker orders the rows) and time it to the presented frame.
+fn table_sort_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
+    match run.phase {
+        Phase::Loading => {
+            if run.load_finished.is_some() {
+                run.pause_until = Some(Instant::now() + SETTLE);
+                tx.wake_after(SETTLE);
+                run.phase = Phase::Focusing;
+            }
+        }
+        Phase::Focusing => {
+            let until = run.pause_until.unwrap_or_else(Instant::now);
+            if Instant::now() < until {
+                tx.wake_after(until - Instant::now());
+                return false;
+            }
+            reset_mark();
+            rec_start(true);
+            run.started = Instant::now();
+            run.first_visible = None;
+            run.phase = Phase::Running;
+            s.table.set_sort(SORT_COLUMN, rune_kit::SortDir::Ascending);
+            s.start_sort(SORT_COLUMN, rune_kit::SortDir::Ascending);
+        }
+        Phase::Running if run.sort_finished.is_some() && run.first_visible.is_some() => {
+            let mut f = rec_stop();
+            f.insert("rows".into(), json!(s.source.len()));
+            f.insert("column".into(), json!(SORT_COLUMN));
+            f.insert("sort_done_ms".into(), json!(run.sort_ms.map(round2)));
+            f.insert("rows_visible_ms".into(), since(run, run.first_visible));
+            emit(run.scenario, f, tx);
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
 /// db-search: load the table, then type `QUERY` one key at a time through the real text field and
 /// time each key from `Tx::send_key` until the frame that shows its result reached the screen.
 fn search_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
@@ -887,7 +974,7 @@ fn search_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                 let mut done = std::mem::take(&mut run.done_ms);
                 let mut f = rec_stop();
                 f.insert("query".into(), json!(QUERY));
-                f.insert("final_rows".into(), json!(s.visible().len()));
+                f.insert("final_rows".into(), json!(s.visible_len()));
                 f.insert("keystrokes".into(), json!(lat.len()));
                 f.insert("key_to_visible_ms_each".into(), json!(lat));
                 f.insert("key_to_done_ms_each".into(), json!(done));

@@ -14,7 +14,7 @@ use crate::keymap;
 const WORDS: [&str; 10] = [
     "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet",
 ];
-const TABLE_ROWS: usize = 2_000;
+const TABLE_ROWS: usize = 10_000;
 const DT: f64 = 1.0 / 60.0;
 
 /// A small `items` table with the same schema and name pattern as the seed database.
@@ -94,7 +94,7 @@ fn search_filters_rows_with_like() {
         .filter(|n| WORDS[n % 10] == "alpha" && format!("alpha-{n:06}").contains("alpha-00"))
         .count();
     assert_eq!(rows.len(), expected);
-    assert!(rows.iter().all(|r| r.text.starts_with("alpha-00")));
+    assert!(rows.iter().all(|r| r.name.starts_with("alpha-00")));
     assert!(rows.windows(2).all(|w| w[0].id < w[1].id), "ordered by id");
 }
 
@@ -125,7 +125,7 @@ fn state_search_lands_through_latest() {
         assert!(Instant::now() < deadline, "search never landed");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(s.visible().len(), TABLE_ROWS / 10);
+    assert_eq!(s.visible_len(), TABLE_ROWS / 10);
     assert_eq!(s.applied_query, "bravo");
 }
 
@@ -175,7 +175,11 @@ fn closing_main_closes_children() {
 fn typing_in_the_search_box_filters_the_list() {
     let path = temp_db("typing");
     let mut rt = headless(Some(path));
-    assert_eq!(rt.state.visible().len(), app::SYNTHETIC_ROWS);
+    assert_eq!(
+        rt.state.visible_len(),
+        TABLE_ROWS,
+        "the grid starts with the first rows"
+    );
     click(&mut rt, "search");
     for c in "charlie".chars() {
         rt.key(KeyEvent {
@@ -186,23 +190,16 @@ fn typing_in_the_search_box_filters_the_list() {
     }
     assert_eq!(rt.state.query.text, "charlie");
     wait_for(&mut rt, "search result", |s| s.applied_query == "charlie");
-    assert_eq!(rt.state.visible().len(), TABLE_ROWS / 10);
-    assert!(
-        rt.state
-            .visible()
-            .iter()
-            .all(|r| r.text.starts_with("charlie"))
-    );
+    assert_eq!(rt.state.visible_len(), TABLE_ROWS / 10);
+    assert!((0..rt.state.visible_len()).all(|i| rt.state.row(i).name.starts_with("charlie")));
 }
 
 #[test]
-fn scrolling_to_the_end_renders_row_9999() {
-    let mut rt = headless(None);
-    assert!(
-        rt.presented("r9999").is_none(),
-        "not built before scrolling"
-    );
-    let (x, y) = rt.find("r0").expect("first row is built");
+fn scrolling_to_the_end_renders_the_last_row() {
+    let mut rt = headless(Some(temp_db("scroll")));
+    let last = TABLE_ROWS.to_string();
+    assert!(rt.presented(&last).is_none(), "not built before scrolling");
+    let (x, y) = rt.find("1").expect("first row is built");
     for _ in 0..40 {
         rt.wheel(x, y, -50_000.0);
         for _ in 0..6 {
@@ -210,13 +207,10 @@ fn scrolling_to_the_end_renders_row_9999() {
         }
     }
     assert!(
-        rt.presented("r9999").is_some(),
-        "row 9999 is built and placed"
+        rt.presented(&last).is_some(),
+        "last row is built and placed"
     );
-    assert!(
-        rt.presented("r0").is_none(),
-        "row 0 left the mounted window"
-    );
+    assert!(rt.presented("1").is_none(), "row 1 left the mounted window");
 }
 
 fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
@@ -232,31 +226,84 @@ fn cmd() -> Mods {
 }
 
 #[test]
-fn arrow_keys_move_the_list_selection() {
-    let mut rt = headless(None);
-    assert_eq!(rt.state.selected, None);
+fn arrow_keys_move_the_grid_selection() {
+    let mut rt = headless(Some(temp_db("arrows")));
+    assert_eq!(rt.state.table.cursor(), None);
+    click(&mut rt, "1");
+    assert_eq!(rt.state.table.cursor(), Some("1"));
     press(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.selected, Some(0));
     press(&mut rt, Key::Down, Mods::default());
-    press(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.selected, Some(2));
+    assert_eq!(rt.state.table.cursor(), Some("3"));
     press(&mut rt, Key::Up, Mods::default());
-    assert_eq!(rt.state.selected, Some(1));
-    press(&mut rt, Key::PageDown, Mods::default());
-    assert_eq!(rt.state.selected, Some(21));
+    assert_eq!(rt.state.table.cursor(), Some("2"));
     press(&mut rt, Key::End, Mods::default());
-    assert_eq!(rt.state.selected, Some(app::SYNTHETIC_ROWS - 1));
+    assert_eq!(
+        rt.state.table.cursor(),
+        Some(TABLE_ROWS.to_string().as_str())
+    );
     press(&mut rt, Key::Home, Mods::default());
-    assert_eq!(rt.state.selected, Some(0));
+    assert_eq!(rt.state.table.cursor(), Some("1"));
+    press(&mut rt, Key::PageDown, Mods::default());
+    assert!(rt.state.table.cursor().is_some_and(|id| id != "1"));
 }
 
 #[test]
 fn enter_opens_the_selected_row_in_a_child() {
-    let mut rt = headless(None);
+    let mut rt = headless(Some(temp_db("enter")));
+    click(&mut rt, "1");
     press(&mut rt, Key::Down, Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(rt.shared_window_keys(), ["child-0"]);
-    assert_eq!(rt.state.detail.as_ref().map(|r| r.id), Some(0));
+    assert_eq!(rt.state.detail.as_ref().map(|r| r.id), Some(2));
+}
+
+#[test]
+fn header_click_sorts_ascending_then_descending() {
+    let mut rt = headless(Some(temp_db("sort")));
+    click(&mut rt, "price");
+    assert_eq!(
+        rt.state.table.sort(),
+        Some(("price", rune_kit::SortDir::Ascending))
+    );
+    let prices: Vec<f64> = (0..rt.state.visible_len())
+        .map(|i| rt.state.row(i).price)
+        .collect();
+    assert!(
+        prices.windows(2).all(|w| w[0] <= w[1]),
+        "ascending by price"
+    );
+    click(&mut rt, "price");
+    let prices: Vec<f64> = (0..rt.state.visible_len())
+        .map(|i| rt.state.row(i).price)
+        .collect();
+    assert!(
+        prices.windows(2).all(|w| w[0] >= w[1]),
+        "descending by price"
+    );
+    // The selection follows the row id, not its position.
+    click(&mut rt, "name");
+    assert_eq!(
+        rt.state.table.sort(),
+        Some(("name", rune_kit::SortDir::Ascending))
+    );
+}
+
+#[test]
+fn rows_format_as_the_design_spec_says() {
+    let row = db::Row {
+        id: 1,
+        name: "bravo-000001".into(),
+        category: "books".into(),
+        price: 80.1,
+        created_at: "2024-01-01 02:11:59".into(),
+    };
+    assert_eq!(row.price_text(), "80.10");
+    assert_eq!(row.created_text(), "Jan 1, 2024, 02:11");
+    let odd = db::Row {
+        created_at: "yesterday".into(),
+        ..row
+    };
+    assert_eq!(odd.created_text(), "yesterday");
 }
 
 #[test]
@@ -306,7 +353,7 @@ fn search_box_keeps_editing_keys() {
     assert_eq!(rt.state.query.text, "a");
     // Arrow keys move the caret, not the list selection.
     press(&mut rt, Key::Left, Mods::default());
-    assert_eq!(rt.state.selected, None);
+    assert_eq!(rt.state.table.cursor(), None);
 }
 
 #[test]

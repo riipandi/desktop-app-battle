@@ -10,6 +10,7 @@ mod keymap;
 mod platform;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod tray;
 mod update;
 
@@ -95,7 +96,7 @@ fn parse_cli() -> Result<Cli, String> {
                 cli.scenario = Some(Scenario::parse(&name).ok_or_else(|| {
                     format!(
                         "unknown scenario '{name}' (idle, scroll, multiwindow, db-load, db-search, \
-                         db-write, http-load, http-concurrent, http-slow, update-check, tray-anim)"
+                         db-write, http-load, http-concurrent, http-slow, update-check, table-sort, table-resize, tray-anim)"
                     )
                 })?);
             }
