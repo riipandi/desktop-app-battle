@@ -6,6 +6,8 @@ mod bench;
 mod db;
 mod http;
 mod keymap;
+#[cfg(test)]
+mod tests;
 mod tray;
 mod update;
 

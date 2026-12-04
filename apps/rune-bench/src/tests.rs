@@ -1,0 +1,339 @@
+//! Tests. State logic runs on plain structs and a temporary SQLite file; UI tests drive Rune's
+//! headless `Runtime` (`App::headless_runtime`): no window, no display, no GPU.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rune::{AppSpec, ColorScheme, Env, Key, KeyEvent, Mods, Runtime, Tx};
+
+use crate::app::{self, Config, State};
+use crate::db;
+use crate::keymap;
+
+const WORDS: [&str; 10] = [
+    "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet",
+];
+const TABLE_ROWS: usize = 2_000;
+const DT: f64 = 1.0 / 60.0;
+
+/// A small `items` table with the same schema and name pattern as the seed database.
+fn temp_db(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("rune-bench-{}-{tag}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut conn = rusqlite::Connection::open(&path).expect("create temp db");
+    conn.execute_batch(
+        "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, category TEXT, price REAL, created_at TEXT);",
+    )
+    .expect("schema");
+    let tx = conn.transaction().expect("tx");
+    for n in 1..=TABLE_ROWS {
+        tx.execute(
+            "INSERT INTO items VALUES (?1, ?2, 'books', 9.99, '2024-01-01 00:00:00')",
+            rusqlite::params![n as i64, format!("{}-{n:06}", WORDS[n % 10])],
+        )
+        .expect("insert");
+    }
+    tx.commit().expect("commit");
+    path
+}
+
+fn headless(db: Option<PathBuf>) -> Runtime<State> {
+    let cfg = Arc::new(Config {
+        db,
+        ..Config::default()
+    });
+    let spec = AppSpec::<State> {
+        setup: Some(|s: &mut State, waker| s.search.set_waker(waker)),
+        poll: Some(app::poll),
+        on_key: Some(app::main_on_key),
+        ..AppSpec::new(
+            "Rune Bench",
+            (1024.0, 768.0),
+            || State::new(Arc::default(), None),
+            app::view,
+        )
+    };
+    let application = rune::App::new(spec)
+        .init(move || State::new(cfg, None))
+        .on_close(app::on_main_close);
+    let mut rt = application.headless_runtime((1024.0, 768.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn click(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    rt.frame(DT);
+}
+
+/// Runs frames until `done` holds (async work lands through `poll`), or panics after 5 s.
+fn wait_for(rt: &mut Runtime<State>, what: &str, done: impl Fn(&State) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done(&rt.state) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+        rt.frame(DT);
+    }
+}
+
+// ---- state logic --------------------------------------------------------------------------
+
+#[test]
+fn search_filters_rows_with_like() {
+    let path = temp_db("search");
+    let rows = db::search(&path, "alpha-00").expect("search");
+    // Every n with n % 10 == 0 is "alpha"; "alpha-00" matches n in 10..=90 step 10 and the
+    // 100..=900 / 1000.. ranges whose six-digit number starts with 00.
+    let expected = (1..=TABLE_ROWS)
+        .filter(|n| WORDS[n % 10] == "alpha" && format!("alpha-{n:06}").contains("alpha-00"))
+        .count();
+    assert_eq!(rows.len(), expected);
+    assert!(rows.iter().all(|r| r.text.starts_with("alpha-00")));
+    assert!(rows.windows(2).all(|w| w[0].id < w[1].id), "ordered by id");
+}
+
+#[test]
+fn insert_adds_ten_thousand_rows_in_one_transaction() {
+    let path = temp_db("insert");
+    assert_eq!(db::count(&path).unwrap(), TABLE_ROWS as u64);
+    let done = db::insert_rows(&path).expect("insert");
+    assert_eq!(done.rows, 10_000);
+    assert_eq!(done.total, TABLE_ROWS as u64 + 10_000);
+    assert_eq!(db::count(&path).unwrap(), TABLE_ROWS as u64 + 10_000);
+}
+
+#[test]
+fn state_search_lands_through_latest() {
+    let path = temp_db("latest");
+    let mut s = State::new(
+        Arc::new(Config {
+            db: Some(path),
+            ..Config::default()
+        }),
+        None,
+    );
+    s.query.text = "bravo".into();
+    s.on_query_changed();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !s.take_answer() {
+        assert!(Instant::now() < deadline, "search never landed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(s.visible().len(), TABLE_ROWS / 10);
+    assert_eq!(s.applied_query, "bravo");
+}
+
+// ---- UI (headless Runtime) ----------------------------------------------------------------
+
+#[test]
+fn clicking_open_child_opens_a_window_up_to_five() {
+    let mut rt = headless(None);
+    assert!(rt.shared_window_keys().is_empty());
+    click(&mut rt, "open-child");
+    assert_eq!(rt.shared_window_keys(), ["child-0"]);
+    for _ in 0..6 {
+        click(&mut rt, "open-child");
+    }
+    assert_eq!(
+        rt.shared_window_keys().len(),
+        app::MAX_CHILDREN,
+        "capped at five"
+    );
+    // The child reads the state it shares with the main window.
+    rt.state.shared_counter = 7;
+    rt.frame(DT);
+    let seen = rt.with_window("child-0", |child| {
+        child.frame(DT);
+        child.find("child-increment").is_some()
+    });
+    assert_eq!(seen, Some(true));
+}
+
+#[test]
+fn closing_main_closes_children() {
+    let mut rt = headless(None);
+    click(&mut rt, "open-child");
+    click(&mut rt, "open-child");
+    assert_eq!(rt.shared_window_keys().len(), 2);
+    // `App::on_close` of the main window: the headless runtime has no request to close the
+    // primary window, so the hook runs by hand with an empty `Tx`.
+    app::on_main_close(&mut rt.state, &mut Tx::default());
+    rt.frame(DT);
+    assert!(
+        rt.shared_window_keys().is_empty(),
+        "children closed with the main window"
+    );
+}
+
+#[test]
+fn typing_in_the_search_box_filters_the_list() {
+    let path = temp_db("typing");
+    let mut rt = headless(Some(path));
+    assert_eq!(rt.state.visible().len(), app::SYNTHETIC_ROWS);
+    click(&mut rt, "search");
+    for c in "charlie".chars() {
+        rt.key(KeyEvent {
+            key: Key::Text(c.to_string()),
+            mods: Mods::default(),
+        });
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.query.text, "charlie");
+    wait_for(&mut rt, "search result", |s| s.applied_query == "charlie");
+    assert_eq!(rt.state.visible().len(), TABLE_ROWS / 10);
+    assert!(
+        rt.state
+            .visible()
+            .iter()
+            .all(|r| r.text.starts_with("charlie"))
+    );
+}
+
+#[test]
+fn scrolling_to_the_end_renders_row_9999() {
+    let mut rt = headless(None);
+    assert!(
+        rt.presented("r9999").is_none(),
+        "not built before scrolling"
+    );
+    let (x, y) = rt.find("r0").expect("first row is built");
+    for _ in 0..40 {
+        rt.wheel(x, y, -50_000.0);
+        for _ in 0..6 {
+            rt.frame(DT);
+        }
+    }
+    assert!(
+        rt.presented("r9999").is_some(),
+        "row 9999 is built and placed"
+    );
+    assert!(
+        rt.presented("r0").is_none(),
+        "row 0 left the mounted window"
+    );
+}
+
+fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(DT);
+}
+
+fn cmd() -> Mods {
+    Mods {
+        cmd: true,
+        ..Mods::default()
+    }
+}
+
+#[test]
+fn arrow_keys_move_the_list_selection() {
+    let mut rt = headless(None);
+    assert_eq!(rt.state.selected, None);
+    press(&mut rt, Key::Down, Mods::default());
+    assert_eq!(rt.state.selected, Some(0));
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Down, Mods::default());
+    assert_eq!(rt.state.selected, Some(2));
+    press(&mut rt, Key::Up, Mods::default());
+    assert_eq!(rt.state.selected, Some(1));
+    press(&mut rt, Key::PageDown, Mods::default());
+    assert_eq!(rt.state.selected, Some(21));
+    press(&mut rt, Key::End, Mods::default());
+    assert_eq!(rt.state.selected, Some(app::SYNTHETIC_ROWS - 1));
+    press(&mut rt, Key::Home, Mods::default());
+    assert_eq!(rt.state.selected, Some(0));
+}
+
+#[test]
+fn enter_opens_the_selected_row_in_a_child() {
+    let mut rt = headless(None);
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.shared_window_keys(), ["child-0"]);
+    assert_eq!(rt.state.detail.as_ref().map(|r| r.id), Some(0));
+}
+
+#[test]
+fn chord_cmd_k_cmd_t_toggles_dark_mode() {
+    let mut rt = headless(None);
+    assert_eq!(rt.state.scheme, ColorScheme::System);
+    press(&mut rt, Key::Text("k".into()), cmd());
+    assert_eq!(
+        rt.state.scheme,
+        ColorScheme::System,
+        "half a chord does nothing"
+    );
+    press(&mut rt, Key::Text("t".into()), cmd());
+    // The headless environment is dark, so the toggle goes to light.
+    assert_eq!(rt.state.scheme, ColorScheme::Light);
+    // A different key in between cancels the chord.
+    press(&mut rt, Key::Text("k".into()), cmd());
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Text("t".into()), cmd());
+    assert_eq!(rt.state.scheme, ColorScheme::Light);
+}
+
+#[test]
+fn escape_closes_the_focused_child_window() {
+    let mut rt = headless(None);
+    click(&mut rt, "open-child");
+    assert_eq!(rt.shared_window_keys(), ["child-0"]);
+    rt.with_window("child-0", |child| {
+        child.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        child.frame(DT);
+    });
+    rt.frame(DT);
+    assert!(rt.shared_window_keys().is_empty());
+}
+
+#[test]
+fn search_box_keeps_editing_keys() {
+    let mut rt = headless(None);
+    click(&mut rt, "search");
+    for c in "ab".chars() {
+        press(&mut rt, Key::Text(c.to_string()), Mods::default());
+    }
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert_eq!(rt.state.query.text, "a");
+    // Arrow keys move the caret, not the list selection.
+    press(&mut rt, Key::Left, Mods::default());
+    assert_eq!(rt.state.selected, None);
+}
+
+#[test]
+fn default_bindings_parse_and_keymap_file_overrides() {
+    for (action, spec) in keymap::DEFAULTS {
+        if spec.is_empty() {
+            continue;
+        }
+        for step in spec.split_whitespace() {
+            let ok =
+                step.parse::<rune::Keybind>().is_ok() || step.parse::<rune::Shortcut>().is_ok();
+            assert!(ok, "{action}: {step}");
+        }
+    }
+    let path = std::env::temp_dir().join(format!("rune-bench-{}-keymap.json", std::process::id()));
+    std::fs::write(&path, r#"{"open_child": "mod+shift+n"}"#).unwrap();
+    let map = keymap::Keymap::from_file(&path).unwrap();
+    assert_eq!(map.spec("open_child"), "mod+shift+n");
+    assert_eq!(map.spec("load"), "mod+o");
+    std::fs::write(&path, r#"{"no_such_action": "mod+x"}"#).unwrap();
+    assert!(keymap::Keymap::from_file(&path).is_err());
+}
+
+#[test]
+fn menu_reflects_state() {
+    let items = app::menu_items(true, true, &["Load from DB".into()]);
+    assert!(items.len() > 10);
+    // Building the menu twice (as the runtime rebuild does) must be valid.
+    let _ = app::menu_items(false, false, &[]);
+}
