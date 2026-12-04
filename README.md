@@ -32,8 +32,9 @@ The full list with how each item is measured is in [AGENTS.md](AGENTS.md#evaluat
 
 - One spec, three apps: `apps/<key>-bench` implement the same windows, menus, data panels, and
   CLI scenarios. A missing feature is recorded as a gap, never faked.
-- Each app is a standalone crate (no shared workspace) with the same release profile and exact
-  dependency versions (`=x.y.z`, git deps by commit).
+- Each app is a standalone crate (no shared workspace) with the same release profile. The
+  framework is pinned exactly (`gpui =0.2.2`, `rune` and `cpui` by git commit) and every app
+  commits its `Cargo.lock`.
 - Shared, deterministic inputs: one SQLite seed DB, local HTTP fixture server, generated CSV,
   Markdown, editor, and image fixtures, the same embedded fonts ([Allo], [Obel Mono]).
 - Apps report their own metrics (first frame, frame times, latency) as JSON; scripts add
