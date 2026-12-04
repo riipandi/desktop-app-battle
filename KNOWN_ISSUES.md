@@ -65,3 +65,4 @@ Wired in the apps but not exercised, because it needs a real click, key press, o
 | KI-041 | all        | Tray template icon on a light menu bar.                                                                |
 | KI-042 | cpui, gpui | Pressing the global hotkey (registration succeeds; the toggle was not triggered).                      |
 | KI-043 | rune       | A system light/dark switch while the app runs.                                                         |
+| KI-044 | gpui       | Tray-only mode: scripted "Show" did not raise the window; hotkey held by another process.              |

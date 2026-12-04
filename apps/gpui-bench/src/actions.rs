@@ -40,6 +40,7 @@ actions!(
         Settings,
         OpenDocumentation,
         HideApp,
+        ToggleHideFromDock,
         HideOthers,
         ShowAll,
         Quit,
@@ -72,6 +73,8 @@ pub struct UiState {
     pub recent: Vec<String>,
     pub writing: bool,
     pub system_dark: bool,
+    /// Tray-only mode: Accessory activation policy, no Dock icon, not in Cmd+Tab.
+    pub hide_from_dock: bool,
 }
 
 impl Global for UiState {}
@@ -111,6 +114,7 @@ fn table() -> Vec<Entry> {
         entry!("find", "cmd-f", None, Find),
         entry!("toggle_dark_mode", "cmd-k cmd-t", None, ToggleDarkMode),
         entry!("show_fonts", "", None, ShowFonts),
+        entry!("hide_from_dock", "", None, ToggleHideFromDock),
         entry!("zoom_in", "cmd-=", None, ZoomIn),
         entry!("zoom_out", "cmd--", None, ZoomOut),
         entry!("zoom_reset", "cmd-0", None, ZoomReset),
@@ -234,6 +238,11 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
     } else {
         "    Toggle Dark Mode"
     };
+    let dock_label = if state.hide_from_dock {
+        "\u{2713} Hide from Dock"
+    } else {
+        "    Hide from Dock"
+    };
     let mut menus = Vec::new();
     if cfg!(target_os = "macos") {
         menus.push(Menu {
@@ -264,6 +273,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
             name: "View".into(),
             items: vec![
                 menu_item(dark_label, ToggleDarkMode),
+                menu_item(dock_label, ToggleHideFromDock),
                 menu_item("Show Fonts Window", ShowFonts),
                 MenuItem::separator(),
                 menu_item("Zoom In", ZoomIn),
@@ -323,6 +333,7 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
         apply_menus(cx);
         cx.refresh_windows();
     });
+    cx.on_action(|_: &ToggleHideFromDock, cx| toggle_hide_from_dock(cx));
     cx.on_action(|_: &ZoomIn, cx| change_zoom(cx, |steps| steps + 1));
     cx.on_action(|_: &ZoomOut, cx| change_zoom(cx, |steps| steps - 1));
     cx.on_action(|_: &ZoomReset, cx| change_zoom(cx, |_| 0));
@@ -407,6 +418,30 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
         })
         .ok();
     });
+}
+
+/// Switches between a regular app and a tray-only app (no Dock icon, not in Cmd+Tab), then
+/// refreshes the View menu and the tray checkbox so both show the new state.
+pub fn toggle_hide_from_dock(cx: &mut App) {
+    let hide = !cx.global::<UiState>().hide_from_dock;
+    set_hide_from_dock(cx, hide);
+}
+
+pub fn set_hide_from_dock(cx: &mut App, hide: bool) {
+    if !crate::platform::set_hide_from_dock(hide) && cfg!(target_os = "macos") && !cfg!(test) {
+        eprintln!("setActivationPolicy was refused");
+    }
+    // Read back from AppKit so scripts can see what the system accepted.
+    crate::platform::announce_activation_policy();
+    cx.update_global::<UiState, _>(|state, _| state.hide_from_dock = hide);
+    apply_menus(cx);
+    if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
+        tray.set_hide_from_dock(hide);
+    }
+    if !hide {
+        // Back to Regular: AppKit does not bring the menu bar back until the app is active.
+        cx.activate(true);
+    }
 }
 
 fn change_zoom(cx: &mut App, change: impl FnOnce(i32) -> i32) {

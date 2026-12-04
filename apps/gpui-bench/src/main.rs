@@ -32,7 +32,7 @@ const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
 [--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|http-load|http-concurrent|http-slow|update-check>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
-[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context>] [--theme=light|dark]";
+[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--keymap=<file.json>] [--state=<main|main-native|children|fonts|menu-app|menu-file|tray|context>] [--theme=light|dark]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClientKind {
@@ -51,6 +51,7 @@ struct Cli {
     update_pubkey: Option<String>,
     embedded_fonts: bool,
     native_titlebar: bool,
+    tray_only: bool,
     keymap: Option<PathBuf>,
     state: Option<String>,
     dark: Option<bool>,
@@ -68,6 +69,7 @@ fn parse_cli() -> Result<Cli, String> {
         update_pubkey: None,
         embedded_fonts: true,
         native_titlebar: false,
+        tray_only: false,
         keymap: None,
         state: None,
         dark: None,
@@ -77,6 +79,7 @@ fn parse_cli() -> Result<Cli, String> {
             None if argument == "--exit-after-first-frame" => cli.exit_after_first_frame = true,
             None if argument == "--no-embedded-fonts" => cli.embedded_fonts = false,
             None if argument == "--native-titlebar" => cli.native_titlebar = true,
+            None if argument == "--tray-only" => cli.tray_only = true,
             Some(("--scenario", name)) => {
                 cli.scenario = Some(
                     Scenario::parse(name).ok_or_else(|| format!("unknown scenario '{name}'"))?,
@@ -162,8 +165,13 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
     cx.set_global(fonts);
     cx.set_global(actions::UiState {
         dark_override: cli.dark,
+        hide_from_dock: cli.tray_only,
         ..Default::default()
     });
+    if cli.tray_only {
+        platform::set_hide_from_dock(true);
+        platform::announce_activation_policy();
+    }
     let overrides = match &cli.keymap {
         Some(path) => actions::load_keymap(path).unwrap_or_else(|error| {
             eprintln!("keymap {}: {error}", path.display());
@@ -212,7 +220,7 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
     actions::apply_menus(cx);
     platform::set_help_menu();
 
-    setup_tray(cx, main, &shared);
+    setup_tray(cx, main, &shared, cli.tray_only);
 
     main.update(cx, |view, window, cx| {
         let presented = frame_presented(window);
@@ -304,10 +312,15 @@ fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {
     std::mem::forget(manager);
 }
 
-fn setup_tray(cx: &mut App, main: WindowHandle<MainView>, shared: &gpui::Entity<Shared>) {
+fn setup_tray(
+    cx: &mut App,
+    main: WindowHandle<MainView>,
+    shared: &gpui::Entity<Shared>,
+    hide_from_dock: bool,
+) {
     let (sender, receiver) = async_channel::unbounded();
     setup_hotkey(sender.clone());
-    match tray::create(sender) {
+    match tray::create(sender, hide_from_dock) {
         Ok(tray) => cx.set_global(tray),
         Err(error) => {
             eprintln!("tray unavailable: {error}");
@@ -359,6 +372,7 @@ fn handle_tray_command(cx: &mut App, main: WindowHandle<MainView>, command: Tray
             main.update(cx, |view, window, cx| view.start_update_check(window, cx))
                 .ok();
         }
+        TrayCommand::ToggleHideFromDock => actions::toggle_hide_from_dock(cx),
         TrayCommand::Clicked => {
             main.update(cx, |view, _, cx| {
                 view.shared.update(cx, |shared, cx| {

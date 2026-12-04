@@ -3,7 +3,7 @@
 //! the case inside the `Application::run` closure.
 
 use gpui::Global;
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +12,7 @@ pub enum TrayCommand {
     Hide,
     OpenChild,
     CheckUpdates,
+    ToggleHideFromDock,
     Quit,
     Clicked,
     ToggleVisibility,
@@ -21,6 +22,7 @@ pub enum TrayCommand {
 pub struct Tray {
     icon: TrayIcon,
     open_child_item: MenuItem,
+    hide_item: CheckMenuItem,
     normal: Icon,
     busy: Icon,
 }
@@ -30,6 +32,10 @@ impl Global for Tray {}
 impl Tray {
     pub fn set_open_child_label(&self, label: &str) {
         self.open_child_item.set_text(label);
+    }
+
+    pub fn set_hide_from_dock(&self, hidden: bool) {
+        self.hide_item.set_checked(hidden);
     }
 
     /// Swaps between the normal and the busy image (a DB write or HTTP fetch is running).
@@ -78,11 +84,21 @@ fn icon_from_png(bytes: &[u8]) -> Result<Icon, String> {
 
 /// Builds the tray icon and menu. Events are forwarded to `sender`; the caller awaits the
 /// receiver on the GPUI foreground executor.
-pub fn create(sender: async_channel::Sender<TrayCommand>) -> Result<Tray, String> {
+pub fn create(
+    sender: async_channel::Sender<TrayCommand>,
+    hide_from_dock: bool,
+) -> Result<Tray, String> {
     let show = MenuItem::with_id("show", "Show", true, None);
     let hide = MenuItem::with_id("hide", "Hide", true, None);
     let open_child = MenuItem::with_id("open-child", "Open child", true, None);
     let updates = MenuItem::with_id("check-updates", "Check for updates", true, None);
+    let hide_item = CheckMenuItem::with_id(
+        "hide-from-dock",
+        "Hide from Dock",
+        true,
+        hide_from_dock,
+        None,
+    );
     let quit = MenuItem::with_id("quit", "Quit", true, None);
     let menu = Menu::new();
     menu.append_items(&[
@@ -90,6 +106,7 @@ pub fn create(sender: async_channel::Sender<TrayCommand>) -> Result<Tray, String
         &hide,
         &open_child,
         &updates,
+        &hide_item,
         &PredefinedMenuItem::separator(),
         &quit,
     ])
@@ -102,6 +119,7 @@ pub fn create(sender: async_channel::Sender<TrayCommand>) -> Result<Tray, String
             "hide" => TrayCommand::Hide,
             "open-child" => TrayCommand::OpenChild,
             "check-updates" => TrayCommand::CheckUpdates,
+            "hide-from-dock" => TrayCommand::ToggleHideFromDock,
             "quit" => TrayCommand::Quit,
             _ => return,
         };
@@ -131,6 +149,7 @@ pub fn create(sender: async_channel::Sender<TrayCommand>) -> Result<Tray, String
     Ok(Tray {
         icon,
         open_child_item: open_child,
+        hide_item,
         normal,
         busy,
     })
