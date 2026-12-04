@@ -1025,6 +1025,44 @@ outside the `subsecond::call` path (startup code does not rerun), and click-stat
 after). Platform limits: dx hot patching supports macOS, Linux and Windows; only macOS was tried.
 The rebuild-and-restart baseline is `scripts/bench-iterate.sh` and was not run by me.
 
+## Routing
+
+Verdict: **no router in cpui; hand-built** (`apps/cpui-bench/src/router.rs`, 150 lines with tests).
+
+- cpui ships only the sidebar row, `Ui::sidebar_item(&mut current, value, label).icon(..)`, which
+  sets a bound value on click and reads to screen readers as a link, the selected one as the current
+  page (`vendor/cpui/crates/cpui/src/ui/sidebar.rs:63-130`). There is no route table, history,
+  parameters or transitions.
+- The app keeps a `Router` (a list of visited `Route` values and a position). `Route::parse` turns
+  `/data` and `/item/42` into values for `--route=<path>`. A detail route highlights the Home entry.
+- Back and forward: the actions `go_back` (`mod-[`) and `go_forward` (`mod-]`) are in the keymap, so
+  `--keymap` can rebind them. Both are tested headless.
+- Trackpad swipe: **partial and unverified on hardware.** cpui gets no swipe gesture and no mouse
+  back/forward buttons (`app/view.rs` handles `MouseButton::Left` and `Right` only). A two-finger
+  horizontal swipe arrives as `Input::scroll_x`; the app adds it up, goes back or forward after 120
+  px and ignores the inertia events that follow (250 ms of quiet re-arms it). The headless test
+  pushes synthetic `scroll_x`. Shift plus wheel also produces `scroll_x` and is ignored.
+- **Home keeps its state.** The search text and the selection are fields of the app, so they live
+  on. The scroll position does not: cpui drops the scroll state of any widget not drawn in a frame
+  (`context.rs:1162-1168`), and `Table` has no public scroll offset. The app records the last row
+  the grid built, and on return holds a stand-in selection on that row for 4 frames, which makes the
+  table scroll it to the bottom edge, then restores the real selection. Exact while the selected row
+  is inside the old view; otherwise the view jumps to the selection. A test checks that rows 5,001
+  and not 1 are on screen after the round trip.
+- **Settings is rebuilt each visit**: its state (a scratch note field) is created on entering and
+  dropped on leaving. cpui forgets the caret and focus of an undrawn text input by itself.
+- Lazy loading: nothing to do, a route's widgets exist only while it is drawn. The Files and Editor
+  routes show an empty state until those windows are built (ledger items 16 and 1).
+- Detail route from the list: double click opens `/item/<id>`; Enter still opens a child window
+  (AGENTS.md, test app item 3), because `Table::activated` reports both the same way and the app
+  tells them apart by looking at the Enter key in the frame's input.
+- Deep link `battle://route/<path>` is out of scope here (verified at packaging, phase 2 item 9).
+- Nested routes inside a child window: not built.
+- `routes` scenario: `navigate()` is the call a sidebar click makes; the time runs to the app's
+  presented-frame mark (`App::paint` of a marker, as in the other scenarios). Measured on the
+  M-series test machine, one run: cold 0.4 to 7.6 ms (About is the slowest: it decodes the icon and
+  builds the credits), warm p50 0.9 ms, RSS +1.6 MB over 693 warm visits.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1106,3 +1144,13 @@ Friction log, in the order it happened. Times are rough.
     `Table` zebra stripes, a `scroll_to_row` for tables, an `Instant` field on cpui's
     `Report` types, and `muda` check items toggling themselves (they do; the app's own state must
     then be pushed back). The docs' doctests corrected most of them within one compile.
+21. **Routing** (1.5 h). No router, so `Router` and `Route` were written (30 min). The real cost
+    was Home's scroll position: cpui drops scroll state of undrawn widgets and `Table` exposes no
+    offset (`error[E0616]`-style dead end: `ctx.scroll` is crate-private), so the app records the
+    last built row and replays it through the selection (see Routing). Nested closures in `main_ui`
+    capture `self` whole once one calls a `&mut self` method, so route views had to be methods
+    called from inside the match arm with their borrows scoped to that arm. A sidebar item
+    taking `&mut V` where `V: PartialEq` made the click handling a three-line compare.
+22. **AI-assistant fit, routing**: guessed `IconName::Edit` for the editor and `Search` for data
+    (fine, but `Code` and `Database` exist); assumed a `Table` scroll setter; nothing invented
+    in the sidebar API.

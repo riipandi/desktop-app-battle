@@ -17,6 +17,7 @@ use crate::cli::{Scenario, State};
 use crate::cmd::Cmd;
 use crate::grid;
 use crate::metrics::{self, ms};
+use crate::router::Route;
 
 /// Time between the first frame and the first scripted action (the schema's settle time).
 const SETTLE: Duration = Duration::from_secs(1);
@@ -36,6 +37,26 @@ const HTTP_CLIENT: &str = "ureq";
 const RESIZE_SECONDS: f32 = 1.0;
 const RESIZE_FROM_PX: f32 = grid::NAME_WIDTH;
 const RESIZE_TO_PX: f32 = grid::NAME_WIDTH * 2.0;
+/// `routes`: pass 1 makes the first visits (cold), in this order, from the start route Home;
+/// passes 2 to `ROUTE_PASSES` visit all seven routes again (warm).
+const ROUTES_COLD: [Route; 6] = [
+    Route::Data,
+    Route::Files,
+    Route::Editor,
+    Route::Settings,
+    Route::About,
+    Route::Item(1),
+];
+const ROUTES_CYCLE: [Route; 7] = [
+    Route::Home,
+    Route::Data,
+    Route::Files,
+    Route::Editor,
+    Route::Settings,
+    Route::About,
+    Route::Item(1),
+];
+const ROUTE_PASSES: usize = 100;
 
 /// One measured window: from the scenario's trigger to its end.
 struct Window {
@@ -272,6 +293,7 @@ impl Bench {
                 | Scenario::DbWrite
                 | Scenario::TableSort
                 | Scenario::TableResize
+                | Scenario::Routes
         );
         if needs_db && self.cfg.db.is_none() {
             fail("--scenario needs --db=<path>");
@@ -725,6 +747,101 @@ impl Bench {
                     self.run().notes.push(
                         "the Name column width is set linearly for 1 s before each frame is \
                          built, through Table::column_widths (the same state a drag changes)"
+                            .into(),
+                    );
+                    self.finish(Some(ui), extra);
+                }
+            }
+
+            // routes: load the list, then visit every route once (cold) and 100 times over (warm).
+            (Scenario::Routes, 0) if settled => {
+                self.start_query(None);
+                self.run().goto(1);
+            }
+            (Scenario::Routes, 1) => {
+                if self.query_times().is_some() {
+                    self.run().goto(2);
+                }
+            }
+            (Scenario::Routes, 2) if settled => {
+                let rss = metrics::rss_bytes();
+                self.begin_window();
+                let run = self.run();
+                run.rss_before = rss;
+                run.index = 0;
+                run.goto(3);
+            }
+            // Navigate with the call the sidebar and the shortcuts make; the next frame shows it.
+            (Scenario::Routes, 3) => {
+                let n = self.run().index;
+                let route = match n.checked_sub(ROUTES_COLD.len()) {
+                    None => ROUTES_COLD[n],
+                    Some(warm) => ROUTES_CYCLE[warm % ROUTES_CYCLE.len()],
+                };
+                self.navigate(route);
+                self.run().goto(4);
+            }
+            (Scenario::Routes, 4) => {
+                let Some(nav) = self.nav.as_ref() else { return };
+                let Some(visible) = nav.visible else { return };
+                let took = visible.saturating_duration_since(nav.requested);
+                let run = self.run();
+                if run.index < ROUTES_COLD.len() {
+                    run.list.push(json!(ms(took)));
+                } else {
+                    run.keys.push((ms(took), 0.0));
+                }
+                run.index += 1;
+                if run.index < ROUTES_COLD.len() + ROUTES_CYCLE.len() * (ROUTE_PASSES - 1) {
+                    run.goto(3);
+                } else {
+                    let warm: Vec<f64> = run.keys.iter().map(|k| k.0).collect();
+                    let rss_before = run.rss_before;
+                    let rss_after = metrics::rss_bytes();
+                    let mut extra = Map::new();
+                    let cold: Vec<f64> = run
+                        .list
+                        .iter()
+                        .filter_map(serde_json::Value::as_f64)
+                        .collect();
+                    extra.insert("routes".into(), json!(ROUTES_CYCLE.len()));
+                    extra.insert("passes".into(), json!(ROUTE_PASSES));
+                    extra.insert(
+                        "cold_visible_ms_each".into(),
+                        Value::Array(std::mem::take(&mut run.list)),
+                    );
+                    extra.insert(
+                        "cold_visible_ms_max".into(),
+                        json!(round2(cold.iter().copied().fold(0.0, f64::max))),
+                    );
+                    extra.insert(
+                        "warm_visible_ms_p50".into(),
+                        json!(round2(metrics::percentile(&warm, 50.0))),
+                    );
+                    extra.insert(
+                        "warm_visible_ms_p95".into(),
+                        json!(round2(metrics::percentile(&warm, 95.0))),
+                    );
+                    extra.insert(
+                        "warm_visible_ms_max".into(),
+                        json!(round2(warm.iter().copied().fold(0.0, f64::max))),
+                    );
+                    extra.insert("rss_start_bytes".into(), json!(rss_before));
+                    extra.insert("rss_after_bytes".into(), json!(rss_after));
+                    extra.insert(
+                        "rss_growth_bytes".into(),
+                        json!(match (rss_before, rss_after) {
+                            (Some(before), Some(after)) => Some(after as i64 - before as i64),
+                            _ => None,
+                        }),
+                    );
+                    run.notes.push(
+                        "each visit is a call to navigate() (what a sidebar click or Cmd+[ makes) \
+                         followed by the app's presented-frame mark of the first frame that \
+                         draws the new route, one visit at a time; pass 1 is the six first \
+                         visits from Home; passes 2 to 100 cycle through all seven routes \
+                         (warm_visible_ms covers those 693 visits); Home restores its scroll \
+                         position and Settings is rebuilt on each visit"
                             .into(),
                     );
                     self.finish(Some(ui), extra);

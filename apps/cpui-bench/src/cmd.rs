@@ -97,6 +97,10 @@ cpui::actions! {
         /// Second half of the chord; only enabled while the prefix is pending.
         ChordDark = "chord_dark",
         Docs = "docs",
+        /// Back in the route history (`mod-[`).
+        GoBack = "go_back",
+        /// Forward in the route history (`mod-]`).
+        GoForward = "go_forward",
     }
 }
 
@@ -123,6 +127,8 @@ pub fn default_keymap() -> Keymap {
         .bind("mod-0", Command::ZoomReset)
         .bind("mod-k", Command::ChordPrefix)
         .bind("mod-t", Command::ChordDark)
+        .bind("mod-[", Command::GoBack)
+        .bind("mod-]", Command::GoForward)
 }
 
 /// Converts `{"action": "shortcut"}` (or `{"action": ["a", "b"]}`) into the line format of

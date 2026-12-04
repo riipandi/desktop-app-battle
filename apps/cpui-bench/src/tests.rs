@@ -543,6 +543,118 @@ fn ui_tests_run_without_a_window() {
     assert_eq!(harness.target.snapshot().width, 1024);
 }
 
+// ---- routing -----------------------------------------------------------------------------
+
+use crate::router::Route;
+
+fn press(harness: &mut Harness, shortcut: &str) {
+    harness
+        .ctx
+        .input
+        .shortcuts
+        .push(cpui::Shortcut::parse(shortcut).unwrap());
+    harness.frame();
+}
+
+#[test]
+fn sidebar_clicks_navigate_and_the_shortcuts_walk_the_history() {
+    let mut harness = Harness::new(bench(None));
+    assert_eq!(harness.app.router.current(), Route::Home);
+    harness.click(Role::Link, "Data");
+    assert_eq!(harness.app.router.current(), Route::Data);
+    assert!(harness.has_label("Fetch 100 Requests"));
+    harness.click(Role::Link, "About");
+    assert_eq!(harness.app.router.current(), Route::About);
+    press(&mut harness, "mod-[");
+    assert_eq!(harness.app.router.current(), Route::Data);
+    press(&mut harness, "mod-]");
+    assert_eq!(harness.app.router.current(), Route::About);
+    press(&mut harness, "mod-[");
+    press(&mut harness, "mod-[");
+    assert_eq!(harness.app.router.current(), Route::Home);
+    assert!(!harness.app.router.can_go_back());
+}
+
+#[test]
+fn a_horizontal_swipe_goes_back_once_per_swipe() {
+    let mut harness = Harness::new(bench(None));
+    harness.app.navigate(Route::Data);
+    harness.app.navigate(Route::About);
+    harness.frame();
+    // Fingers moving right arrive as negative horizontal scroll.
+    for _ in 0..6 {
+        harness.ctx.input.pointer = Some((600.0, 400.0));
+        harness.ctx.input.scroll_x = -50.0;
+        harness.frame();
+    }
+    assert_eq!(
+        harness.app.router.current(),
+        Route::Data,
+        "300 px of one swipe is one step, not two"
+    );
+}
+
+#[test]
+fn home_keeps_search_text_and_scroll_and_settings_is_rebuilt() {
+    let mut harness = Harness::new(bench(None));
+    harness.app.search = "keep me".into();
+    harness.app.selected = Some(5_000);
+    for _ in 0..3 {
+        harness.frame();
+    }
+    assert!(harness.has_label("placeholder item 5001"));
+    assert!(
+        !harness.has_label("placeholder item 1"),
+        "the grid scrolled"
+    );
+    harness.click(Role::Link, "Settings");
+    harness.frame();
+    assert_eq!(harness.app.router.current(), Route::Settings);
+    // The lowest text input is the note; the search box sits in the title bar.
+    let note = harness
+        .ctx
+        .accessibility()
+        .nodes
+        .into_iter()
+        .filter(|(_, node)| node.role() == Role::TextInput)
+        .filter_map(|(_, node)| node.bounds())
+        .max_by(|a, b| a.y0.total_cmp(&b.y0))
+        .expect("the note input");
+    harness.click_at((
+        ((note.x0 + note.x1) / 2.0) as f32,
+        ((note.y0 + note.y1) / 2.0) as f32,
+    ));
+    harness.ctx.input.text.push_str("scratch");
+    harness.frame();
+    assert_eq!(harness.app.settings.as_ref().unwrap().note, "scratch");
+    harness.click(Role::Link, "Home");
+    for _ in 0..8 {
+        harness.frame();
+    }
+    assert_eq!(harness.app.search, "keep me");
+    assert_eq!(harness.app.selected, Some(5_000));
+    assert!(
+        harness.has_label("placeholder item 5001") && !harness.has_label("placeholder item 1"),
+        "back on Home, the grid shows the rows it showed before"
+    );
+    assert!(harness.app.settings.is_none(), "Settings state is dropped");
+    harness.click(Role::Link, "Settings");
+    harness.frame();
+    assert_eq!(harness.app.settings.as_ref().unwrap().note, "");
+}
+
+#[test]
+fn the_detail_route_shows_the_row_or_an_empty_state() {
+    let mut harness = Harness::new(bench(None));
+    harness.app.navigate(Route::Item(7));
+    harness.frame();
+    assert!(harness.has_label("Item 7"));
+    assert!(harness.has_label("placeholder item 7"));
+    harness.app.navigate(Route::Item(20_000));
+    harness.frame();
+    assert!(harness.has_label("Item 20000 is not loaded"));
+}
+
 // ---- what the framework cannot test ------------------------------------------------------
 
 #[test]

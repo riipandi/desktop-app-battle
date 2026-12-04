@@ -13,6 +13,7 @@ mod http;
 mod menu;
 mod metrics;
 mod platform;
+mod router;
 mod scenario;
 mod theme;
 mod tray;

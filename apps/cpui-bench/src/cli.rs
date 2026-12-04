@@ -20,6 +20,7 @@ pub enum Scenario {
     TrayAnim,
     TableSort,
     TableResize,
+    Routes,
 }
 
 impl Scenario {
@@ -38,6 +39,7 @@ impl Scenario {
             "tray-anim" => Scenario::TrayAnim,
             "table-sort" => Scenario::TableSort,
             "table-resize" => Scenario::TableResize,
+            "routes" => Scenario::Routes,
             _ => return None,
         })
     }
@@ -57,6 +59,7 @@ impl Scenario {
             Scenario::TrayAnim => "tray-anim",
             Scenario::TableSort => "table-sort",
             Scenario::TableResize => "table-resize",
+            Scenario::Routes => "routes",
         }
     }
 }
@@ -107,6 +110,8 @@ pub struct Config {
     pub native_titlebar: bool,
     /// JSON file of key binding overrides: `{"action": "shortcut"}`.
     pub keymap: Option<PathBuf>,
+    /// Route the main window starts on (`--route=/data`).
+    pub route: Option<crate::router::Route>,
     pub http_base: String,
     pub update_url: Option<String>,
     /// Base64 minisign public key (the content of the `.pub` file, base64 encoded), as
@@ -136,6 +141,7 @@ impl Default for Config {
             no_embedded_fonts: false,
             native_titlebar: false,
             keymap: None,
+            route: None,
             http_base: DEFAULT_HTTP_BASE.to_string(),
             update_url: None,
             update_pubkey: None,
@@ -162,6 +168,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--native-titlebar" => config.native_titlebar = true,
             "--tray-only" => config.tray_only = true,
             "--keymap" => config.keymap = Some(PathBuf::from(need(value)?)),
+            "--route" => {
+                let path = need(value)?;
+                config.route = Some(
+                    crate::router::Route::parse(&path).ok_or(format!("unknown route '{path}'"))?,
+                );
+            }
             "--scenario" => {
                 let name = need(value)?;
                 config.scenario =
@@ -258,6 +270,7 @@ mod tests {
             "tray-anim",
             "table-sort",
             "table-resize",
+            "routes",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }
