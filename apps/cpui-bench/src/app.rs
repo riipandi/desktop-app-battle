@@ -18,6 +18,7 @@ use crate::cmd::{self, Cmd, Command};
 use crate::crash::{self, PanicReport};
 use crate::data::{Row, Source};
 use crate::db::{self, DbHandle};
+use crate::dock;
 use crate::editor_ui::{self, EditorState};
 use crate::files::FilesState;
 use crate::files_ui;
@@ -29,6 +30,7 @@ use crate::images::{self, ImagesState};
 use crate::import;
 use crate::instance::{self, Link};
 use crate::layout_ui;
+use crate::login;
 use crate::menu::{AppMenu, MenuState};
 use crate::metrics::{self, FrameRecorder};
 use crate::platform;
@@ -392,6 +394,10 @@ pub enum InputEffect {
 #[derive(Debug, Default)]
 pub struct SettingsPage {
     pub note: String,
+    /// "Launch at login" as the LaunchAgent folder had it when the page was built.
+    pub launch: Option<bool>,
+    /// What the last toggle said went wrong.
+    pub launch_error: Option<String>,
 }
 
 pub struct Bench {
@@ -493,6 +499,11 @@ pub struct Bench {
     selected_seen: Option<usize>,
     search_seen: usize,
     pub settings: Option<SettingsPage>,
+    /// Where the "Launch at login" agent file goes (a temporary folder in tests).
+    pub login_dir: std::path::PathBuf,
+    /// The child window count the Dock badge shows.
+    badge_shown: usize,
+    pub dock_menu: bool,
     pub nav: Option<NavTrack>,
     /// The last row the Home grid built in its latest frame, and the value kept while another
     /// route is shown (cpui drops the scroll state of a grid that is not drawn).
@@ -662,6 +673,9 @@ impl Bench {
             selected_seen: None,
             search_seen: 0,
             settings: (start_route == Route::Settings).then(SettingsPage::default),
+            login_dir: login::agents_dir(),
+            badge_shown: 0,
+            dock_menu: false,
             nav: None,
             home_rows: None,
             home_saved: None,
@@ -813,6 +827,18 @@ impl Bench {
         }
         if self.cfg.tray && self.dock_hidden != self.applied_dock_hidden {
             self.apply_dock_policy();
+        }
+        if self.cfg.tray && self.cfg.scenario.is_none() {
+            let open = (1..=MAX_CHILDREN)
+                .filter(|n| windows.contains(&child_window(*n)))
+                .count();
+            if open != self.badge_shown {
+                self.badge_shown = open;
+                dock::set_badge(open);
+                if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
+                    eprintln!("dock badge: {:?}", dock::badge());
+                }
+            }
         }
         let children_left = next_free_child(|window| windows.contains(&window)).is_some();
         let busy = self.busy();
@@ -1338,6 +1364,10 @@ impl Bench {
         let edit_actions = platform::install_edit_actions(MAIN_TITLE);
         if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
             eprintln!("edit actions answered by the content view: {edit_actions} of 4");
+        }
+        self.dock_menu = dock::install_menu(commands.clone(), waker.clone());
+        if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
+            eprintln!("dock menu: {:?}", dock::menu_titles());
         }
         match Hotkey::register(commands, waker.clone()) {
             Ok(hotkey) => self.hotkey = Some(hotkey),
@@ -2821,6 +2851,27 @@ impl Bench {
                     alerts.request_permission();
                 }
             });
+            ui.text("Startup").font_medium();
+            let page = self.settings.get_or_insert_with(Default::default);
+            let mut launch = *page
+                .launch
+                .get_or_insert_with(|| login::enabled(&self.login_dir));
+            if ui.switch(&mut launch, "Launch at login").changed() {
+                let exe = std::env::current_exe().unwrap_or_default();
+                match login::set(&self.login_dir, &exe, launch) {
+                    Ok(()) => {
+                        page.launch = Some(launch);
+                        page.launch_error = None;
+                    }
+                    Err(error) => page.launch_error = Some(error.to_string()),
+                }
+            }
+            let danger = ui.theme().danger;
+            if let Some(error) = &page.launch_error {
+                ui.text(format_args!("Could not change the login item: {error}"))
+                    .text_sm()
+                    .text_color(danger);
+            }
             ui.text("Export folder").font_medium();
             ui.row().gap(8).items_center().children(|ui| {
                 let folder = self

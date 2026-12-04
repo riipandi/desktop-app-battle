@@ -1599,6 +1599,28 @@ Verdict: **neither is in cpui; both are hand-built (a socket and an Apple event 
   bundle (KI-114).
 - **Effort**: about 1.5 h; `define_class!` and `AnyThread::alloc` were the only API lookups.
 
+## Dock and autostart
+
+Verdict: **none of it is in cpui; the badge, the Dock menu and the login item are platform code.**
+`dock.rs` and `login.rs`.
+
+- **Badge**: `NSApp.dockTile.badgeLabel` through `objc2`, set from `App::update` whenever the
+  number of open child windows changes (scenarios skip it). Read back from the tile, a run with
+  three children said `Some("3")`.
+- **Dock menu**: AppKit asks the application delegate for `applicationDockMenu:`. winit owns the
+  delegate and cpui has no hook, so the method is added to the delegate's class at run time
+  (`class_addMethod`, type encoding `@@:@`) and returns an `NSMenu` with "Open Window" whose
+  target is a leaked instance of a `define_class!` object that sends `Cmd::OpenChild` through the
+  command channel. Asked directly, the delegate answered `["Open Window"]`. Right-clicking the
+  Dock was not done by hand (KI-115). It is gone in tray-only mode, as the Dock icon is.
+- **Launch at login**: Settings > Startup has a switch that writes or removes
+  `~/Library/LaunchAgents/dev.battle.cpui.plist` (`RunAtLoad`, this executable). launchd reads that
+  folder at login, so no `launchctl` call is needed and it works without a bundle. The modern
+  `SMAppService.mainApp` needs the installed bundle and was not used. The tests write to a
+  temporary folder, never to the real one, and `plutil -lint` accepts the file.
+- **Effort**: about 2 h; the Dock menu was the only hard part (adding a method to a class cpui does
+  not own).
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1813,6 +1835,12 @@ Friction log, in the order it happened. Times are rough.
     instance came forward but did not navigate), 10 min. `objc2` 0.6 needed `use
     objc2::AnyThread` for `alloc` on a `define_class!` type: `error[E0599]: no associated function
     or constant named alloc found for struct UrlHandler`, which does not mention the trait.
+46. **Dock and autostart** (2 h). The badge was three lines. The Dock menu took most of the
+    time: no delegate access, so `class_addMethod` on `NSApp.delegate`'s class. Wrong first
+    attempts: passing `Some(imp)` (`expected fn pointer, found Option<..>`, the objc2 0.6 binding
+    takes the function directly) and a manual C-string for the type encoding (clippy wants
+    `c"@@:@"`). Checking it without clicking the Dock: call the method on the delegate and read the
+    menu's titles (done in a trace line).
 
 ## Next steps
 

@@ -49,7 +49,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 7   | Dialogs                               | partial KI-098 | partial KI-078 | partial KI-082 |
 | 8   | Notifications                         | partial KI-097 | partial KI-080 | partial KI-089 |
 | 9   | Single instance and deep link         | todo           | partial KI-114 | todo           |
-| 10  | Dock and autostart                    | todo           | todo           | todo           |
+| 10  | Dock and autostart                    | todo           | partial KI-115 | todo           |
 | 11  | Secure storage                        | todo           | todo           | todo           |
 | 12  | Animation                             | todo           | todo           | todo           |
 | 13  | Web view                              | todo           | partial KI-109 | partial KI-113 |

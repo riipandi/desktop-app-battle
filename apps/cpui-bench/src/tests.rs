@@ -2168,3 +2168,31 @@ fn a_row_link_loads_the_list_and_shows_the_rows_page_and_a_route_link_navigates(
         .apply_links(vec!["focus".into()], false, &mut outcome);
     assert_eq!(outcome.open.len(), 1);
 }
+
+// ---- Dock and launch at login ------------------------------------------------------------------
+
+#[test]
+fn the_launch_at_login_switch_writes_and_removes_the_agent_file() {
+    use crate::router::Route;
+    let dir = std::env::temp_dir().join(format!("cpui-bench-test-{}-login", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = bench(None);
+    app.login_dir = dir.clone();
+    let mut harness = Harness::new(app);
+    harness.app.navigate(Route::Settings);
+    harness.frame();
+    harness.frame();
+    assert!(harness.has_label("Startup"));
+    assert!(!crate::login::enabled(&dir));
+    harness.click(Role::Switch, "Launch at login");
+    assert!(crate::login::enabled(&dir), "the agent file exists");
+    // The page is rebuilt on each visit and reads the folder again.
+    harness.app.navigate(Route::Home);
+    harness.frame();
+    harness.app.navigate(Route::Settings);
+    harness.frame();
+    harness.frame();
+    harness.click(Role::Switch, "Launch at login");
+    assert!(!crate::login::enabled(&dir), "turned off again");
+    let _ = std::fs::remove_dir_all(dir);
+}
