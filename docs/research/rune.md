@@ -1,0 +1,895 @@
+# Rune (`rune`)
+
+Research notes for the benchmark. Paths are relative to the repo root; `vendor/rune/...` is a
+shallow clone of <https://github.com/anomalyco/rune> (default branch `dev`). The first sections are
+from source and docs only. The sections from "Bench app implementation" on come from building and
+running `apps/rune-bench`; "unverified" marks claims without evidence.
+
+## Summary
+
+- Rune is a real Rust desktop GUI framework (not a game engine, not the Rune scripting language):
+  "A native GPU-rendered Rust UI framework for macOS, Windows, Linux, iOS and the web, with its own
+  renderer, text, layout and springs" (`vendor/rune/README.md:3`). It sits on `winit` (patched),
+  `wgpu` (plus a native Metal backend on macOS), Taffy layout and Parley text
+  (`vendor/rune/Cargo.toml:117-205`, `vendor/rune/crates/rune/README.md:140-152`).
+- Library use: git dependency only, pinned to a `dev` rev, plus a mandatory `[patch.crates-io]`
+  block of 9 crates in the app's own `Cargo.toml` (`vendor/rune/README.md:41-57`,
+  `vendor/rune/crates/rune/README.md:15-38`). It is NOT on crates.io. The crate named `rune` on
+  crates.io is an unrelated scripting language. `rune-ui` returns "does not exist" on the crates.io
+  API (checked 2026-12-04). The README says maintainers can publish `0.0.0-dev.N` snapshots as
+  `rune-ui`, but none exist yet (`vendor/rune/README.md:68-74`).
+- Multi-window: yes (`SharedWindowSpec`, `Tx::open_shared_window`). Parent/child, modal and
+  "closes with parent" are only implemented on Linux (`transient_for`, `modal`). On macOS and
+  Windows the options are ignored (`TransientOutcome::Unsupported`). Partial.
+- Tray: yes, built in (`rune::Tray`, `TraySpec`, `TrayItem`, `TrayEvent`). Native on macOS,
+  Windows, Linux (StatusNotifierItem over D-Bus). No external crate. Dynamic icon, menu, tooltip
+  and title updates are supported.
+- Packaging: no official bundler, no `.dmg`/`.msi`/`.deb`/`.AppImage` tooling, no auto-update.
+  There is a development-only macOS installer script (`scripts/mac-app`) that makes an ad-hoc
+  signed `.app`, which the docs say "cannot be notarized". Plan on hand-rolling the `.app`/`.dmg`.
+- Background work: built in (`rune::task::spawn`, `rune::Latest<T>`, `AppHandle::update`). A plain
+  thread plus `AppHandle::update` also works, but there is no async runtime in the core.
+- 10,000-row list: first-class (`El::virtual_rows`).
+- First frame: `App::on_ready` (documented first-frame hook), `App::on_frame_presented`
+  (real present timestamp on macOS Metal), `rune::process_age()` for time since process start, and
+  `rune::marks` for per-step timings.
+- Maturity: very young (repo created 2026-10-22), extremely active, MIT, no releases or tags,
+  explicitly "pre-release".
+
+## Version/commit
+
+- Repo: <https://github.com/anomalyco/rune>, default branch `dev`, MIT (`gh repo view`:
+  license `mit`; `vendor/rune/Cargo.toml:209`, `vendor/rune/README.md:111`).
+- Cloned HEAD (use this to pin): `7b09698beec3f15107d7970187dd22cbfc801b01`,
+  committed 2026-12-04 00:02:37 -0800, "feat(tooling): record deterministic headless clips (#3505)"
+  (`git -C vendor/rune rev-parse HEAD`).
+- Crate version in the tree is `0.0.1` (`vendor/rune/crates/rune/Cargo.toml:3`). Workspace edition
+  2024 (`vendor/rune/Cargo.toml:208`). There are no releases and no tags
+  (`gh release list` empty, tags API empty). `vendor/rune/CHANGELOG.md:3` says "Rune has no
+  releases yet; consumers pin `dev` revs".
+- The repo pins `channel = "1.99.1"` in `vendor/rune/rust-toolchain.toml:2`. This applies to the
+  Rune repo only. The code uses let-chains (`if let ... && let ...`, for example
+  `vendor/rune/examples/background/src/main.rs:296`), so the minimum rustc is at least 1.88
+  (let-chains stabilisation; unverified for the exact MSRV). No `rust-version` is declared
+  (grep of `Cargo.toml` and `crates/rune/Cargo.toml`).
+- Pin for `apps/rune-bench/Cargo.toml`:
+
+```toml
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
+```
+
+The nine names match the `[patch.crates-io]` entries in
+`vendor/rune/Cargo.toml:120,128,140,151,158,171,180,186,205`. `vendor/rune/vendor/` also holds a
+`tiny-skia-path` patch, but it is not in the root `[patch.crates-io]` list and not in the README
+list. Re-read the root `Cargo.toml` at the pinned rev before building; the README says the list
+changes between revs (`vendor/rune/README.md:44-47`, `vendor/rune/crates/rune/README.md:62-74`).
+Every Rune line must use the same URL and the same rev or Cargo builds two copies / ignores the
+patches (`vendor/rune/crates/rune/README.md:44-49`). `rune-cli` offers `rune check` to verify the
+pins (`vendor/rune/crates/rune-cli/README.md`).
+
+- Default features of `rune` (`vendor/rune/crates/rune/Cargo.toml:9`) include `accessibility`,
+  `dbus`, `embedded-fonts` (about 1.25 MB of Inter, line 13-15 comments), `hunspell`,
+  `metal-backend`, `ogg-audio`, `png`, `svg`, `web-video`, `x11`, plus the sub-crate defaults.
+  Binary-size experiments can turn some off (`default-features = false`), at the cost of
+  needing to supply fonts (`AppSpec::fonts`).
+- Activity: 9,449 stars, 441 forks, 41 open issues, created 2026-10-22 (`gh repo view`,
+  `gh api repos/anomalyco/rune`). The commits API returned the maximum 100 results for "since
+  2026-11-27" (about one week), so the rate is 100+ commits per week. Latest commit is hours
+  old. 14 contributors (`gh api .../contributors`). The README says "We don't take pull requests"
+  (`vendor/rune/README.md:105-108`).
+
+## Multi-window
+
+Verdict: **partial**. Multiple native windows and shared state work. Parent/child, modal and
+always-on-top-of-parent are not implemented on macOS and Windows.
+
+Evidence:
+
+- Two models (`vendor/rune/crates/rune/README.md:206-212`):
+  - `App::window`, `rune::open_window`, `rune::run_windows`: independent typed windows (each with
+    its own state type).
+  - `App::shared_window`, `Tx::open_shared_window`, `AppHandle::open_shared_window` with
+    `SharedWindowSpec<S>`: secondary windows over the primary app's state `S` with automatic
+    cross-window dirty/wake sync. This is the right fit for the bench ("passing state between
+    windows").
+- Declaration: `vendor/rune/crates/rune/src/window/spec/shared.rs:21` (`SharedWindowSpec<S>`),
+  constructor `shared.rs:81` `SharedWindowSpec::new(key, title, size, view: fn(&S,&mut Cx<S>)->El)`.
+  The view is a plain `fn` pointer, not a closure; everything the window needs lives in `S`.
+- Opening from a button handler: `Tx::open_shared_window(spec)`
+  (`vendor/rune/crates/rune/src/el/tx/window.rs:57`). From any thread:
+  `AppHandle::open_shared_window` (`vendor/rune/crates/rune/src/app/handle.rs:220`). The window
+  starts at the end of the turn. "Its key must differ from every currently open window's key"
+  (`tx/window.rs:50-52`), so use keys `child-0..child-4` for up to 5 children. No example in
+  `examples/` uses `SharedWindowSpec` (grep of `examples/` found only the docs). Only the
+  rustdoc and `window/host/shared_tests.rs` demonstrate it.
+- Closing a child drops only that window, not `S` or the primary (`shared.rs:16-19`). With
+  `SharedWindowSpec::keep_running()` (`shared.rs:310`) it hides instead and `WindowHandle::open`
+  re-shows it.
+- Window handle: `WindowHandle::{show, hide, open, close, set_always_on_top}`
+  (`vendor/rune/crates/rune/src/window/handle.rs:402,613,614,635,644`).
+- Options (`vendor/rune/crates/rune/src/window/spec/options.rs:10-48`): `transparent`,
+  `borderless`, `click_through`, `always_on_top`, `visible`, `position`, `physical_size`,
+  `min_size`, `max_size`, `resizable`. Configure with `SharedWindowSpec::options(..)` or
+  `.configured_options(..)` (`shared.rs:163`).
+- Parent/child and modal: `WindowOptions::transient_for(parent)` and `.modal(true)`
+  (`window/spec/transient.rs:197,204`), with `TransientParent::Window(WindowHandle)` for "another
+  Rune window in the same process" (`transient.rs:44-49`). The docs say: "Applied on Linux/BSD
+  desktop backends (Wayland and X11) ... Ignored on other platforms (reporting
+  `TransientOutcome::Unsupported`)" (`transient.rs:12-16`; `TransientOutcome::Unsupported` at
+  `transient.rs:116-120`). A grep of `crates/rune/src` and `vendor/winit` for `addChildWindow`,
+  `setParentWindow`, `GWLP_HWNDPARENT`, `beginSheet` found nothing, so there is no macOS child
+  window or Windows owner relationship in the Rune path (grep evidence; winit's own
+  `with_parent_window` is not used by Rune: unverified).
+- "Closes with parent": `AppSpec`/`App::on_quit` docs describe the app ending when "the last main
+  window" closes (`vendor/rune/crates/rune/src/app/hooks.rs`, `on_quit` doc, near line 217). Source
+  confirms only that quitting drops *pending* shared-window requests
+  (`window/host/any_host.rs:403`, `app/requests.rs:562`). Whether already-open shared windows
+  close when the primary closes is **unverified**. Safest bench behaviour: in
+  `App::on_close` for the main window, call `WindowHandle::close()` on each stored child handle.
+- `Tx::open_shared_window` returns a `WindowHandle`, so the main state can store handles to
+  close or hide children and to implement the tray "Open child" item via
+  `AppHandle::open_shared_window`.
+- Default minimum window size is 420x400 (`options.rs:6`, `tooling.rs:20`). A 400x300 child
+  would be clamped. Set `SharedWindowSpec::min_size((0.0, 0.0))` or `(300.0, 200.0)`
+  (`shared.rs:148`; `Some((0,0))` "removes the floor" per `options.rs:41`).
+- Per-window frame hooks exist for shared windows (`on_ready`, `on_frame_drawn`,
+  `on_frame_presented`; `shared.rs:63-69`), usable for "open time" of child windows.
+
+## System tray
+
+Verdict: **yes, built in**, no external crate.
+
+- API (`vendor/rune/crates/rune/src/tray.rs`; re-exported in `lib.rs:640-645`):
+  - `Tray::new(TraySpec, on_event: Fn(TrayEvent)+Send+Sync) -> Result<Tray, TrayError>` (line 171).
+  - `TraySpec::new(id, title, TrayIcon).tooltip(..).menu(Vec<TrayItem>)` (lines 130-136).
+  - `TrayItem::action(id,label)`, `TrayItem::check(id,label,checked)`, `TrayItem::Separator`,
+    `.enabled(bool)` (lines 55-98).
+  - `TrayEvent::Activate { token }` (primary click) and `TrayEvent::Menu(id)` (line 108-116).
+  - Dynamic updates: `Tray::set_menu`, `set_tooltip`, `set_icon` (RGBA, `TrayIcon::rgba(w,h,vec)`,
+    `.template(true)` for macOS template images), `set_title`, `set_icon_name` (Linux),
+    `set_highlighted` (macOS), `rect()` (lines 178-296; `tray/icon.rs:114,288`).
+- Backends: macOS `NSStatusItem` (`tray/macos.rs`), Windows notification icon (`tray/win32.rs`),
+  Linux StatusNotifierItem + `com.canonical.dbusmenu` (`tray/sni.rs`; needs the `dbus` feature,
+  default). `Tray::new` returns `TrayError::Unsupported` elsewhere (`tray.rs:~155`).
+- Worked example: `examples/background` with `--tray`
+  (`vendor/rune/examples/background/src/main.rs:281-335`), covering menu with check items,
+  live icon swap, title, tooltip, `Activate` -> `AppHandle::open()`, "Quit" -> `AppHandle::quit()`.
+  README says tray icons "belong in `App::on_ready`"
+  (`vendor/rune/crates/rune/README.md:261-263`); the example creates it in `main` before `run`.
+- Callback runs on the tray's thread, or the main thread on macOS ("keep it short and hand work to
+  the app", `tray.rs:149`). So the callback should call `AppHandle` methods
+  (`open`, `show`, `hide`, `quit`, `update`, `open_shared_window`; `app/handle.rs:34-90,147,220`),
+  not touch state directly.
+- Show/hide main window from tray: `AppHandle::show()/hide()/open()/focus()`
+  (`app/handle.rs:34-48`). Keep the process alive when the last window hides or closes with
+  `App::keep_running()` (`app/run.rs:30`).
+- Inaccuracy in docs: the top-level README claims `App::tray` ("system status/tray items
+  (`App::tray`...)", `vendor/rune/crates/rune/README.md:214`). No `App::tray` method exists
+  in `crates/rune/src/app/` (grep). Use the standalone `rune::Tray`.
+
+## Packaging & distribution
+
+Verdict: **no** for official bundling and distribution. Partial for building blocks.
+
+- No `cargo-bundle`/`cargo-packager`/Tauri-style CLI. `rune-cli`
+  (`cargo install --git ... rune-cli`) offers `rune new`, `rune dev`, `rune check`, `rune doctor`
+  only (`vendor/rune/crates/rune-cli/README.md`).
+- macOS: `scripts/mac-app` stages and installs a development `.app` into `~/Applications`,
+  writing `Info.plist`, optional `.icns`, and `codesign` with an ad-hoc identity or `MAC_APP_SIGN`
+  (`vendor/rune/scripts/mac-app.md:1-45`). The doc states: "This is a development install and cannot
+  be notarized. A distributable, notarizable release bundle needs real version keys ... signing with
+  a `Developer ID Application` identity ... `xcrun notarytool` ... `xcrun stapler`"
+  (`scripts/mac-app.md:44-54`). Rune provides none of that. It hardcodes version `0.0.1` and
+  `LSMinimumSystemVersion` 13.0 (`mac-app.md:30-40`). `scripts/mac_app_bundle.py` is the helper.
+  It is a Python script, and the bench rules require bash plus POSIX tools. For the bench, write
+  a small bash script that builds `Rune Bench.app` by hand (copy binary into `Contents/MacOS`,
+  write `Info.plist`, optional `iconutil` icon) then `hdiutil create` for `.dmg`.
+- Windows: no `.msi`/`.exe` installer tooling. The only mention is advice about launching from a
+  `*-setup.exe` produced elsewhere (`vendor/rune/crates/rune/README.md:268-271`).
+  `WindowsWindowOptions` exists for window chrome, not for installers.
+- Linux: no `.deb`/AppImage/Flatpak tooling. Rune only handles being run from an AppImage in
+  `login_item` (`vendor/rune/changelog/unreleased/2026-12-03-linux-login-item-appimage.md`).
+- Auto-update: none found (grep for `auto-update`/`autoupdate` found no updater; `mac-app` does an
+  in-place bundle swap for developer relaunch, mentioned as usable "for remote updaters" in
+  `mac-app.md:14-17`, which is not an update framework).
+- Icons and metadata: window title via `AppSpec::new(title, ..)`; tray icon via RGBA; macOS dock
+  visibility `AppHandle::set_dock_icon` (`app/handle.rs:100`); `.icns` via `scripts/mac-app --icon`.
+  A programmatic window/app icon API was not found (grep of `app/*.rs` and `window/spec/*.rs` for
+  `pub fn .*icon`): unverified.
+- Related OS integration that exists: `rune::login_item` (launch at login), `rune::credentials`,
+  `rune-notify` notifications, `App::single_instance`, deep links (`on_open_url`)
+  (`vendor/rune/crates/rune/README.md:206-219`).
+- Headless tooling (`--snap`, `--tree`, `--script`) is on in debug builds and opt-in in release
+  with the `tooling` feature, which adds ~3.5 MB to a minimal exe
+  (`vendor/rune/crates/rune/Cargo.toml:18-30`, comment "examples/hello: 3,480,576 B less").
+  **Do not enable `tooling` in the bench binary** for the size metric. Without it Rune parses no
+  process flags (everything goes to `extra_args`), which is what the bench's own `--db=`,
+  `--scenario=` and `--exit-after-first-frame` flags need. In debug builds Rune does parse flags
+  (unknown ones become `extra_args`, `tooling/args.rs:170-181`; malformed Rune flags error).
+
+## Platform support
+
+- Stated: macOS, Windows, Linux, iOS, web (`README.md:3`); Android examples exist
+  (`examples/android-hello`, `ANDROID.md`).
+- macOS: native Metal backend by default (`metal-backend` feature, README "Launching fast"),
+  wgpu fallback via `RUNE_GPU_BACKEND=wgpu` (`examples/README.md`, `settings` row). Primary
+  platform for presentation timestamps (`on_frame_presented` doc, `app/observability.rs:36-44`).
+  Minimum macOS in the dev installer is 13.0 (`scripts/mac-app.md`).
+- Windows: DX12 via wgpu with DXGI/DirectComposition, MSVC toolchain, `rust-lld` configured in
+  `vendor/rune/.cargo/config.toml:1-8`. GNU toolchain needs MinGW binutils (`README.md:76-86`).
+- Linux: Wayland and X11 (`x11` default feature; Wayland-only builds via
+  `default-features = false`, `README.md` and `crates/rune/README.md:85-88`). Build deps:
+  `libxkbcommon-dev`, `libwayland-dev` (`crates/rune/README.md:76-83`). Vulkan; falls back to
+  CPU painter if no driver (`crates/rune/README.md:85-87`).
+- Evidence for Windows/Linux is source and docs only (the test machine is macOS arm64).
+
+## Maturity
+
+- License MIT (`vendor/rune/Cargo.toml:209`); bundled third-party assets listed in
+  `THIRD_PARTY_NOTICES.md` (`README.md:111`).
+- No releases, no tags, no crates.io publication (see Version). README: "Rune is pre-release. Pin a
+  rev of `dev`; `dev` is never rewritten" (`README.md:59-60`). Any rev can carry API changes.
+  `CHANGELOG.md` lists behaviour-affecting changes per rev, but no semver.
+- Activity: 100+ commits in the last week, 14 contributors, repo created 2026-10-22, 9.4k stars.
+  The history is short, so API stability is low. External PRs are not accepted
+  (`README.md:105-108`).
+- Docs: long crate README (`crates/rune/README.md`, 367 lines), `ARCHITECTURE.md`, an examples
+  index with 40 examples (`examples/README.md`), a hosted component gallery
+  (<https://anoma.ly/rune/components/> per `README.md`: unverified, not fetched). The documentation
+  is dense and written partly for coding agents ("Use it with your agent", `README.md:49-54`).
+- Vendored patches of winit, wgpu-hal, naga, parley and accesskit (`vendor/*.patch`) mean the
+  build is tied to Rune's patched forks, not the crates.io releases.
+- Dependency count and build time: unverified (not built; the repo's patch set means a large tree
+  with wgpu, winit, parley, ICU4X, accesskit, objc2).
+
+## Notes for the bench app
+
+### Cargo setup
+
+- Pin rev `7b09698beec3f15107d7970187dd22cbfc801b01` and add all 9 `[patch.crates-io]` lines (see
+  Version/commit). Keep `rune` default features at first. Do not add `tooling`.
+- Add `rusqlite = { version = "=<pinned>", features = ["bundled"] }` per AGENTS.md.
+- Copy the shared release profile from AGENTS.md. Note: the `vendor/rune` workspace has its own
+  profiles, which do not apply to the app crate.
+- `rustup` caveat: running `rustc`/`cargo` inside `vendor/rune` triggers `rust-toolchain.toml` and
+  auto-installs 1.99.1 (this happened during this research, see the final notes). Run the bench
+  app from `apps/rune-bench` with the shared `rust-toolchain.toml` of the benchmark repo.
+
+### App skeleton (state, view, run)
+
+- State is a plain struct `S`; `view` is a `fn(&S, &mut Cx<S>) -> El` pointer
+  (`vendor/rune/examples/hello/src/main.rs`). Builder: `col()`, `row()`, `el()`, `text()`,
+  `.on_press(|s: &mut S| ..)`, `.key("..")`, `.scroll(ScrollSpec{..})`, `.grow(1.0)`.
+- Entry: `rune::App::new(AppSpec::new("Title", (1024.0, 768.0), init, view))` then builder methods
+  then `.run()` (`app/run.rs:49`). `AppSpec` fields `setup`, `poll`, `min_size`
+  (`crates/rune/src/tooling.rs:17-51`). `App::handle()` returns an `AppHandle<S>` before `run`
+  (used in `examples/launch-floor/src/main.rs:~245`, `examples/background/src/main.rs:286`).
+- Use plain `el().key("btn").on_press(..)` for buttons to avoid pulling `rune-kit`
+  (themed components crate, `crates/rune-kit`). `rune-kit` is optional.
+- Search box: `text_input(&s.query, TextStyle::new(14.0, 400.0)).on_edit(|s: &mut S| &mut s.query)
+  .on_input_change(|s: &mut S, tx| ..)` (`el/input.rs:297,521`; `el/text/selection.rs:395`;
+  example in `rune-core/src/latest.rs:81-91`). `TextEdit` is exported from `rune`.
+- CLI flags: read with `rune::extra_args()` (`tooling.rs:194`). It returns every argument Rune did
+  not recognise. Rune's own flags are only parsed in debug builds or with `tooling`. In debug
+  builds a malformed Rune flag errors, so use release builds for all measurements anyway.
+
+### 10,000-row virtual list
+
+- `El::virtual_rows(count, estimated_row_height, key: Fn(&S,usize)->Cow<str>, build: Fn(&S,usize)->El)`
+  (`crates/rune/src/el/virtual_rows.rs:99-110`). Requirements: the element must also have
+  `.growth(GrowthSpec::default())`, sit inside a `.scroll(ScrollSpec { stick_bottom: false })`
+  viewport, and hold no other children (`virtual_rows.rs:63-65`). Doc example at
+  `virtual_rows.rs:87-97`:
+
+```rust
+col().scroll(ScrollSpec { stick_bottom: false }).grow(1.0).child(
+    col().key("rows").growth(GrowthSpec::default()).virtual_rows(
+        s.rows.len(), 28.0,
+        |s: &State, i| s.rows[i].key.as_str().into(),   // stable key per row
+        |s: &State, i| row().h(28.0).child(text(s.rows[i].label.clone())),
+    ),
+)
+```
+
+- Only the viewport plus up to two viewports of overscan are built (`virtual_rows.rs:48-52`).
+  For a list that changes with `count` (load, filter), use `.virtual_rows_version(v)` and
+  `.virtual_rows_append_only()` when rows only append (`virtual_rows.rs:223-228`). Bump the
+  version on every new result set, otherwise unchanged-`count` replacements may reuse stale rows
+  (semantics of `virtual_rows_version` not fully read: verify when implementing).
+- Bound parents: in a flex column put `.h_full()` and `.min_h(0.0)` on every ancestor above the
+  scroll viewport, or the scroll area collapses to 0 pt (`crates/rune/README.md:122-125`).
+- Row handlers must use the row key/id, never the index `i` (`virtual_rows.rs:74-77`).
+- Scroll automation for the `scroll` scenario: `Tx::scroll_key_to`, `Tx::scroll_center`,
+  `Tx::scroll_into_view` (named in `virtual_rows.rs:59-63`; exact signatures not read), or
+  `El::on_scroll_offset` / `ScrollPos` (`examples/frosted-bar`). Per-frame driving is possible
+  from `AppSpec::poll` (called every frame with seconds since start; `tooling.rs:37-46`),
+  returning `true` when state changed.
+
+### Background work and pushing results to UI (SQLite)
+
+Pattern to record: **framework worker pool + wake/queue into UI thread; no async runtime**.
+
+1. One-off or streaming work: `rune::task::spawn(name, work)` runs `work` on a shared task thread
+   (`vendor/rune/crates/rune-core/src/task.rs:152`). Long-lived service over a channel:
+   `rune::task::serve(name, rx, each)` (`task.rs:185`).
+2. Push results: `AppHandle::update(|s: &mut S, tx| ..)` is callable from any thread; the closure
+   runs on the UI thread in call order and the next frame commits it
+   (`app/handle.rs:147`). `update_if(..) -> bool` skips the redraw when nothing changed
+   (`handle.rs:159`). For the 100,000-row load, send chunks (for example 5,000 rows per
+   `update`) to get "first rows visible" early. Do not push one 100,000-row `Vec` per frame, and
+   do not clone it into the view; keep rows in `S` and let `virtual_rows` index them.
+3. Latest-wins search: `rune::Latest<Vec<Row>>` with `.debounce(Duration)`,
+   `.request(query, |q| db_query(q))`, `.take()` from `poll`
+   (`rune-core/src/latest.rs:105,292,302,310,412`; usage example `latest.rs:66-119`). It runs on
+   a pool of at most 4 threads shared by every `Latest` in the process (`latest.rs:12-20`).
+   Wire up in `AppSpec::setup: Some(|s, waker| s.results.set_waker(waker))` and `poll`.
+   For the type-to-filter metric set the debounce to zero (or very small) so "keystroke to list
+   update" is not inflated by the default debounce; note the choice in results.
+4. SQLite connection: `rusqlite::Connection` is `Send` but not `Sync`. Open a separate connection
+   inside each worker closure (path from `--db=`), or own one on a `task::serve` thread fed by an
+   `mpsc` channel (cleanest for load/search/insert ordering).
+5. Tell Rune the frame loop does not need to spin: `poll` must return `true` only when visible
+   state changed (`crates/rune/README.md:264-267`). Use `tx.instant()` for state that lands as
+   data, so it is not animated (`README.md:138-140,262`).
+6. SQLite responsiveness metric: use `App::on_frame_presented`/`on_frame_encoded` to collect frame
+   times (see below) while the worker runs; the render loop is single threaded and the DB work is
+   off-thread, so any stall will come from state commits of large `Vec`s.
+
+### First frame detection (`FIRST_FRAME_MS`)
+
+- Documented first-frame hook: `App::on_ready(|&WindowHandle| ..)`, "First-frame readiness, once
+  per native creation" (`app/hooks.rs:456`). README: tray, network, secondary windows belong in
+  `on_ready` which "runs after frame 1" (`crates/rune/README.md:261-263`).
+- Time since process start (includes dyld/loader): `rune::process_age()`
+  (`crates/rune/src/tooling/perf_warn/launch.rs:114`; macOS via `proc_pidinfo`). Recipe, as in
+  `examples/launch-floor/src/main.rs:211-214,245`:
+
+```rust
+fn main() {
+    let age = rune::process_age().unwrap_or_default();
+    let t0 = rune::time::now();
+    let app = rune::App::new(spec);
+    let handle = app.handle();
+    app.on_ready(move |_| {
+        let ms = (age + t0.elapsed()).as_secs_f64() * 1000.0;
+        println!("FIRST_FRAME_MS={ms:.1}");
+        if exit_after_first_frame { handle.quit(); }
+    }).run();
+}
+```
+
+  Print from `on_ready` and flush stdout. Quit via `AppHandle::quit()` (`handle.rs:90`) or
+  `Tx::quit()`. Note that launch-floor delays its own report by 300 ms after `on_ready`
+  (`examples/launch-floor/src/main.rs:~249-255`, `LAUNCH_FLOOR_SETTLE_MS`) to let a GPU hand-over
+  settle. For the benchmark, report immediately in `on_ready`.
+
+- Caveats: `on_ready` for a window that is not on screen (covered, occluded, hidden, other Space)
+  runs "at its first frame skipped for that, or a second after it opens with no frame at all"
+  (`hooks.rs:451-455`). `mac-app.md` also warns that an occluded first frame can prevent
+  readiness (`scripts/mac-app.md:6-8`). Launch the bench in the foreground.
+- Stricter "pixels on screen" signal: `App::on_frame_presented` gives the real present timestamp
+  on macOS Metal (`MTLDrawable::addPresentedHandler`, `app/observability.rs:36-44`); the first
+  `FramePresented` has `presented_at()` as `rune::time::Instant`. `rune::marks::marks()` records
+  `frame.first.begin/done/gpu_done`, `gpu.*`, `renderer.*`, `text.fonts`, `loop.*` marks
+  (names from `grep marks::mark(` in `crates/`; `launch-floor` prints them). `marks` is exported
+  as `rune::marks` (`lib.rs:481`).
+- Rune's own `scripts/bench-startup.py` uses `--first-pixels` (headless, needs `tooling`). Not
+  usable for the real-window measure; use the above for the real window.
+
+### Frame time metrics
+
+- `App::on_frame_encoded(|&FrameEncoded|)` runs after every frame with outcome
+  `Drawn | Unchanged | Skipped`, a per-window `seq()`, `at()` and `presents_at()`
+  (`app/observability.rs:20`; types in `crates/rune/src/frame/encoded.rs`).
+  `App::on_frame_presented(|&FramePresented|)` follows in order (`observability.rs:54`) and
+  reports `presented_at()`; on platforms with no scanout clock it is never called. Frame time
+  p50/p95/p99 can be computed from consecutive `presented_at()` deltas on macOS, or from
+  `at()` deltas elsewhere. Rune only draws on change, so idle windows produce no frames, and
+  frame-time stats are only meaningful while the scroll is being driven.
+- Per-frame CPU stage timing: `App::on_frame_stage` (`observability.rs:~83`) and the
+  `frame-profile` feature (`crates/rune/Cargo.toml:~35`), headless benchmark instrumentation,
+  `tooling` required: do not enable for size measurements.
+- Dropped frames: compare `presented_at()` against `FrameEncoded::presents_at()` (target);
+  example in the rustdoc at `crates/rune/src/frame/presented.rs:40-60`.
+
+### Multi-window recipe
+
+```rust
+fn child_view(s: &State, _: &mut Cx<State>) -> El { /* reads s.shared_counter etc. */ }
+
+// in the "Open child" handler:
+.on_press(|s: &mut State| s.want_child = true)  // or use a Tx handler:
+.on_press_tx(|s: &mut State, tx| {
+    let n = s.children_open; if n >= 5 { return; }
+    let w = SharedWindowSpec::new(format!("child-{n}"), "Child", (400.0, 300.0), child_view)
+        .min_size((0.0, 0.0));
+    s.child_handles.push(tx.open_shared_window(w));
+    s.children_open += 1;
+})
+```
+
+  (`on_press_tx` at `crates/rune/README.md:98-100`; `Tx::open_shared_window`
+  `el/tx/window.rs:57`.) The recipe is untested sketch code; verify types when implementing.
+  Track open/closed keys (for example in `SharedWindowSpec::on_close`) so a closed key can be
+  reopened and the 5-window cap works. A "modal"/"always on top of parent" child cannot be done
+  with `transient_for` on macOS. The only portable partial is `WindowOptions { always_on_top: true,
+  .. }` (always on top of everything, not just the parent; `options.rs:20`). Record this as a gap
+  per AGENTS.md rule 6; do not fake modality.
+
+- Multi-window overhead metric: each Rune window has its own surface, retained tree and
+  accessibility tree (`shared.rs:6-8`). Open-time can be captured with the child's
+  `SharedWindowSpec::on_ready` (`shared.rs:63`).
+
+### Tray recipe
+
+- Create the `Tray` in `App::on_ready` (or before `run` as in `examples/background`), keep it alive
+  in a `Mutex<Option<Tray>>`/`Arc` captured by the callback
+  (`examples/background/src/main.rs:281-335`). Items: `TrayItem::action("show","Show")`, `"hide"`,
+  `"child"`, `"quit"`. Callback maps ids to `AppHandle::show()`, `hide()`, `open_shared_window(..)`,
+  `quit()`. Use `App::keep_running()` if hide must not end the process. If `Tray::new` returns
+  `Err`, log and continue without a tray (`examples/background/src/main.rs:333`).
+- The tray icon must be built from raw RGBA bytes (`TrayIcon::rgba`), so embed a small RGBA
+  array or decode a PNG yourself (the `png` feature is on by default; decoding API not read:
+  unverified).
+
+### Known pitfalls
+
+1. Not on crates.io. The `rune` name there is a different project. The pinned git rev plus the
+   9 `[patch.crates-io]` lines is mandatory, and must be repeated in the app's own `Cargo.toml`.
+2. Dependencies pull Rune's patched forks of winit, wgpu-hal, naga, parley, accesskit via git.
+   First build needs network and a full git checkout of the Rune repo.
+3. Debug builds auto-include Rune's headless CLI flags and parse process arguments. Always
+   benchmark release without `tooling`/`frame-profile`/`keys-overlay` features.
+4. `view`, `poll`, `setup` are `fn` pointers (not closures). Closures are accepted on
+   element handlers (`on_press(|s: &mut S| ..)`) but must not capture borrowed data. Pass shared
+   handles (`AppHandle`, `Arc<..>`) through `S`.
+5. Default minimum window size 420x400 clamps the 400x300 child unless `min_size` is set.
+6. Parent/child, modal, close-with-parent exist only on Linux (`transient_for`); macOS/Windows are
+   `Unsupported`.
+7. Rune draws only when state changes (`poll` must return `true` only on change). A looping
+   `poll` that always returns `true` would distort idle CPU and memory. The benchmark idle metrics
+   depend on this.
+8. `on_ready` does not fire promptly for an occluded or hidden window (see above).
+9. Rustup side effect: `vendor/rune/rust-toolchain.toml` pins 1.99.1; `rustc -V` inside
+   `vendor/rune` installs that toolchain through rustup auto-install. Avoid running cargo/rustc
+   with `vendor/rune` as the working directory.
+10. `README` mentions `App::tray`, which does not exist in the source at this rev. Prefer
+    `rune::Tray`.
+
+## Bench app implementation
+
+`apps/rune-bench` (binary `rune-bench`), built and run on macOS arm64 with the repo toolchain
+(`rustc 1.100.1` stable). The pin from the research works unchanged: `rune` at
+`7b09698beec3f15107d7970187dd22cbfc801b01` plus the nine `[patch.crates-io]` lines. The app builds
+with the stable toolchain; Rune's own `rust-toolchain.toml` (1.99.1) was never used, and nothing
+was run inside `vendor/rune`. Every other dependency is pinned `"=x.y.z"`: `rusqlite 0.43.0`
+(`bundled`), `ureq 3.5.2`, `cargo-packager-updater 0.2.3`, `semver`, `serde`, `serde_json`, `libc`,
+and on macOS `objc2 0.6.5` / `objc2-app-kit 0.3.2` (only to read `NSWindow.windowNumber`).
+
+Layout: `main.rs` (CLI, hooks, tray, global hotkey), `app.rs` (state, actions, views, menus),
+`bench.rs` (frame recorder, scenarios, screenshot states), `db.rs`, `http.rs`, `update.rs`,
+`keymap.rs`, `tests.rs`. About 3,300 lines including 340 lines of tests.
+
+### Metric definitions
+
+- `FIRST_FRAME_MS`: milliseconds from the **process start time** to the
+  **presentation timestamp of the first frame**. Start time is `rune::process_age()`
+  (`proc_pidinfo`, so dyld and loader time count) taken at `main` entry, plus a monotonic clock from
+  `main` to `FramePresented::presented_at()` (`MTLDrawable::addPresentedHandler`). If the platform
+  reports no presentation time, the app falls back to `App::on_ready` after 1 s. The fallback never
+  fired on macOS.
+- Frame time: interval between consecutive `presented_at()` timestamps of the main window inside a
+  recorded window. Dropped frame: interval greater than 2 x the refresh interval (refresh from
+  `FrameEncoded::refresh_hz()`, 59.99 Hz on the test display, so 33.3 ms). Percentiles are nearest
+  rank. JSON field names match the other apps' `frame_ms_p50`, `frame_ms_p95`, `frame_ms_p99`,
+  `frame_ms_max`, `dropped_frames`, `dropped_threshold_ms`, `frames`.
+- Rune draws only when something changed, so a scenario that wants a frame stream (everything except
+  `idle`) keeps drawing with `Tx::wake_after(Duration::ZERO)` in `poll` and a visible "frame tick"
+  counter. `idle` requests nothing. The idle run still records 3 to 4 frames in its first 3 s (the
+  window settling after the first frame), then none.
+- "First rows visible": the time from the action to the presentation timestamp of the first frame
+  encoded after the rows landed in state (`FrameEncoded::seq` matched to `FramePresented::seq`).
+  Keystroke-to-update for `db-search` is measured from `Tx::send_key` to that same point and goes
+  through the real text field.
+- Scenario output is one JSON line with `scenario`, `key: "rune"`, the frame fields, `rss_bytes`
+  (`ps -o rss=`), and scenario fields (`first_rows_ms`, `total_ms`, `db_read_ms`, `write_ms`,
+  `key_to_update_ms_each`, `fetch_ms`, `check_ms`, `open_ms_each`, ...). A failure prints
+  `{"scenario":..,"error":..}` and exits 1. `PID=<pid>` is printed first, then `WINDOW_ID=<n>
+  NAME=<key>` for each window that becomes ready, then `FIRST_FRAME_MS=<n>`.
+
+Sample single runs (not benchmark results; one run each on an M-series laptop while other builds
+were running, so only the shape matters): `db-load` 100,000 rows, first rows 33 ms, DB read 50 ms;
+`db-write` 10,000 rows 13 ms; `db-search` typing `alpha-00` 57 ms per key; `http-slow` 123 frames
+over 2.09 s with p99 33 ms; `update-check` manifest 115 ms, payload download and verify 115 ms.
+
+### Screenshot states and window ids
+
+`WINDOW_ID=<NSWindow.windowNumber> NAME=<main|child-N|fonts|settings>` prints when each window is
+ready (`WindowHandle::with_raw_handle` gives the `NSView`; the number was checked against
+`CGWindowListCopyWindowInfo`). `--state=<main|main-native|children|fonts|menu-app|menu-file|tray|
+context>` with `--theme=light|dark` sets the state up and prints `STATE_READY`. Native menus and the
+tray menu cannot be opened from app code, so `menu-app`, `menu-file` and `tray` only leave the main
+window ready for a scripted click (System Events `click` on the menu item works, as used for the
+menu checks). `context` opens the row popup after `STATE_READY` because the native menu tracks
+until dismissed. `--dev-open-windows` (a debugging aid) opens a child and Fonts after the first
+frame.
+
+### Background work pattern
+
+Framework worker pool plus wake into the UI thread, no async runtime.
+
+- Load, insert, HTTP, update: `rune::task::spawn(name, work)` on Rune's shared task threads. Results
+  go back with `AppHandle::update(|s, tx| ..)` (callable from any thread, runs on the UI thread, the
+  next frame commits it). The handle lives in the state; `AppSpec::init` is a `fn() -> S`, so the
+  app builds its state with `App::init(closure)` to capture the handle.
+- Load streams 200 rows, then chunks of 5,000, so the first rows show early. The list uses
+  `virtual_rows_append_only` while it grows.
+- Search: `rune::Latest<Answer>` with the default zero debounce, `request` per keystroke, `take()`
+  in `poll`. Latest-wins and the 4-thread pool work as documented.
+- HTTP uses `ureq` blocking calls. "Fetch 100" spawns 8 `task::spawn` workers sharing an atomic
+  counter. Cancel: a shared `AtomicBool` set from the main window's `on_close`; workers check it
+  between requests (an in-flight request is not aborted, ureq has a 30 s global timeout).
+- Gap: `AppHandle::update` is not drained by `App::headless_runtime`, so tests cannot await it. The
+  search path (`Latest` + `poll`) is testable; load and insert are tested at the `db` level.
+
+### What the research got wrong or missed
+
+- `AppSpec::fonts` replaces Inter only when given; the default `embedded-fonts` feature keeps about
+  1.25 MB of Inter in the binary either way. The bench passes Allo and Obel Mono and keeps the
+  default features, so the binary carries both.
+- Rune parses no process flags in release builds, but debug builds do. The app calls
+  `App::args(empty)` so its own `--db=`, `--scenario=` flags never reach Rune's parser; without it
+  `cargo build` + `target/debug/rune-bench --exit-after-first-frame` would depend on Rune's flag
+  set. Debug builds also print lint warnings to stderr (accessibility names, slow first frame).
+- `Chrome::DEFAULT` has `full_size_content: true`: a plain window draws its content under the
+  traffic lights. Windows that want a normal titlebar must set `Chrome { full_size_content: false,
+  .. }` (done for `--native-titlebar`, Fonts, Settings). Found only by looking at a screenshot.
+- `Tx::scroll_key_to` exists (research listed it as "exact signature not read"), but the bench uses
+  `Tx::scroll_to_y("list", y)` for the scroll scenario and `Tx::scroll_into_view("r<i>")` for the
+  selection.
+- Child "closes with parent": `App::on_close` for the main window closes child handles and cancels
+  requests; closing the main window ends the app, which drops children anyway. The headless runtime
+  has no request to close the primary window, so the test calls the hook directly.
+- Modal and always-on-top-of-parent children stay impossible on macOS and Windows
+  (`TransientOutcome::Unsupported`); the bench does not fake them.
+- Default `min_size` 420x400 is a field of `AppSpec`; the children set
+  `WindowOptions { min_size: Some((200, 150)), .. }` so 400x300 is not clamped (verified: the
+  windows are 400x300).
+- Rune's `README` mentions `App::tray`; it does not exist. The tray uses `rune::Tray`.
+
+### Fonts
+
+- Allo static weights are CFF `.otf`; they load and render (Regular, Medium, Bold visibly distinct
+  in the Fonts window, screenshot checked). No fallback to `AlloVariable.ttf` was needed. Obel Mono
+  static `.ttf` loads too.
+- Medium faces are named "Allo Medium" in name ID 1 with family "Allo" in ID 16/17; Rune's alias
+  table (`rune-text/src/fonts/aliases.rs`) registers them under the typographic family, so
+  `TextStyle::new(size, 500.0).family(Family::Named("Allo"))` finds them.
+- `AppSpec::families = ("Allo", "Obel Mono")` sets the `Sans` and `Mono` slots; the list id column
+  and search box use `Family::Mono`. System fonts by name (`Family::Named("Helvetica Neue")`,
+  `Family::Named("Menlo")`) load lazily on first use.
+- `--no-embedded-fonts` passes `fonts: &[]` and families `("Helvetica Neue", "Menlo")`.
+- Binary size: the six font files are 1.58 MB of the 32.9 MB binary. Startup cost of the embedded
+  fonts: see "Embedded font startup cost" below.
+
+## Testing
+
+Verdict: **yes, a real headless harness**. 14 tests in `apps/rune-bench/src/tests.rs` (339 lines
+including helpers, about 11% of the 3,277 lines of app code) pass with `cargo test --release`; none
+are ignored.
+
+What Rune offers (all used):
+
+- `App::headless_runtime(size, Env)` builds a `Runtime<S>` for the real app (init, `setup`, `poll`,
+  `on_key`, startup shared windows) with no window, GPU or display
+  (`vendor/rune/crates/rune/src/playground/testing.rs:15`). The tests run on a headless machine
+  path; only the text system is real.
+- Simulated input on `Runtime`: `pointer_down/up(x, y)`, `key(KeyEvent)`, `wheel(x, y, dy)`
+  (`runtime/input/api.rs:74,80,164,312`), `find(key)` for an element's centre, `presented(key)` for
+  its rect (`runtime/api/elements.rs`). `frame(dt)` advances a virtual clock and runs `poll`.
+- Windows: `shared_window_keys()`, `with_window(key, f)` (drives a child as a `&mut Runtime`),
+  `request_close_window(key)` (`runtime/shared_state/headless.rs:230,253,271`).
+- Async: nothing to await by hand. `rune::Latest` lands through `poll`, so a loop of `frame` plus a
+  short sleep waits for it. The search test does that with a 5 s limit.
+- `Tx` is `Default`, so a hook such as `App::on_close` can be called directly.
+- Not used: `Runtime::accessibility_json` / `accessibility_action` (a11y tree for end-to-end tools,
+  `README.md:245`), headless `--snap`/`--tree`/`--script` (need the `tooling` feature, +3.5 MB),
+  `capture_subtree_pixels` (snapshots).
+
+Cases (the shared list): filter by query (`db::search` and `Latest` landing), insert adds 10,000
+rows in one transaction, click "Open child" (cap of 5, child reads shared state), closing main
+closes children, typing in the search box with the async answer awaited, scrolling to row 9,999
+renders `r9999` (and unmounts `r0`), list keys, Enter opens a row, chord toggles dark mode, Escape
+closes a child, the search box keeps its editing keys, keymap file parsing and override, menu
+construction.
+
+Impossible or awkward:
+
+- `AppHandle::update` is never drained in a headless runtime (the event loop owns the queue), so
+  load, insert, HTTP and update flows cannot be tested through the UI. They are tested at the `db`
+  level.
+- The headless runtime has no request to close the primary window. "Closing main closes children"
+  calls `App::on_close`'s function with `&mut Tx::default()`.
+- Native menus, tray, global hotkey and real windows are not in the headless path. They were checked
+  by hand (see their sections).
+- Typing needs a click on the field first (`find("search")`, `pointer_down/up`) so it has focus.
+
+Time: test build after a one-line change 47 s (thin LTO profile, release), clean test build about
+1 min 8 s with deps already built; the test run itself 0.05 s.
+
+## HTTP fetch
+
+Verdict: **no built-in HTTP client**. A grep of `vendor/rune/crates` finds no
+`ureq`/`reqwest`/client module, and `rune`'s features have no networking
+(`crates/rune/Cargo.toml:9-75`). Rune only gives the executor (`rune::task::spawn`, `task::serve`,
+`Latest`) and the UI wake (`AppHandle::update`). The bench uses `ureq 3.5.2` (default rustls) with a
+fixed pool of 8 `task::spawn` workers, so there is nothing to compare between "Rune's client" and
+ureq.
+
+- Integration: blocking calls on task threads, results pushed with `AppHandle::update`. No async
+  runtime, no futures. Easy and fast to write; blocking calls tie up a task thread each.
+- Progress: "Fetch 100" updates the state after every request (100 `update` calls), the view shows
+  `Fetching n/100`.
+- Cancellation: not built in. The bench shares an `AtomicBool` set from the main window's
+  `App::on_close` and checks it between requests. A request in flight finishes (30 s timeout).
+  `Latest` cancels superseded work and drops its answers, but it does not abort a running closure.
+- Sample runs against the local fixture server: `http-load` fetch 8 ms, first rows on screen 66 ms;
+  `http-concurrent` 100 requests on 8 workers 30 ms; `http-slow` (2 s delay) kept 123 frames at
+  p99 33 ms, so the UI did not freeze.
+
+## Application update
+
+Verdict: **no updater**. Rune has no manifest, signature check or installer. What exists is
+`Tx::relaunch` (quit then start again with the same arguments) and `rune::RELAUNCH_DROPS` /
+`rune::without_relaunch_drops` so an external updater can restart the app with Rune's own flag list
+(`vendor/rune/CHANGELOG.md:2623`). The bench uses `cargo-packager-updater 0.2.3`, as AGENTS.md says
+for apps without their own.
+
+- Manifest: JSON with `version`, `notes`, `pub_date`, `platforms.<os>-<arch>.{url,signature,format}`
+  (the updater's static format; key `macos-aarch64` here). Fixtures from
+  `scripts/update-fixtures.sh` (`latest.json`, `current.json`, `tampered.json`, random minisign key
+  per run).
+- The check (`check_update`) fetches and parses the manifest and compares semver. It does not verify
+  anything cryptographic: minisign verification of the payload happens in `Update::download`
+  (`cargo-packager-updater-0.2.3/src/lib.rs:1187`). So "Check for updates" reports `up to date` /
+  `update available: vX` after the manifest check; the `update-check` scenario additionally
+  downloads the tiny fixture payload and verifies it (`payload_verify_ms`, `payload_signature_ok`).
+  The tampered manifest is rejected (`payload_signature_ok: false`).
+- "Install update" (shown once an update is found) runs download, verify, install and
+  `tx.relaunch()`. It is wired but was not run: `Update::install` swaps the running `.app`, which
+  needs a signed bundle (packaging stage).
+- Cost: **+1,501,872 bytes** (32,935,392 with the updater, 31,433,520 without, both stripped) and
+  **+82 crates** (397 vs 315 in `cargo tree --prefix none -e normal | sort -u | wc -l`). It is a
+  Cargo feature (`updater`, default on); `--no-default-features` builds without it.
+- Time: manifest check about 115 ms, mostly reqwest and native root certificate setup (the local
+  server answers in a few ms).
+- Not covered: download progress UI (the crate has `download_extended` with a chunk callback; not
+  wired), channels, rollback.
+
+## Window customization
+
+Rune covers most of this with built-in options. Evidence is in `crates/rune/src` of the pinned rev.
+
+| Item                                                                            | macOS                                                                                                                                                      | Windows                                                                                                                                          | Linux                                                                                                      |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Custom titlebar (`App::titlebar(Titlebar::new(h))`, `window/titlebar.rs:22-77`) | built in; full-size content view, traffic lights kept and centred in the band (`.traffic_lights(x, y)` repositions), `Cx::chrome_insets()` gives the inset | built in; Rune draws caption buttons, keeps Aero Snap, resize edges                                                                              | Wayland without server-side frames (GNOME): Rune draws buttons; X11/KDE/Sway: native frame stays, insets 0 |
+| Drag region, double-click zoom                                                  | `.window_drag()` (`el/layout/pointer.rs:19`), double press follows the system titlebar setting                                                             | same, maximizes                                                                                                                                  | same on Wayland GNOME                                                                                      |
+| Frameless child with custom buttons                                             | `Titlebar::new(h).controls(false)` + own buttons (`tx.close_window()`, `tx.minimize()`)                                                                    | same                                                                                                                                             | same                                                                                                       |
+| Transparency                                                                    | `WindowOptions { transparent: true }` (`window/spec/options.rs:19`)                                                                                        | same                                                                                                                                             | same                                                                                                       |
+| Blur / vibrancy                                                                 | `El::system_material(SystemMaterial::Popover/Sidebar/Glass)` (`el/backdrop.rs:93`, `system_material/macos.rs`, NSVisualEffectView / NSGlassEffectView)     | `WindowBackdrop::Mica/MicaAlt/Acrylic` (`window/backdrop.rs:105`); element materials behind the off-by-default `windows-system-material` feature | Wayland only (`WindowBackdrop::Blur`, needs compositor support); X11 none                                  |
+| Rounded corners                                                                 | native window corners; content radius via `El::radius`                                                                                                     | native on Windows 11                                                                                                                             | none for Rune's Wayland frame (square, no shadow)                                                          |
+| Window shadow                                                                   | native                                                                                                                                                     | native                                                                                                                                           | none on Wayland GNOME                                                                                      |
+| Min/max size, always on top, resizable                                          | `WindowOptions` fields                                                                                                                                     | same                                                                                                                                             | same                                                                                                       |
+| Full screen                                                                     | `Tx::toggle_full_screen` / `set_full_screen`                                                                                                               | same                                                                                                                                             | same                                                                                                       |
+| Light/dark                                                                      | `ColorScheme::{System, Light, Dark}` (`App::color_scheme`, `Tx::set_color_scheme`), `Cx::system_dark()`                                                    | same                                                                                                                                             | `_GTK_THEME_VARIANT` on X11, CSD on Wayland                                                                |
+| Custom cursors                                                                  | named cursors via `El::cursor(Cursor)`; image cursors unverified                                                                                           | same                                                                                                                                             | same                                                                                                       |
+
+What the bench does and what I observed on macOS 26 (arm64):
+
+- Main window: `App::titlebar(Titlebar::new(40.0))`; the 40 px bar holds the app name and the search
+  box, marked `.window_drag()`, with a leading padding of `chrome_insets().leading` (traffic lights
+  stay native and centred). `--native-titlebar` switches to
+  `Chrome { full_size_content: false, .. }` and no `Titlebar`. Screenshots checked both ways.
+  Double-click-to-zoom is Rune's documented behavior; not clicked by hand.
+- Children: 400x300, `transparent: true`, `Titlebar::new(34.0).controls(false)`, round close and
+  minimize buttons, root element `radius(12)` with `system_material(Popover)` over a translucent
+  fill. On macOS the material replaces the fill; in the screenshot it reads as a flat light grey
+  panel. Whether a blur of content behind the window shows was not verified (nothing was behind it).
+- Why not `borderless: true` for the children: `Tx::minimize` does nothing for a borderless window
+  on macOS (`el/tx/window.rs:95-99`), so the custom minimize button would be dead.
+- The view follows the system appearance and a forced scheme. The View menu toggle was verified live
+  (screenshot dark after the toggle, checkmark set). A change of the macOS system appearance while
+  the app runs was not verified here.
+- Needs platform code: nothing so far. `WindowHandle::with_raw_handle` gives the `NSView` for
+  anything else (used for `WINDOW_ID`).
+- Impossible or unverified: parent/child, modal and always-on-top-of-parent (see Multi-window);
+  Windows and Linux paths are source-only.
+
+## Application menu
+
+Verdict: **built in on macOS and Windows, unsupported on Linux**
+(`native_menu/mod.rs:1-14`). No external crate (`muda`) was needed.
+
+- API: `App::menu_item(MenuItem)` at startup, `AppHandle::set_menu(items)` to replace all custom
+  items at runtime (enabled, checked, titles, submenu contents), `MenuItem::{new, with_action,
+  submenu, separator, about, id, menu, after, key_equivalent, enabled, checked, alternate}`.
+  Actions are `fn(&mut S, &mut Tx)` or closures; they run on the UI thread with a `Tx`.
+- macOS: Rune builds the default menu bar (`native_menu/default_macos.rs`): app-name menu with
+  About, Services (`setServicesMenu`), Hide, Hide Others, Show All, Quit; Edit with Undo, Redo, Cut,
+  Copy, Paste, Select All, and the items the system adds (Start Dictation, Emoji & Symbols,
+  AutoFill); Window (`setWindowsMenu`, window list, Zoom, Bring All to Front); Help. Custom items go
+  into those menus by name (`.menu("File")`, `.after("selectAll:")`). Read back with System Events
+  from the running app:
+  - `rune-bench`: About, Check for Updates..., Settings..., Services, Hide, Hide Others, Show All,
+    Quit
+  - File: Open child, Load from DB, Fetch from HTTP, Insert 10k, Recent, Close Window
+  - Edit: Undo, Redo, Cut, Copy, Paste, Select All, Find, Start Dictation, Emoji & Symbols, AutoFill
+  - View: Toggle Dark Mode, Show Fonts Window, Zoom In, Zoom Out, Actual Size, Enter Full Screen
+  - Window: Minimize, Zoom, Fill, Center, Move & Resize, Close, Bring All to Front, window list
+  - Help: Documentation
+- Checked by hand: clicking File > Open child through System Events opens a child; View > Toggle
+  Dark Mode sets the checkmark and flips the UI; `--keymap` override shows in the menu (`Open child`
+  shows Shift+Cmd+J). The macOS system adds Enter Full Screen to View itself (a second custom item
+  would duplicate it, so the app adds its own only off macOS). "Close Window" in File duplicates the
+  system "Close" in Window (both Cmd+W). The Help menu has no search field in the item list (not
+  confirmed whether macOS adds it in a bundled app).
+- Dynamic state: the app rebuilds the menu with `set_menu` from `poll` whenever a signature of
+  (dark mode, write running, recent list) changes. "Insert 10k" is disabled while a write runs; the
+  dark-mode item is checked; Recent shows the last 3 actions (as disabled informational items).
+- Windows: each standard window gets its own Win32 menu bar, but **custom-titlebar windows keep the
+  menu bar unattached** (`native_menu/mod.rs:5-9`). With the required custom titlebar there is no
+  native menu bar on Windows, and Rune has no drawn menu bar. Not built, source only.
+- Linux: `MenuError::Unsupported`; no menu bar at all. A custom-drawn menu would be app code.
+- One app-wide menu on macOS ("one App owns the process-wide menu bar"); per-window menus on
+  Windows.
+- Context menu: `El::on_secondary_press` + `Tx::popup_menu(PopupMenu, anchor, on_pick)` (native
+  NSMenu / Win32). Row menu: Copy Name, Copy as JSON, Delete Row. Implemented and wired to
+  `--state=context`; the popup was not captured visually.
+- Settings opens a small Settings window (there is no preferences UI to show otherwise). About uses
+  the system About panel.
+
+## Keyboard shortcuts
+
+Mostly built in. Key routing is documented as a 13-step order (`crates/rune/README.md:171-203`):
+OS keys go to global shortcuts and native menu key equivalents first, then `on_key_capture`, key
+layers, `on_key_preview`, focused handlers, the focused text editor, then `AppSpec::on_key`.
+
+| Requirement                  | How                                                                                                                                                              | Built in or by hand                             |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Scopes: app, window, element | `AppSpec::on_key` / `SharedWindowSpec::on_key`, `El::on_key`, `key_layer`                                                                                        | built in                                        |
+| Menu accelerators            | `MenuItem::key_equivalent(Shortcut)`                                                                                                                             | built in                                        |
+| Chords as data               | `Keybind` / `Chord` (`input/chord.rs`): `"mod+shift+t"`, alternatives, per platform labels                                                                       | built in, single step only                      |
+| Sequences (Cmd+K then Cmd+T) | pending flag with a 2 s timeout in `on_key` (`State::handle_chord`)                                                                                              | by hand (no multi-step type)                    |
+| Text field wins              | the focused editor handles its keys before `AppSpec::on_key`; test `search_box_keeps_editing_keys`                                                               | built in                                        |
+| Rebinding from a file        | `--keymap=<json>`: one `action -> shortcut text` table (`keymap.rs`) feeds menu accelerators and in-app handlers; unknown actions and bad shortcuts are errors   | by hand (Rune parses strings, no file format)   |
+| Global hotkey                | `AppHandle::register_shortcut` (Carbon `RegisterEventHotKey`, no Accessibility permission)                                                                       | built in                                        |
+| Layout independence          | `Keybind` characters are the unshifted key a layout types; macOS global shortcuts use US key positions (`shortcuts/README.md:73`). AZERTY/Dvorak not tested here | unverified                                      |
+| Tab / Shift+Tab              | built in focus navigation (step 9 of the routing); buttons, search box and list are `focusable(true)`                                                            | built in                                        |
+| List navigation              | selection state, Up/Down/PageUp/PageDown/Home/End/Enter/Cmd+C in `on_key`, `Tx::scroll_into_view("r<i>")`                                                        | by hand (a virtual list has no selection model) |
+| Escape closes child          | `SharedWindowSpec::on_key`                                                                                                                                       | built in                                        |
+
+- Global hotkey: Ctrl+Opt+Cmd+B (`ctrl+alt+super+b`) hides and shows the main window. Checked on the
+  running app by posting the chord with System Events: window count went 1, 0, 1. Registration
+  logs an error if it fails (none did). Ctrl+Opt+Space is reserved by macOS and was dropped from the
+  spec.
+- Gotchas: in `Keybind` strings a comma separates alternatives, so `"mod+,"` (Settings) does not
+  parse as a `Keybind`; it parses as a `Shortcut` for the menu. The keymap validator accepts either.
+  Menu key equivalents win over views on macOS unless `MenuItem::keys_first()` is set.
+- Not run by hand: the keys themselves in a real window (tests drive `Runtime::key`), Tab cycling
+  order on screen, the chord with a real keyboard.
+
+## Tray icon
+
+Built in (`rune::Tray`). The macOS template images from `assets/tray/macos/` load with
+`TrayIcon::from_png` (Rune decodes PNG itself), the 2x file is added with `with_representation`,
+`point_size(18.0, 18.0)` fixes the size and `template(true)` sets `NSImage.isTemplate`
+(`tray/icon.rs:114-290`). The busy variant swaps in with `Tray::set_icon` from `poll` while a write
+or fetch runs, and back after. Checked with screen captures of the menu bar: idle icon (three bars)
+and busy icon (bars plus a badge). Both rendered white because the menu bar was dark in both system
+appearances on this wallpaper, so the black-on-light case was not seen. On Windows the app falls
+back to `tray-32.png` because Rune cannot decode `.ico`; Linux uses the same PNG (unverified).
+
+## Hot reload
+
+Rune has hot reload: `hot` feature (`crates/rune/Cargo.toml:42`, `crates/rune/src/hot.rs`) backed by
+Dioxus `dx` 0.7.10 and `subsecond`, driven by `rune dev` (`rune-cli`) or `scripts/rune-dev`. It
+patches function bodies and `const` values in place and keeps state; signature, struct, static,
+import or dependency edits restart the app; `rune dev --mode restart` is a watch-and-restart
+fallback (`crates/rune/README.md:342-366`, `crates/rune-cli/README.md:19-22`).
+
+Setup cost (measured): `cargo install dioxus-cli --version =0.7.10 --locked` plus
+`cargo install --git ... rune-cli` (dx about 10 minutes while other builds ran, `rune-cli` under a
+minute); two stanzas in the app's `Cargo.toml` (`[features] hot = ["rune/hot"]` and
+`[profile.rune-hot]`, which `rune new` generates). `rune doctor` reports all green. The experiment
+ran in a scratch copy so the bench `Cargo.toml` has no hot dependencies.
+
+**Result: it does not build at the pinned rev.** `rune dev --mode hot --patch src/app.rs` fails
+after about 2 minutes with `error[E0308]: mismatched types` in Rune itself,
+`crates/rune/src/hot.rs:134` (`headless(&spec, state, ..)`: expected `S`, found `Box<S>`) and `:332`
+(`runtime_for_configured(spec, state, ..)`: expected `Box<S>`, found `S`).
+`cargo check --features hot` reproduces it without `dx`. The `hot` feature has no test or CI
+coverage that caught this at `7b09698`; the same call still reads the same at the `dev` branch head
+(`79d3e19`, 2026-12-04), which I did not compile.
+
+Because live patching cannot build, the numbers are for the fallback, `rune dev --mode restart`:
+saving a label change (`text("Rune Bench")` to `text("Rune Bench (edited)")`) to the restarted
+window's first frame took **10.6 s** (dev-like `rune-hot` profile, incremental, one run by hand;
+first build and launch about 2 min). Compare the release rebuild plus restart in the time-cost
+table (a thin-LTO release build of the app crate took 47 s to 2 min 5 s in this session, depending
+on what else was compiling). State does not survive a restart unless the app uses
+`App::dev_state(save, restore)` (not tried). Edit-to-screen with true hot reload: not measurable
+here. A changed color was not tried separately: the label edit already needs a rebuild in this mode.
+
+Platform limits (docs): macOS and Linux use `dx`; on Windows `rune dev` falls back to restart by
+default because stock `dx` 0.7.10 has patching bugs (`crates/rune-cli/README.md:22`).
+
+## Embedded font startup cost
+
+Release binary, `--exit-after-first-frame`, 3 warm-up runs then 15 runs each, median first frame:
+209.2 ms with the embedded Allo and Obel Mono, 207.6 ms with `--no-embedded-fonts` (system fonts
+only). The difference is inside the run-to-run spread (about 17 ms from min to max), so the
+embedded fonts add no measurable startup cost. The binary carries Inter regardless (default
+`embedded-fonts` feature), so the six font files add 1.58 MB on top.
+
+## DX notes
+
+Friction log from building `apps/rune-bench`. Times are rough, from file timestamps and shell
+history; the other agents were compiling at the same time on this machine.
+
+- **Setup, about 11 min to first window.** Writing `Cargo.toml` with the git dependency and the
+  nine patch lines came straight from the research doc. `cargo fetch` waited on the package-cache
+  lock held by another agent, then cloned the repo and downloaded about 400 crates (about 5 min).
+  The first release build of the full tree (wgpu, winit, parley, accesskit, rusqlite, ureq) took
+  2 min 15 s of wall time on a trivial `main`. The app crate alone takes 47 s to 2 min per release
+  build (thin LTO, one codegen unit); `cargo check --release` is 1 to 30 s.
+- **API discoverability: good, with an AI assistant.** The rustdoc is long and written for coding
+  agents (`README` says so). Almost every call I wrote from the docs compiled on the first try:
+  `App::headless_runtime`, `Latest`, `virtual_rows`, `Tray`, `MenuItem`, `SharedWindowSpec`. The
+  errors I did hit were mine: `rusqlite` `u64: FromSql` not implemented (use `i64`), moving an `Arc`
+  into the spawned closure (`E0382`), a `Keybind` string `"mod+,"` that does not parse because a
+  comma separates alternatives (caught by my own test as `settings: mod+,`).
+- **Wrong guesses and doc drift.** `App::tray` is in the README but does not exist. `Tx::minimize`
+  silently does nothing for borderless macOS windows, so "frameless child with minimize" needs
+  `Titlebar::controls(false)` instead of `borderless`. `Chrome::DEFAULT` puts content under the
+  traffic lights for every window; my Fonts window overlapped them until I looked at a screenshot.
+  None of this produced an error.
+- **Architecture fit.** The model (one state `S`, `view: fn(&S, &mut Cx<S>) -> El`, handlers take
+  `&mut S`) maps well onto the app. Friction: `view`, `poll`, `setup`, `on_key` are `fn` pointers,
+  so anything the view needs lives in `S`; `AppSpec::init` is a `fn() -> S`, so the `AppHandle` had
+  to come in through `App::init(closure)`. A view cannot write state, so the system appearance seen
+  by the view is copied into a `Cell` for the menu code. Row handlers must not use the index, which
+  I only followed for the context menu (id) and not for selection (index, reset on every rebuild).
+- **Runtime messages are useful.** Debug builds print `a focusable text field has no name a screen
+  reader can say (give it El::label ...)` and `first frame took 2866 ms (setup 2077 ms ...)`; the
+  first led to a real fix (`.label("Search")`), the second was the first-run Gatekeeper scan. They
+  go to stderr only in debug builds (`RUNE_A11Y_WARN=0` silences).
+- **Rune draws only on change.** Good for idle CPU, but every scenario that wants frame times
+  needs a heartbeat (`wake_after(ZERO)`) and a visible change per frame, or the frame is
+  `Unchanged` and not reported as `Drawn`. I would not have found that without reading
+  `FrameOutcome`.
+- **Testing was the smoothest part.** The headless runtime ran all 14 tests first try except two
+  that were my expectations (system appearance in the headless `Env` is dark; the `"mod+,"` parse).
+  The gap is `AppHandle::update` not draining, which pushed three flows down to the `db` layer.
+- **Native menu and tray APIs are better than expected**: custom items go into the system-built
+  menus by name, `set_menu` updates checkmarks live, and the tray has a template-image flag. The
+  cost is that I could only check them with System Events and screen captures.
+- **Hot reload failed to build at the pinned rev** (see Hot reload): `dx` and `rune-cli` installed
+  and `rune doctor` was green, then `error[E0308]: mismatched types` inside `rune` (`hot.rs:134`).
+  About 25 min spent on installs, a scratch copy and two build attempts.
+- **Docs claims verified against source:** the 9-line `[patch.crates-io]` block still matches
+  `vendor/rune/Cargo.toml`; `rustc 1.100.1` builds Rune (no need for 1.99.1).
+- **What I wrote by hand that other frameworks may not need:** list selection and keyboard
+  navigation, chord sequences, the keymap file, the HTTP client and updater (no built-in), cancel
+  flags for HTTP, the heartbeat for frame stats.
