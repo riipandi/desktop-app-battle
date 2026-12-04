@@ -50,6 +50,7 @@ scenario lists both; the difference is the framework's cost to get a result on s
 | `http-concurrent` | `requests` (100), `concurrency` (8), `all_done_ms`, `client`                                                                                                                                      |
 | `http-slow`       | `delay_ms` (2,000), `fetch_done_ms`; frame fields cover the wait                                                                                                                                  |
 | `update-check`    | `check_ms`, `verify_ms`, `result` (`up_to_date` or `update_available`), `signature_valid`                                                                                                         |
+| `tray-anim`       | `duration_s` (60), `animation_fps_target` (10), `animation_fps` (icon updates / `duration_s`), `tray_updates`, `rss_start_bytes`, `rss_growth_bytes`. Frames may be null.                         |
 
 Phase 2 scenarios follow the same pattern: name the trigger, report `*_done_ms` and
 `*_visible_ms`, and add their fields to this table before implementing them.
