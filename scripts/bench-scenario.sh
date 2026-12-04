@@ -28,6 +28,7 @@ fresh signed manifest set from scripts/update-fixtures.sh (random key pair per
 invocation) and passes --update-url and --update-pubkey; UPDATE_MANIFEST picks
 latest (update available, default) or current (up to date). tray-anim runs
 with --duration=\$TRAY_ANIM_DURATION (default 60).
+chart-stream runs with --duration=\$CHART_STREAM_DURATION (default 60).
 
 Every recorded app line is checked with scripts/check-schema.sh. A line that
 fails is still recorded (with "schema_ok": false) and its problems go to the
@@ -160,6 +161,7 @@ case "$SCENARIO" in
     info "fixture server: $BASE_URL"
     ;;
   tray-anim) EXTRA_ARGS+=("--duration=${TRAY_ANIM_DURATION:-60}") ;;
+  chart-stream) EXTRA_ARGS+=("--duration=${CHART_STREAM_DURATION:-60}") ;;
 esac
 
 if is_darwin; then
