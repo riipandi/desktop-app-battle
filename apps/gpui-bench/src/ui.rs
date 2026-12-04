@@ -132,6 +132,7 @@ pub struct Shared {
     pub layout_window: Option<WindowId>,
     pub images_window: Option<WindowId>,
     pub charts_window: Option<WindowId>,
+    pub terminal_window: Option<WindowId>,
     pub next_child: usize,
     pub tray_clicks: u32,
 }
@@ -292,6 +293,8 @@ pub struct MainView {
     pub(crate) images: Option<Entity<crate::images::ImagesView>>,
     /// The charts shown instead of the page (`chart-stream`, `chart-interact`).
     pub(crate) charts: Option<Entity<crate::charts::ChartsView>>,
+    /// The terminal shown instead of the page (`term-*`).
+    pub(crate) terminal: Option<Entity<crate::terminal::TerminalView>>,
     pub(crate) charts_mode: Option<(RecordMode, Instant)>,
     /// Rows of `metrics` for the sparkline column, once read.
     pub(crate) metrics: Option<std::sync::Arc<crate::charts::Metrics>>,
@@ -392,6 +395,7 @@ impl MainView {
             files_scroll_started: None,
             images: None,
             charts: None,
+            terminal: None,
             charts_mode: None,
             metrics: None,
             metrics_task: None,
@@ -644,6 +648,51 @@ impl MainView {
         if let Ok(handle) = handle {
             self.shared.update(cx, |shared, _| {
                 shared.charts_window = Some(handle.window_id());
+            });
+        }
+    }
+
+    /// View > Terminal (one instance): `command` (a program and its arguments) or, with `None`,
+    /// the login shell.
+    pub fn open_terminal_window(
+        &mut self,
+        command: Option<(String, Vec<String>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.shared.read(cx).terminal_window
+            && let Some(existing) = cx.windows().into_iter().find(|w| w.window_id() == id)
+        {
+            existing
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+            return;
+        }
+        let (width, height) = crate::terminal::WINDOW_SIZE;
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+        let handle = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Terminal".into()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(px(360.), px(240.))),
+                ..Default::default()
+            },
+            |window, cx| {
+                platform::announce_window(window, "terminal");
+                cx.new(|cx| {
+                    cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                        .detach();
+                    let mut view = crate::terminal::TerminalView::new(command, cx);
+                    view.start(window, cx);
+                    view
+                })
+            },
+        );
+        if let Ok(handle) = handle {
+            self.shared.update(cx, |shared, _| {
+                shared.terminal_window = Some(handle.window_id());
             });
         }
     }
@@ -1588,11 +1637,16 @@ impl MainView {
 
         let titlebar = self.render_titlebar(theme, zoom, cx);
         let sidebar = self.render_sidebar(theme, window, cx);
-        let content = match (&self.stress, &self.images, &self.charts) {
-            (Some(stress), _, _) => stress.render(theme),
-            (None, Some(images), _) => images.clone().into_any_element(),
-            (None, None, Some(charts)) => charts.clone().into_any_element(),
-            (None, None, None) => self.render_route(theme, &query, cx),
+        let content = if let Some(stress) = &self.stress {
+            stress.render(theme)
+        } else if let Some(images) = &self.images {
+            images.clone().into_any_element()
+        } else if let Some(charts) = &self.charts {
+            charts.clone().into_any_element()
+        } else if let Some(terminal) = &self.terminal {
+            terminal.clone().into_any_element()
+        } else {
+            self.render_route(theme, &query, cx)
         };
         let context_menu = self.render_context_menu(theme, cx);
         crate::routes::on_navigation_buttons(div().id("main-root"), cx)
@@ -1952,6 +2006,9 @@ pub fn open_main_window(
             }
             if shared.editor_window.is_some_and(|id| !open.contains(&id)) {
                 shared.editor_window = None;
+            }
+            if shared.terminal_window.is_some_and(|id| !open.contains(&id)) {
+                shared.terminal_window = None;
             }
             if shared.charts_window.is_some_and(|id| !open.contains(&id)) {
                 shared.charts_window = None;

@@ -1413,6 +1413,58 @@ What the measurements showed (macOS arm64, release, 60 Hz display, single local 
   cached element (it repaints with the row), and pointer events injected into the real window (the
   scenario calls the hover handler; tests cover zoom, pan and hover on the headless window).
 
+## Embedded terminal
+
+Item 19. View > Terminal (Ctrl+Backquote) opens a window with the user's login shell; the `term-*`
+scenarios run fixed commands in the main window. Engine: `rio-vt` 0.5.32 (the version pinned in
+`docs/research/terminal-engine.md`), keys, paste and mouse reports from the shared
+`term_input.rs` (copied unchanged, `make check-shared` passes). Code: `term.rs` (engine wrapper, no
+UI types, with tests against real PTYs), `terminal.rs` (view, drawing, input).
+
+| Part                  | How it is done in GPUI 0.2.2                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reader thread to UI   | `EventListener::send_event` runs on the reader thread and pushes to a bounded(1) `async_channel`; a foreground task calls `cx.notify()`. A flood is one pending wake-up. `damage_event_in_flight` is reset in `sync()` as the engine notes require                                                                                                                                                                |
+| Drawing the grid      | A `canvas` paints the rows. The engine copies only dirty rows into the snapshot (`snapshot_visible`); only those rows are shaped again (`TextSystem::shape_line`, one line per run of narrow cells, each wide character alone so a fallback glyph cannot shift the columns) and the shaped lines are cached, so every frame paints cached lines. Backgrounds, selection and cursor are quads in one `paint_layer` |
+| Font                  | Obel Mono 13 px, 17 px lines; the cell width is the advance of `m`, measured once from the font                                                                                                                                                                                                                                                                                                                   |
+| Colors and attributes | True color, 256 colors, 16 ANSI colors (own palette for dark and light), bold (Obel Mono Bold), underline, strikeout, inverse, dim, hidden. No italic face, no blink, no underline styles beyond a line                                                                                                                                                                                                           |
+| Cursor                | Block, drawn translucent; not blinking, hidden while scrolled back                                                                                                                                                                                                                                                                                                                                                |
+| Selection and copy    | Mouse drag selects through the engine's `Selection` (Simple), Cmd+A selects everything, Cmd+C copies `selection_to_string()`, Cmd+V pastes with bracketed paste when the program asked                                                                                                                                                                                                                            |
+| Scrollback            | 10,000 lines (engine setting); wheel scrolls; the scrollbar maps the history onto a `ScrollSource`                                                                                                                                                                                                                                                                                                                |
+| Mouse reporting       | When a program asks (modes 1000/1002/1003, SGR or X10), press, release, motion and wheel go through `encode_mouse`; Shift gives the mouse back to selection                                                                                                                                                                                                                                                       |
+| Keys                  | `on_key_down` maps keystrokes to the shared encoder; Tab and Shift+Tab have their own key context bindings because the app's global Tab binding is focus traversal; Cmd chords stay with the app                                                                                                                                                                                                                  |
+| Resize and reflow     | The canvas computes columns and rows from its bounds in `prepaint`; when they change it calls `Crosswords::resize` (reflow under the lock) and sends the PTY size                                                                                                                                                                                                                                                 |
+
+Gaps (recorded, not faked):
+
+- No IME composition in the terminal (the view is not an `EntityInputHandler`): Japanese or Pinyin
+  input does not reach the shell, only keys that produce text directly (dead keys included).
+- No text italic, no blink, no kitty keyboard protocol or `modifyOtherKeys` (all apps skip these),
+  no hyperlinks (OSC 8), no images (sixel, iTerm2, kitty graphics) although the engine can parse
+  them.
+- Emoji ZWJ sequences and combining marks live in the engine's per-cell extras and the view reads
+  only the first scalar of a cell, so they draw as their first codepoint.
+- Cursor does not blink; selection by word or line (double and triple click) is not wired.
+- The `scrollback` limit is the engine's; the view cannot clear it (no Cmd+K).
+- GPUI cannot inject key events into a window outside tests, so `term-echo` writes to the PTY
+  through the same function the key handler ends in; the headless tests do press keys
+  (`simulate_keystrokes`).
+
+Measurements (macOS arm64, release, 60 Hz, one run each, `results/tmp/gpui-check/`):
+
+- `term-flood` (10 MiB `cat` through the PTY): parsed in about 100 ms (reader thread), final screen
+  presented at about 150 ms, frame p99 16.7 ms while it ran, 0 dropped. The engine is fast
+  because the parse runs on its own thread and the view only copies the rows that changed.
+- `term-echo`: keystroke to presented glyph p50 26.5 ms, p99 26.9 ms (two frames: the wake-up
+  and the draw after it), CPU 4.5% over the run.
+- `term-resize`: 10,000 lines of 150 characters in the scrollback, window grown by 320 x 180 px:
+  `Crosswords::resize` returned in 8.4 ms, the new size was visible in 63 ms, one dropped frame;
+  RSS with the scrollback full 130 MB.
+
+The engine sketch in `terminal-engine.md` did not compile as written: `Machine::new` returns a
+`Box<dyn Error>` that is not `Send + Sync`, so `std::io::Error::other(error)` fails
+(`dyn StdError cannot be sent between threads safely`); `error.to_string()` fixes it. `Wide` also
+has a `LeadingSpacer` variant the note does not list.
+
 ## Next steps
 
 Batch B is done for gpui 0.2.2: images, accessibility (a recorded gap), IME and i18n, clipboard and
@@ -1486,6 +1538,7 @@ stopwatch was used.
 | Collapsible sidebar                                                    | No tooltip view, animation helper or Reduce Motion API; `.child(Option<AnyElement>)` does not compile (`Option<AnyElement>: IntoElement` is not satisfied; `.children` takes it); the new tab stop broke the Tab-order test count.                                                                                                                                                                       | Hand-built tooltip and tween; `objc2` for Reduce Motion. About 1.5 hours.                                                                                                                                            |
 | File processing                                                        | `list` has no way to scroll by pixels over items it has not measured (`scroll_by` seeks by measured height); my first `md-scroll` scrolled by block index, then by frame-time pixel deltas. `s.index()` slip of mine cost a duplicated function when scripting an edit. A `scroll_to` before the first paint of the state was ignored until the view was notified (the screenshot state showed the top). | Per-frame `scroll_by` with the time since the last frame; `cx.notify()` after `scroll_to`. About 2.5 hours for the whole Files page.                                                                                 |
 | Charts                                                                 | Scatter of 100,000 `paint_quad` calls took 540 ms a frame; no hint in the docs why. A stroked 10,000-point series needs pieces under 65,535 vertices; `PathBuilder::build` errors otherwise. Test database built row by row without a transaction made the chart tests take 34 s.                                                                                                                        | Timed the paint closure, read `Scene::insert_primitive`, used `paint_layer`: 540 ms to under 16 ms. About 3 hours for the Charts window.                                                                             |
+| Terminal                                                               | The sketch in `terminal-engine.md` failed to compile (`dyn StdError cannot be sent between threads safely` from `Machine::new`'s error); a non-exhaustive `match` on `Wide` (`LeadingSpacer` missing from the note). Key input: the global Tab binding swallows Tab before `on_key_down`.                                                                                                                | `error.to_string()`, a `LeadingSpacer` arm, a `Terminal` key context with Tab bindings. About 3 hours for the window, the engine wrapper and three scenarios.                                                        |
 
 Scores and proxies (to be finalized with the other apps):
 

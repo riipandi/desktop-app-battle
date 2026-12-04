@@ -44,6 +44,9 @@ const SIDEBAR_TOGGLES: usize = 10;
 const THEME_SWITCHES: usize = 20;
 /// Column `csv-sort` sorts (a number: the keys compare as numbers).
 const SORT_COLUMN: &str = "score";
+/// Keystrokes of `term-echo`, and the lines `term-resize` puts in the scrollback.
+const ECHO_KEYS: usize = 100;
+const RESIZE_LINES: usize = 10_000;
 /// Hover probes of `chart-interact`.
 const HOVER_PROBES: usize = 100;
 /// Rewrites of the watched file in `file-watch`, one every `WATCH_INTERVAL_S`.
@@ -86,6 +89,9 @@ pub enum Scenario {
     FileWatch,
     ChartStream,
     ChartInteract,
+    TermFlood,
+    TermEcho,
+    TermResize,
 }
 
 impl Scenario {
@@ -123,6 +129,9 @@ impl Scenario {
             "file-watch" => Self::FileWatch,
             "chart-stream" => Self::ChartStream,
             "chart-interact" => Self::ChartInteract,
+            "term-flood" => Self::TermFlood,
+            "term-echo" => Self::TermEcho,
+            "term-resize" => Self::TermResize,
             _ => return None,
         })
     }
@@ -161,6 +170,9 @@ impl Scenario {
             Self::FileWatch => "file-watch",
             Self::ChartStream => "chart-stream",
             Self::ChartInteract => "chart-interact",
+            Self::TermFlood => "term-flood",
+            Self::TermEcho => "term-echo",
+            Self::TermResize => "term-resize",
         }
     }
 
@@ -1413,6 +1425,157 @@ pub async fn run(
             );
             probe.end(&this, cx)?
         }
+        Scenario::TermFlood => {
+            let path = crate::terminal::fixture("term-10mb.txt");
+            let bytes = std::fs::metadata(&path)
+                .with_context(|| format!("{}: run scripts/file-fixtures.sh", path.display()))?
+                .len();
+            // The shell waits for a newline, so the flood starts at the trigger, after the
+            // terminal has its size.
+            let script = format!("IFS= read -r _; exec /bin/cat '{}'", path.display());
+            let (terminal, exits) =
+                show_terminal(&this, cx, Some(("/bin/sh", &["-c", &script]))).await?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let started = Instant::now();
+            terminal.read_with(cx, |terminal, _| terminal.send(b"\n".to_vec()))?;
+            let crate::terminal::Event::ChildExited(done_at) =
+                recv_within(cx, &exits, 120.0, "the flood did not finish").await?;
+            let presented =
+                this.update_in(cx, |_, window, _| crate::ui::frame_presented(window))?;
+            // A frame that follows the last byte: the grid is synced during that paint.
+            terminal.update(cx, |_, cx| cx.notify())?;
+            let visible = presented.recv().await.context("no frame")?;
+            let last = presented_after(&this, cx).await?;
+            let (history, _) = terminal.read_with(cx, |terminal, _| terminal.history())?;
+            extra.insert("bytes".into(), json!(bytes));
+            extra.insert("scrollback_lines".into(), json!(crate::term::SCROLLBACK));
+            extra.insert("history_lines".into(), json!(history));
+            extra.insert(
+                "drain_done_ms".into(),
+                json!(r2(elapsed_ms(started, done_at))),
+            );
+            extra.insert(
+                "drain_visible_ms".into(),
+                json!(r2(elapsed_ms(started, last.max(visible)))),
+            );
+            notes.push(
+                "/bin/cat of term-10mb.txt through a PTY into rio-vt 0.5.32 (Machine reader \
+                 thread); drain_done_ms ends when the reader thread reports the child exited, \
+                 after it parsed everything; drain_visible_ms ends at a presented frame after \
+                 that, whose paint synced the grid; rows are shaped again only when the engine \
+                 marked them dirty"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::TermEcho => {
+            let (terminal, _exits) = show_terminal(&this, cx, Some(("/bin/cat", &[]))).await?;
+            sleep(cx, SETTLE_SECONDS).await;
+            let mut latencies = Vec::new();
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            for index in 0..ECHO_KEYS {
+                // One unique glyph per key: the grid must show one more glyph than before.
+                let glyph = char::from(b'a' + (index % 26) as u8).to_string();
+                let before = terminal.read_with(cx, |terminal, _| terminal.painted_glyphs())?;
+                let started = Instant::now();
+                terminal.read_with(cx, |terminal, _| terminal.type_text(&glyph))?;
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let presented =
+                        this.update_in(cx, |_, window, _| crate::ui::frame_presented(window))?;
+                    let at = presented.recv().await.context("no frame")?;
+                    let now = terminal.read_with(cx, |terminal, _| terminal.painted_glyphs())?;
+                    if now > before {
+                        latencies.push(elapsed_ms(started, at));
+                        break;
+                    }
+                    if Instant::now() > deadline {
+                        return Err(anyhow!("key {index} was never echoed on screen"));
+                    }
+                }
+                sleep(cx, 0.1).await;
+            }
+            extra.insert("keystrokes".into(), json!(ECHO_KEYS));
+            extra.extend(percentiles("key_to_glyph_ms", &latencies, true));
+            notes.push(
+                "one key every 100 ms written to the PTY of /bin/cat (the line discipline echoes \
+                 it); key_to_glyph_ms ends at the presented frame whose paint showed one more \
+                 glyph cell than before; the keys go to the terminal's write path, not through \
+                 the key-down handler (GPUI 0.2.2 cannot inject key events outside tests)"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
+        Scenario::TermResize => {
+            let line = "0".repeat(150);
+            let script =
+                format!("yes {line} | head -n {RESIZE_LINES}; echo FILLED; exec sleep 600");
+            let (terminal, _exits) =
+                show_terminal(&this, cx, Some(("/bin/sh", &["-c", &script]))).await?;
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !terminal
+                .read_with(cx, |terminal, _| terminal.screen_text().contains("FILLED"))?
+            {
+                if Instant::now() > deadline {
+                    return Err(anyhow!("the scrollback was not filled"));
+                }
+                sleep(cx, 0.1).await;
+            }
+            sleep(cx, SETTLE_SECONDS).await;
+            let (history, _) = terminal.read_with(cx, |terminal, _| terminal.history())?;
+            let rss_full = rss_bytes();
+            let (columns, rows) = terminal.read_with(cx, |terminal, _| terminal.grid_size())?;
+            let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
+            let started = Instant::now();
+            let presented = this.update_in(cx, |_, window, _| {
+                let current = window.viewport_size();
+                window.resize(gpui::size(
+                    current.width + gpui::px(320.0),
+                    current.height + gpui::px(180.0),
+                ));
+                crate::ui::frame_presented(window)
+            })?;
+            let visible = presented.recv().await.context("no frame")?;
+            // The reflow happens in the paint after the window changed size.
+            let mut resized = None;
+            for _ in 0..50 {
+                resized = terminal.read_with(cx, |terminal, _| terminal.last_resize())?;
+                if resized.is_some_and(|(at, _)| at > started) {
+                    break;
+                }
+                next_frame(&this, cx).await?;
+            }
+            let (reflowed_at, call_ms) = resized
+                .filter(|(at, _)| *at > started)
+                .context("the grid was not resized")?;
+            let last = presented_after(&this, cx).await?;
+            let (new_columns, new_rows) =
+                terminal.read_with(cx, |terminal, _| terminal.grid_size())?;
+            extra.insert("scrollback_lines".into(), json!(history));
+            extra.insert("from".into(), json!(format!("{columns}x{rows}")));
+            extra.insert("to".into(), json!(format!("{new_columns}x{new_rows}")));
+            extra.insert(
+                "resize_done_ms".into(),
+                json!(r2(elapsed_ms(started, reflowed_at))),
+            );
+            extra.insert(
+                "resize_visible_ms".into(),
+                json!(r2(elapsed_ms(started, last.max(visible)))),
+            );
+            extra.insert("reflow_call_ms".into(), json!(r2(call_ms)));
+            extra.insert("rss_full_bytes".into(), json!(rss_full));
+            notes.push(
+                "10,000 lines of 150 characters fill the scrollback (the history is capped at \
+                 scrollback_lines; each line wraps to two rows at 80 columns); the window grows by \
+                 320 x 180 px, the terminal sees the new size in its next paint and calls \
+                 Crosswords::resize (reflow under the lock, reflow_call_ms); resize_done_ms runs \
+                 from the window change to that call's return, resize_visible_ms to a frame \
+                 presented after it"
+                    .into(),
+            );
+            probe.end(&this, cx)?
+        }
         Scenario::UpdateCheck => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let report = run_op(&this, cx, |view, window, cx| {
@@ -1528,6 +1691,52 @@ async fn show_charts(
     recv_within(cx, &ready, 60.0, "the chart data did not load").await?;
     next_frame(this, cx).await?;
     Ok(charts)
+}
+
+/// Starts `command` in a terminal that replaces the page of the main window; waits for its
+/// first paint (so the grid has its size). Returns the view and the channel of its exit.
+async fn show_terminal(
+    this: &WeakEntity<MainView>,
+    cx: &mut AsyncWindowContext,
+    command: Option<(&str, &[&str])>,
+) -> Result<(
+    Entity<crate::terminal::TerminalView>,
+    async_channel::Receiver<crate::terminal::Event>,
+)> {
+    let command = command.map(|(program, args)| {
+        (
+            program.to_string(),
+            args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(),
+        )
+    });
+    let (sender, exits) = async_channel::unbounded();
+    let terminal = this.update_in(cx, |view, window, cx| {
+        let terminal = cx.new(|cx| {
+            let mut terminal = crate::terminal::TerminalView::new(command, cx);
+            terminal.exit_tx = Some(sender);
+            terminal.start(window, cx);
+            terminal
+        });
+        view.terminal = Some(terminal.clone());
+        cx.notify();
+        terminal
+    })?;
+    next_frame(this, cx).await?;
+    next_frame(this, cx).await?;
+    Ok((terminal, exits))
+}
+
+/// The instant of the next presented frame.
+async fn presented_after(
+    this: &WeakEntity<MainView>,
+    cx: &mut AsyncWindowContext,
+) -> Result<Instant> {
+    let presented = this.update_in(cx, |view, window, cx| {
+        cx.notify();
+        let _ = view;
+        crate::ui::frame_presented(window)
+    })?;
+    presented.recv().await.context("no frame was presented")
 }
 
 /// A small CSV with `rows` data rows (the file `file-watch` rewrites).
@@ -1672,8 +1881,9 @@ fn visible_ms(report: &OpReport) -> f64 {
     elapsed_ms(report.started, report.done_visible)
 }
 
-pub const STATES: [&str; 15] = [
+pub const STATES: [&str; 16] = [
     "editor",
+    "terminal",
     "charts",
     "files-csv",
     "files-md",
@@ -1775,6 +1985,17 @@ pub async fn prepare_state(
                 })?;
                 recv_within(cx, &receiver, 60.0, "the sort did not finish").await?;
             }
+        }
+        "terminal" => {
+            let script = "CLICOLOR_FORCE=1 ls -laG /usr; \
+                printf '\\033[38;2;255;100;0mtrue color\\033[0m \\033[1mbold\\033[0m \\033[4munderline\\033[0m \\033[7minverse\\033[0m\\n'; \
+                printf 'ansi:'; for c in 1 2 3 4 5 6; do printf ' \\033[3%sm%s\\033[0m' $c color$c; done; printf '\\n$ '; exec cat";
+            let command = Some((
+                "/bin/sh".to_string(),
+                vec!["-c".to_string(), script.to_string()],
+            ));
+            this.update(cx, |view, cx| view.open_terminal_window(command, cx))?;
+            sleep(cx, 2.0).await;
         }
         "charts" => {
             this.update(cx, |view, cx| view.open_charts_window(cx))?;
