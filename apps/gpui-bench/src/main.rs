@@ -15,6 +15,7 @@ mod highlight;
 mod images;
 mod layout_demo;
 mod net;
+mod notify;
 mod ops;
 mod platform;
 mod router;
@@ -275,6 +276,10 @@ fn launch(cx: &mut App, cli: Cli, startup: Startup, entry: Instant) {
     platform::set_help_menu();
 
     setup_tray(cx, main, cli.tray_only);
+    // Scenarios must not post a notification per run.
+    if matches!(startup, Startup::Interactive) {
+        setup_notifications(cx, main);
+    }
     let reports = crash::reports();
     cx.spawn(async move |cx| {
         while let Ok(report) = reports.recv().await {
@@ -343,6 +348,25 @@ fn first_frame_ms(at: Instant, entry: Instant) -> FirstFrame {
             origin: "main_entry",
         },
     }
+}
+
+/// Notifications are on in interactive runs: the `Show` action raises the main window.
+fn setup_notifications(cx: &mut App, main: WindowHandle<MainView>) {
+    let (sender, receiver) = async_channel::unbounded();
+    cx.set_global(notify::Notifier::system(sender));
+    cx.spawn(async move |cx| {
+        while receiver.recv().await.is_ok() {
+            let shown = cx.update(|cx| {
+                cx.activate(true);
+                main.update(cx, |_, window, _| window.activate_window())
+                    .ok();
+            });
+            if shown.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {

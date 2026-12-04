@@ -1255,6 +1255,28 @@ File > Export through System Events).
   drops it, which cancels the rest of it (the export stopped before the write); the field is cleared
   at the end now.
 
+## Notifications
+
+Verdict: **no API in GPUI 0.2.2; `notify-rust` 4 delivers without an error, but no banner was seen
+and the `Show` action is unverified (KI-088, KI-089)**. Verified by a headless test (a finished
+insert calls the notifier once, with the row counts) and two unit tests (the message; which
+responses mean "show the window"). The banner itself was not verified.
+
+- Wiring: `notify.rs` holds a `Notifier` global. When "Insert 10,000 Rows" finishes, `ops.rs` calls
+  `notify::inserted`; the real notifier starts a thread that shows `Battle GPUI`, `10,000 rows
+  inserted in 1.2 s. The table now has 110,000 rows.` with a `Show` button and blocks in
+  `NotificationHandle::wait_for_response`. A click on `Show` or the body sends a message to a
+  foreground task that activates the app and the main window. Scenarios and `--state` runs do not
+  install the notifier, so a benchmark does not post a notification per run.
+- Backend: `notify-rust` uses `NSUserNotificationCenter` on macOS (deprecated, but present on
+  27.2.1), which needs no permission prompt. An unbundled binary has no identity, and the first
+  version of this code made macOS show a "Choose Application / Where is use_default?" panel; the
+  app now sets the sender identity (Finder's id unbundled, `dev.battle.gpui` from a bundle).
+- Not verified: the banner (none appeared in four captures after a real click on the button), the
+  `Show` click, and the macOS permission flow. The crate's opt-in `preview-macos-un` backend
+  (`UNUserNotificationCenter`, `request_auth`) needs a bundle: check it at the packaging stage.
+  Windows and Linux are not wired (`notify-rust` supports them; nothing was built there).
+
 ## Next steps (batch B, not done)
 
 Items 5 (images window and the `images` scenario), 6 (accessibility, IME gaps beyond the editor
@@ -1316,6 +1338,7 @@ stopwatch was used.
 | Accessibility, IME, Fonts mixed-script line                            | The AX tree was empty to every query (only the traffic lights and an empty group), so there was nothing to label; `simulate_keystrokes("tab")` did nothing in a test because `cx.active_window()` is `None` in the headless app, so the global Tab handler never ran.                                                                    | Recorded the gap; the test calls `focus_next` directly. About 1 hour.                                                                                                                                                |
 | Clipboard, drag and drop                                               | Wrote `add_method` with a typed `fn` pointer for the drag source: `implementation of `MethodImplementation` is not general enough`; `fn(_, _, _, _) -> _` casts fixed it. `ExternalPaths` cannot be constructed, so no test can drop a file.                                                                                             | Real drag with a Swift `CGEvent` tool instead. About 2 hours.                                                                                                                                                        |
 | Dialogs                                                                | A task stored in `dialog_task` cancelled itself when its own update set the field to `None`; the export never wrote its file and no error appeared. The test platform panics on `prompt_for_paths` (`not implemented`).                                                                                                                  | Cleared at the end of the task; the open panel test is ignored. About 1 hour.                                                                                                                                        |
+| Notifications                                                          | No GPUI API. `notify-rust` on an unbundled binary: `Choose Application: Where is use_default?` appeared as a system panel (found only by taking a screenshot after the first run); then no banner at all.                                                                                                                                | `set_application` with a fixed id; the banner stays unverified. About 1 hour.                                                                                                                                        |
 
 Scores and proxies (to be finalized with the other apps):
 

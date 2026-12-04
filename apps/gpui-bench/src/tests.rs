@@ -1164,3 +1164,27 @@ fn ui_import_dialog_imports_the_chosen_file(cx: &mut TestAppContext) {
         .expect("import");
     visual.run_until_parked();
 }
+
+/// "Insert 10,000 Rows" tells the notifier once it has finished, with the row counts.
+#[gpui::test]
+fn ui_finished_insert_sends_a_notification(cx: &mut TestAppContext) {
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (main, visual) = open_main_with_rows(cx, "notify", 50);
+    visual.update(|_, cx| cx.set_global(crate::notify::Notifier::recording(calls.clone())));
+    main.update(visual, |view, window, cx| view.start_insert(window, cx))
+        .expect("insert");
+    for _ in 0..200 {
+        if !calls.lock().unwrap().is_empty() {
+            break;
+        }
+        visual.background_executor.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        visual.run_until_parked();
+    }
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1, "one notification per finished insert");
+    assert_eq!(
+        (calls[0].0, calls[0].2),
+        (db::INSERT_ROWS, 50 + db::INSERT_ROWS as i64)
+    );
+}

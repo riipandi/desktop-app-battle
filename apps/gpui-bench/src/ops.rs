@@ -420,9 +420,16 @@ impl MainView {
         let work = cx.background_spawn(async move { db::insert_items(&path, &progress) });
         self.op_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
+            let inserted = result
+                .as_ref()
+                .ok()
+                .map(|report| (report.inserted, report.insert_ms, report.total_rows));
             this.update(cx, |_, cx| {
                 set_writing(cx, false);
                 tray::end_work(cx);
+                if let Some((rows, ms, total)) = inserted {
+                    crate::notify::inserted(cx, rows, ms, total);
+                }
             })
             .ok();
             let finished = match result {
