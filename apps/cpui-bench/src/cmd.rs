@@ -48,6 +48,8 @@ pub enum Cmd {
     ShowLayout,
     /// View > Images.
     ShowImages,
+    /// View > Charts.
+    ShowCharts,
     /// File > Open File…: choose a CSV or Markdown file for the Files window.
     OpenFile,
     /// File > Export: save the loaded rows as JSON (save dialog).
@@ -84,6 +86,7 @@ impl Cmd {
             "editor" => Cmd::OpenEditor,
             "layout" => Cmd::ShowLayout,
             "images" => Cmd::ShowImages,
+            "charts" => Cmd::ShowCharts,
             "open_file" => Cmd::OpenFile,
             "export" => Cmd::Export,
             "import" => Cmd::Import,

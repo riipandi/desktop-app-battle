@@ -3,6 +3,8 @@
 mod about;
 mod alerts;
 mod app;
+mod charts;
+mod charts_ui;
 mod cli;
 mod cmd;
 mod crash;

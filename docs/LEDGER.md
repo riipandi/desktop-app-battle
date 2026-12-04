@@ -58,7 +58,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 16  | Files window (CSV, Markdown, watch)   | todo           | partial KI-094 | partial KI-099 |
 | 15b | Collapsible sidebar                   | partial KI-101 | partial KI-086 | partial KI-092 |
 | 17  | Themes                                | partial KI-073 | partial KI-059 | partial KI-060 |
-| 18  | Charts window                         | todo           | todo           | todo           |
+| 18  | Charts window                         | todo           | partial KI-102 | todo           |
 | 19  | Terminal window                       | todo           | todo           | todo           |
 
 ### Packaging, screenshots, and measurement

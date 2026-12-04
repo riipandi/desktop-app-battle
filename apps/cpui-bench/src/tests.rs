@@ -1806,3 +1806,142 @@ fn a_failed_open_offers_try_again_and_cancel_stops_a_load() {
     assert!(harness.has_label("Opening was cancelled"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ---- charts --------------------------------------------------------------------------------
+
+/// A database with the three chart tables, small: 4 x 20,000 metrics, 2,000 points, and items
+/// spread over the 8 categories.
+fn chart_db(name: &str) -> TempDb {
+    let db = TempDb::new(name);
+    let connection = Connection::open(&db.0).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE metrics (series INTEGER NOT NULL, t INTEGER NOT NULL, value REAL NOT NULL,
+               PRIMARY KEY (series, t)) WITHOUT ROWID;
+             CREATE TABLE points (id INTEGER PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL,
+               category TEXT NOT NULL);
+             BEGIN;
+             WITH RECURSIVE n(t) AS (SELECT 0 UNION ALL SELECT t + 1 FROM n WHERE t < 19999)
+               INSERT INTO metrics SELECT s.v, n.t, (s.v * 10) + (n.t % 7) FROM n,
+               (SELECT 0 AS v UNION SELECT 1 UNION SELECT 2 UNION SELECT 3) AS s;
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+               INSERT INTO points SELECT i, (i % 100) + 0.5, ((i * 7) % 100) + 0.5,
+               'cat' || (i % 8) FROM n;
+             UPDATE items SET category = 'cat' || (id % 8);
+             COMMIT;",
+        )
+        .unwrap();
+    db
+}
+
+fn charts_harness(db: &TempDb) -> Harness {
+    use crate::app::charts_window;
+    let mut harness = Harness::new(bench(Some(db)));
+    harness
+        .ctx
+        .set_windows(charts_window(), &[Window::MAIN, charts_window()]);
+    harness.frame();
+    harness
+}
+
+#[test]
+fn the_charts_read_the_seed_tables_off_the_ui_thread() {
+    use crate::charts::HISTORY;
+    let db = chart_db("charts");
+    let mut harness = charts_harness(&db);
+    harness.wait_for("the charts data", |app| {
+        app.charts.live_ready() && app.charts.scatter.is_some() && !app.charts.bars.is_empty()
+    });
+    let charts = &harness.app.charts;
+    assert_eq!(charts.bars.len(), 8);
+    assert_eq!(
+        charts.bars.iter().map(|(_, n)| *n as i64).sum::<i64>(),
+        FIXTURE_ROWS
+    );
+    assert_eq!(charts.scatter.as_ref().unwrap().xs.len(), 2_000);
+    // Series 2 reads 20 + t % 7 (new rows have pushed the oldest ones out by now).
+    assert!(charts.live[2].iter().all(|v| (20.0..27.0).contains(v)));
+    assert_eq!(charts.live[0].len(), HISTORY);
+    assert!(harness.has_label("Charts") && harness.has_label("Items per category"));
+}
+
+#[test]
+fn the_live_chart_appends_the_next_rows_at_a_fixed_rate() {
+    let db = chart_db("charts-live");
+    let mut harness = charts_harness(&db);
+    harness.wait_for("the history", |app| app.charts.live_ready());
+    let before = harness.app.charts.appended;
+    // 60 rows per second: about 12 in 200 ms. The window stays at 10,000 points.
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(200) {
+        std::thread::sleep(Duration::from_millis(5));
+        harness.update();
+        harness.frame();
+    }
+    let added = harness.app.charts.appended - before;
+    assert!((6..=20).contains(&added), "{added} rows in 200 ms");
+    assert_eq!(harness.app.charts.live[1].len(), crate::charts::HISTORY);
+    // Row t = 10,000 is the first one after the history: series 1 reads 10 + 10000 % 7.
+    assert_eq!(
+        harness.app.charts.live[1]
+            .back()
+            .copied()
+            .map(|v| v as i64 >= 10),
+        Some(true)
+    );
+}
+
+#[test]
+fn hovering_a_point_shows_a_tooltip_and_the_view_zooms_and_pans() {
+    let db = chart_db("charts-hover");
+    let mut harness = charts_harness(&db);
+    harness.wait_for("the charts data", |app| {
+        app.charts.scatter.is_some() && app.charts.rects[2].is_some()
+    });
+    let rect = harness.app.charts.rects[2].unwrap();
+    let plot = crate::charts_ui::plot_of(rect);
+    let data = harness.app.charts.scatter.clone().unwrap();
+    let at = harness
+        .app
+        .charts
+        .view
+        .to_screen(plot, data.xs[41], data.ys[41]);
+    harness.app.charts.pointer_override = Some(at);
+    harness.frame();
+    harness.frame();
+    assert!(harness.app.charts.hover.is_some());
+    let tooltip = harness
+        .ctx
+        .accessibility()
+        .nodes
+        .into_iter()
+        .map(|(_, node)| text_of(&node))
+        .find(|text| text.starts_with('#') && text.contains("cat"));
+    assert!(
+        tooltip.is_some(),
+        "the tooltip names the point and its category"
+    );
+    harness.app.charts.pointer_override = None;
+    harness.frame();
+    harness.frame();
+    assert!(harness.app.charts.hover.is_none());
+    // The Zoom In button halves the view; Reset brings it back.
+    harness.click(Role::Button, "Zoom In");
+    assert!((harness.app.charts.view.width() - 50.0).abs() < 1e-3);
+    harness.click(Role::Button, "Reset");
+    assert_eq!(harness.app.charts.view, crate::charts::View::FULL);
+}
+
+#[test]
+fn the_grid_has_a_sparkline_column_from_the_metrics_table() {
+    let db = chart_db("charts-spark");
+    let mut harness = Harness::new(bench(Some(&db)));
+    harness.app.start_query(None);
+    harness.wait_for("the rows", wait_done);
+    harness.wait_for("the metrics", |app| app.charts.metrics.is_some());
+    assert!(harness.has_label("Trend"));
+    let metrics = harness.app.charts.metrics.clone().unwrap();
+    // Row 1 draws series 1 from t = 1.
+    assert_eq!(metrics.spark(1).unwrap().len(), crate::charts::SPARK_POINTS);
+    assert_eq!(metrics.spark(1).unwrap()[0], 11.0);
+}

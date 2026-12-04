@@ -155,6 +155,7 @@ mod mac {
             let fonts = item("fonts", "Show Fonts Window", keymap, None);
             let layout = item("layout", "Layout Demo", keymap, None);
             let images = item("images", "Images", keymap, None);
+            let charts = item("charts", "Charts", keymap, None);
             let sidebar = item(
                 "sidebar",
                 "Hide Sidebar",
@@ -199,6 +200,7 @@ mod mac {
                     &fonts,
                     &layout,
                     &images,
+                    &charts,
                     &hide_dock,
                     &separator(),
                     &zoom_in,

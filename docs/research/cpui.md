@@ -1451,6 +1451,48 @@ File > Open File… (Opt+Cmd+O) opens; both show one `FilesState` (`files.rs`). 
 - **Gaps**: no selection across Markdown rows, no reflow on UI zoom, no frozen CSV column; real
   Finder drops and the native Open panel were not exercised (KI-096).
 
+## Charts
+
+Verdict: **drawable with `Frame`, no chart widget; the CPU rasterizer is the limit.** View >
+Charts (`charts_ui.rs`, data in `charts.rs`) shows a live line chart, a horizontal bar chart and a
+100,000-point scatter plot; the data grid has a Trend column of sparklines. All data comes from the
+seed database: `metrics`, `items`, `points`.
+
+- **Drawing**: each chart is a `ui.custom_area(tag, w, h)` painted by `App::paint` with `Frame`:
+  `stroke(&[Stroke::Line..], width, color, clip)` for lines, grid and scatter dots (a dot is a
+  0.01 px line with a 2.5 px pen and round ends), `rect` and `rounded` for the bars and the plot
+  background, `text` for labels. Sparklines use `ui.canvas(w, h).paint(|p| p.line(..))` inside
+  `cells.cell(..)` of the table. There is no gradient, no concave polygon and no pinch event
+  (KI-102).
+- **Live feed**: a thread opens its own read-only SQLite connection, reads rows 0 to 9,999 of every
+  series at once, then rows `t = 10000, 10001, ...` (four values per `t`) on a fixed 1/60 s
+  schedule and sends them through an `mpsc` channel with `Waker::wake()`. The chart keeps the
+  newest 10,000 points per series. The thread stops itself when no pass has drawn the charts for
+  two seconds (window closed).
+- **Bars**: `items` counts per category, loaded by a thread; they grow from zero over 0.6 s with
+  an ease-out curve driven by `Instant` (instant with Reduce Motion); "Reload" re-reads and
+  re-animates. All eight counts are 12,500 in the seed data, so the bars are equal.
+- **Scatter**: points load into three parallel `f32` arrays. Hover finds the nearest point within
+  8 px by a linear scan of all 100,000 each pass (about 0.1 ms). Drag pans, Cmd + scroll zooms
+  about the pointer, plain scroll pans, and Zoom In, Zoom Out and Reset buttons are there because
+  cpui has no pinch (KI-102). The tooltip and ring are cpui overlays (`ui.overlay(Place::At)`)
+  with a 1 px custom area whose paint marks the frame; as a custom area covering the plot they
+  made every hover change repaint 100,000 dots (about 0.5 s) and one `chart-interact` run took
+  over 100 s.
+- **Repaint control**: `custom_area(..).revision(n)` on the bars and the scatter (a hash of the
+  view, theme and data) keeps them from repainting while the live chart repaints each frame. Before
+  that, the 100,000 dots were redrawn every frame and the window ran at about 1 frame per second.
+- **Scenarios** (schema rows in `docs/scenario-schema.md`), one run each on a loaded machine, not
+  results: `chart-stream` (60 s): 1,063 frames, p50 47.8 ms, p95 98.9 ms, p99 123 ms, every frame
+  counted as dropped at 60 Hz, 104 % of a core, RSS flat (155 MB, growth about 0), 3,603 points
+  appended per series (60 per second). `chart-interact`: 100 hover probes, pointer move to the
+  painted tooltip p50 21.7 ms, p95 31.9 ms; the 2 s pan and zoom ran 25 frames, p50 47.7 ms, p99
+  291 ms (a repaint of the dots in view). Decimated lines (`--chart-decimate`) ran at about 35 ms
+  per frame, so the polyline is not the whole cost: the rest is the frame (CPU raster of the
+  damaged area, and the page rebuilt every frame).
+- **Gaps**: no area fills or gradients, no pinch, no hover inside the line chart, and the chart
+  does not follow the system font scale.
+
 ## DX notes
 
 Friction log, in the order it happened. Times are rough.
@@ -1628,6 +1670,18 @@ Friction log, in the order it happened. Times are rough.
     `Waker::inert()`; it is `Waker::new(|| {})`, found in `tests.rs`) and one borrow rework
     (`Table::sort` and `column_widths` borrow `csv.sort` while the row closure borrows `csv`:
     the fields are copied out and put back). Two corrections.
+39. **Charts window** (about 6 h). The drawing API compiled on the first try (`Frame::stroke`,
+    `custom_area`, `Painter::line`); the time went to speed. First run: 1 frame per second. The
+    cause was not the 40,000 line segments but the 100,000 scatter dots redrawn every frame
+    because a custom area repaints without `.revision(n)`; found by timing each area, about
+    1 h. Second: moving the hover tooltip repainted the dots again (an area over the plot makes the
+    whole plot damaged); moving it to `ui.overlay` fixed it. Lost about 1 h on a scenario that ran
+    for 100 s and was killed by the 120 s guard. `Color::argb` is private (I wanted it for a
+    revision hash). Worst compile message: clippy `wrong_self_convention` on `to_screen(&self)`
+    for a `Copy` type.
+40. **AI-assistant fit, Charts**: no invented APIs; one wrong assumption about where `App::paint`
+    runs relative to the heartbeat: the first hover probe measured 0.2 ms because the stamp was
+    taken one pass early. Moving the stamp into the paint of the tooltip itself fixed it.
 
 ## Next steps
 

@@ -11,6 +11,8 @@ use cpui::{
 
 use crate::about;
 use crate::alerts::Alerts;
+use crate::charts::ChartsState;
+use crate::charts_ui;
 use crate::cli::Config;
 use crate::cmd::{self, Cmd, Command};
 use crate::crash::{self, PanicReport};
@@ -112,6 +114,14 @@ pub fn files_window() -> Window {
 
 pub fn files_options() -> Options {
     Options::new("Files").size(900, 640).min_size(480, 360)
+}
+
+pub fn charts_window() -> Window {
+    Window::named("charts")
+}
+
+pub fn charts_options() -> Options {
+    Options::new("Charts").size(900, 700).min_size(640, 560)
 }
 
 pub fn images_window() -> Window {
@@ -411,6 +421,8 @@ pub struct Bench {
     pub router: Router,
     pub ed: EditorState,
     pub images: ImagesState,
+    pub charts: ChartsState,
+    pub charts_seen: bool,
     pub files: FilesState,
     pub files_seen: bool,
     import_tx: Sender<import::Msg>,
@@ -538,6 +550,8 @@ impl Bench {
         let editor_dir = cfg.editor_dir.clone();
         let images_dir = cfg.images_dir.clone();
         let files_dir = cfg.files_dir.clone();
+        let charts_db = cfg.db.clone();
+        let chart_decimate = cfg.chart_decimate;
         let cfg_sidebar_collapsed = cfg.sidebar_collapsed;
         Bench {
             cfg,
@@ -581,6 +595,8 @@ impl Bench {
             router: Router::new(start_route),
             ed: EditorState::new(editor_dir),
             images: ImagesState::new(images_dir),
+            charts: ChartsState::new(charts_db, chart_decimate),
+            charts_seen: false,
             files: FilesState::new(files_dir),
             files_seen: false,
             images_seen: false,
@@ -1174,6 +1190,7 @@ impl Bench {
             Cmd::ShowFonts => host.open(fonts_window(), fonts_options()),
             Cmd::ShowLayout => host.open(layout_window(), layout_options()),
             Cmd::ShowImages => host.open(images_window(), images_options()),
+            Cmd::ShowCharts => host.open(charts_window(), charts_options()),
             Cmd::ToggleSidebar => self.toggle_sidebar(),
             Cmd::OpenFile => {
                 self.dialog_request = Some(DialogKind::OpenFile);
@@ -1263,6 +1280,7 @@ impl Bench {
         self.ed.drain();
         self.images.drain();
         self.files.drain();
+        self.charts.drain();
         if self.cfg.watch_panics
             && let Some(report) = crash::take_reports().pop()
         {
@@ -2003,6 +2021,10 @@ impl Bench {
                                 images::show(ui, &mut self.images, sidebar_before + 5.0);
                                 return;
                             }
+                            if self.charts.in_main {
+                                charts_ui::show(ui, &mut self.charts, sidebar_before + 5.0);
+                                return;
+                            }
                             match current {
                                 Route::Home => {
                                     // Toolbar (44 px): database, network and windows, 8 px inside a group, 16 between.
@@ -2084,7 +2106,7 @@ impl Bench {
                                             }
                                         });
                                     } else {
-                                        let columns: Vec<TableColumn> = (0..grid::TITLES.len())
+                                        let mut columns: Vec<TableColumn> = (0..grid::TITLES.len())
                                             .map(|column| {
                                                 let base = TableColumn::new(grid::TITLES[column])
                                                     .sortable()
@@ -2101,6 +2123,14 @@ impl Bench {
                                                 }
                                             })
                                             .collect();
+                                        columns.insert(
+                                            grid::TREND_COLUMN,
+                                            TableColumn::new("Trend").w(120),
+                                        );
+                                        self.charts.set_waker(ui.waker());
+                                        self.charts.ensure_metrics();
+                                        let metrics = self.charts.metrics.clone();
+                                        let accent = theme.accent;
                                         // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
                                         // showed puts that row at the bottom edge, which restores the scroll position;
                                         // then the real selection returns (it is inside that view, so nothing moves).
@@ -2141,6 +2171,11 @@ impl Bench {
                                                 cells.text(row.name());
                                                 cells.text(row.category());
                                                 cells.text(format_args!("{:.2}", row.price));
+                                                let spark =
+                                                    metrics.as_ref().and_then(|m| m.spark(row.id));
+                                                cells.cell(|ui| {
+                                                    charts_ui::sparkline(ui, spark, accent)
+                                                });
                                                 cells.text(grid::format_created(row.created_at()));
                                             });
                                         self.table_rect = Some(table.response().rect());
@@ -2845,6 +2880,10 @@ impl App for Bench {
             self.theme_seen(slot + 1, Instant::now());
             return;
         }
+        if (charts_ui::TAG_LINE..=charts_ui::TAG_TOOLTIP).contains(&tag) {
+            charts_ui::paint(&mut self.charts, tag, frame, rect);
+            return;
+        }
         if tag != HEARTBEAT {
             return;
         }
@@ -2903,6 +2942,9 @@ impl Bench {
         } else if window == images_window() {
             self.images_seen = true;
             images::show(ui, &mut self.images, 0.0);
+        } else if window == charts_window() {
+            self.charts_seen = true;
+            charts_ui::show(ui, &mut self.charts, 0.0);
         } else if window == files_window() {
             self.files_seen = true;
             self.files_view(ui, 0.0);
@@ -2938,6 +2980,8 @@ impl Bench {
             ("Layout Demo".to_string(), "layout".to_string())
         } else if window == images_window() {
             ("Images".to_string(), "images".to_string())
+        } else if window == charts_window() {
+            ("Charts".to_string(), "charts".to_string())
         } else if window == files_window() {
             ("Files".to_string(), "files".to_string())
         } else if let Some(n) = child_number(window) {
@@ -2982,6 +3026,7 @@ impl Bench {
         self.ed.mark_visible(now);
         self.images.mark_visible(now);
         self.files.mark_visible(now);
+        self.charts.mark_visible(now);
         if let Some(probe) = &mut self.sidebar_probe
             && probe.visible.is_none()
             && (self.sidebar_px - probe.from_px).abs() > 0.5

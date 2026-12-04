@@ -23,6 +23,7 @@ use crate::metrics::{self, ms};
 use crate::router::Route;
 use crate::theme::{self, ThemeChoice};
 
+mod charts;
 mod files;
 
 /// Time between the first frame and the first scripted action (the schema's settle time).
@@ -288,6 +289,15 @@ impl Bench {
                         goto(self, 3);
                     }
                 }
+                Some(State::Charts) => {
+                    if !self.charts_seen {
+                        if age >= Duration::from_millis(50) {
+                            self.apply_cmd(Cmd::ShowCharts, ui);
+                        }
+                    } else if self.charts_state_ready() {
+                        goto(self, 3);
+                    }
+                }
                 Some(State::About) => {
                     if !self.about_seen {
                         if age >= Duration::from_millis(50) {
@@ -408,6 +418,8 @@ impl Bench {
                 | Scenario::TableResize
                 | Scenario::Routes
                 | Scenario::InputLatency
+                | Scenario::ChartStream
+                | Scenario::ChartInteract
         );
         if needs_db && self.cfg.db.is_none() {
             fail("--scenario needs --db=<path>");
@@ -1777,7 +1789,8 @@ impl Bench {
                 }
             }
             _ => {
-                self.files_scenario(ui, kind, stage, settled, now);
+                let _ = self.files_scenario(ui, kind, stage, settled, now)
+                    || self.charts_scenario(ui, kind, stage, settled, now);
             }
         }
     }

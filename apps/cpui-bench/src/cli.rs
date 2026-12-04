@@ -37,6 +37,8 @@ pub enum Scenario {
     MdLoad,
     MdScroll,
     FileWatch,
+    ChartStream,
+    ChartInteract,
 }
 
 impl Scenario {
@@ -72,6 +74,8 @@ impl Scenario {
             "md-load" => Scenario::MdLoad,
             "md-scroll" => Scenario::MdScroll,
             "file-watch" => Scenario::FileWatch,
+            "chart-stream" => Scenario::ChartStream,
+            "chart-interact" => Scenario::ChartInteract,
             _ => return None,
         })
     }
@@ -108,6 +112,8 @@ impl Scenario {
             Scenario::MdLoad => "md-load",
             Scenario::MdScroll => "md-scroll",
             Scenario::FileWatch => "file-watch",
+            Scenario::ChartStream => "chart-stream",
+            Scenario::ChartInteract => "chart-interact",
         }
     }
 }
@@ -131,6 +137,7 @@ pub enum State {
     Images,
     FilesCsv,
     FilesMd,
+    Charts,
 }
 
 impl State {
@@ -152,6 +159,7 @@ impl State {
             "images" => State::Images,
             "files-csv" => State::FilesCsv,
             "files-md" => State::FilesMd,
+            "charts" => State::Charts,
             _ => return None,
         })
     }
@@ -182,6 +190,9 @@ pub struct Config {
     pub files_dir: Option<PathBuf>,
     /// A CSV or Markdown file to open in the Files view at start (`--open=<path>`).
     pub open: Option<PathBuf>,
+    /// Draw the live chart's lines decimated to one segment pair per pixel column (default: every
+    /// segment, the stress case).
+    pub chart_decimate: bool,
     /// Start with the routing sidebar collapsed (`--sidebar=collapsed`).
     pub sidebar_collapsed: bool,
     /// Take the reports of the panic hook (`crash.rs`). On for the app; the hook's queue is
@@ -222,6 +233,7 @@ impl Default for Config {
             images_dir: None,
             files_dir: None,
             open: None,
+            chart_decimate: false,
             sidebar_collapsed: false,
             watch_panics: false,
             http_base: DEFAULT_HTTP_BASE.to_string(),
@@ -256,6 +268,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--editor-dir" => config.editor_dir = Some(PathBuf::from(need(value)?)),
             "--images-dir" => config.images_dir = Some(PathBuf::from(need(value)?)),
             "--files-dir" => config.files_dir = Some(PathBuf::from(need(value)?)),
+            "--chart-decimate" => config.chart_decimate = true,
             "--open" => config.open = Some(PathBuf::from(need(value)?)),
             "--sidebar" => {
                 config.sidebar_collapsed = match need(value)?.as_str() {
@@ -406,6 +419,8 @@ mod tests {
             "md-load",
             "md-scroll",
             "file-watch",
+            "chart-stream",
+            "chart-interact",
         ] {
             assert_eq!(Scenario::parse(name).unwrap().name(), name);
         }

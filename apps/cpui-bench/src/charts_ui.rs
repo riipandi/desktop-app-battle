@@ -1,0 +1,557 @@
+//! The Charts window: a live line chart, a bar chart, a scatter plot with hover, pan and zoom,
+//! and the sparkline cell of the data grid. cpui has no chart widget, so the three charts are
+//! custom areas painted through `App::paint` with `Frame` (strokes, rectangles, text); the
+//! sparklines use the `Painter` of `ui.canvas`.
+//!
+//! cpui has no gradient and no concave polygon, so the charts are lines, dots and bars, and no
+//! trackpad pinch event, so zoom is Cmd + scroll, the buttons, or the scenario.
+
+use std::time::Instant;
+
+use cpui::{Color, Font, Frame, IconName, Place, Rect, Sizing, Stroke, Ui};
+
+use crate::app::thousands;
+use crate::charts::{
+    CATEGORIES, ChartsState, DOMAIN, HISTORY, POINTS_PER_S, Palette, SERIES, View,
+};
+
+/// Tags of the custom areas (`App::paint` receives them).
+pub const TAG_LINE: u32 = 200;
+pub const TAG_BARS: u32 = 201;
+pub const TAG_SCATTER: u32 = 202;
+pub const TAG_TOOLTIP: u32 = 203;
+
+const PAD: f32 = 16.0;
+/// Segments per `Frame::stroke` call (see the research note: one call per series was slower).
+const CHUNK: usize = 200;
+const LINE_HEIGHT: f32 = 220.0;
+/// The least height of the bar chart and the scatter plot (with their titles); they grow with the window.
+const PANEL_MIN: f32 = 190.0;
+const BARS_WIDTH: f32 = 300.0;
+/// Space inside a chart's rectangle for the axis labels.
+const LEFT: f32 = 44.0;
+const TOP: f32 = 8.0;
+const RIGHT: f32 = 8.0;
+const BOTTOM: f32 = 22.0;
+/// A point this close to the pointer (px) is the hovered one.
+const HOVER_RADIUS: f32 = 8.0;
+/// Scroll that zooms by a factor of two with Cmd held, and the pan per scroll unit.
+const ZOOM_PER_SCROLL: f32 = 0.004;
+
+pub fn plot_of(rect: Rect) -> Rect {
+    Rect::new(
+        rect.x + LEFT,
+        rect.y + TOP,
+        (rect.w - LEFT - RIGHT).max(1.0),
+        (rect.h - TOP - BOTTOM).max(1.0),
+    )
+}
+
+/// The window: a header, the live chart, and the bar chart next to the scatter plot. `left` is
+/// the width left of it in the window (the sidebar, when the charts replace a page).
+pub fn show(ui: &mut Ui<'_>, charts: &mut ChartsState, left: f32) {
+    charts.set_waker(ui.waker());
+    charts.reduce_motion = crate::platform::reduce_motion();
+    charts.ensure_window_data();
+    charts.touch();
+    let theme = ui.theme();
+    charts.palette = Some(Palette::of(&theme));
+    let palette = Palette::of(&theme);
+    handle_input(ui, charts);
+    if charts.growing() {
+        ui.request_repaint();
+    }
+    // The live chart moves with every new point.
+    ui.request_repaint();
+    let _ = left;
+    let status = match (&charts.error, charts.live_ready()) {
+        (Some(error), _) => format!("Could not read the data: {error}"),
+        (None, false) => "Loading\u{2026}".to_string(),
+        (None, true) => format!(
+            "{SERIES} series \u{b7} {} points each \u{b7} {POINTS_PER_S:.0} new points per second",
+            thousands(HISTORY)
+        ),
+    };
+    let panel =
+        (ui.window_size().1 - 44.0 - 1.0 - 2.0 * PAD - 24.0 - LINE_HEIGHT - 24.0 - 32.0 - 40.0)
+            .max(PANEL_MIN);
+    // The bars and the scatter plot repaint only when what they show changes; the live chart
+    // repaints every frame.
+    let theme_bits = u64::from(theme.is_dark());
+    let scatter_rev = revision(&[
+        u64::from(charts.view.x0.to_bits()),
+        u64::from(charts.view.x1.to_bits()),
+        u64::from(charts.view.y0.to_bits()),
+        u64::from(charts.view.y1.to_bits()),
+        charts.scatter.as_ref().map_or(0, |d| d.xs.len() as u64),
+        theme_bits,
+    ]);
+    let bars_rev = revision(&[
+        u64::from(charts.bar_growth().to_bits()),
+        charts.bars.len() as u64,
+        theme_bits,
+    ]);
+    let zoom = DOMAIN / charts.view.width();
+    let mut reload = false;
+    let mut zoom_step: Option<f32> = None;
+    let mut reset = false;
+    ui.column().fill().children(|ui| {
+        ui.row()
+            .w_fill()
+            .h(44)
+            .px(16)
+            .gap(12)
+            .items_center()
+            .bg(theme.surface)
+            .children(|ui| {
+                ui.text("Charts").font_bold();
+                ui.spacer();
+                ui.text(status.as_str()).muted().text_sm();
+            });
+        ui.separator();
+        ui.column().w_fill().h_fill().p(PAD).gap(12).children(|ui| {
+            // Legend of the live chart.
+            ui.row().gap(16).items_center().children(|ui| {
+                ui.text("Live metrics").font_medium();
+                for (n, color) in palette.series.iter().enumerate() {
+                    ui.row().gap(6).items_center().children(|ui| {
+                        ui.column()
+                            .w(10)
+                            .h(10)
+                            .bg(*color)
+                            .rounded(2)
+                            .children(|_| {});
+                        ui.text(format_args!("Series {}", n + 1)).muted().text_sm();
+                    });
+                }
+            });
+            ui.custom_area(TAG_LINE, Sizing::FILL, LINE_HEIGHT);
+            ui.row().w_fill().gap(PAD).children(|ui| {
+                ui.column().w(BARS_WIDTH).gap(8).children(|ui| {
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.text("Items per category").font_medium();
+                        ui.spacer();
+                        if ui.button("Reload").small().clicked() {
+                            reload = true;
+                        }
+                    });
+                    ui.custom_area(TAG_BARS, BARS_WIDTH, panel)
+                        .revision(bars_rev);
+                });
+                ui.column().w_fill().gap(8).children(|ui| {
+                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                        ui.text("100,000 points").font_medium();
+                        ui.spacer();
+                        ui.text(format_args!("{zoom:.1}\u{d7}")).muted().text_sm();
+                        if ui
+                            .button("Zoom Out")
+                            .icon(IconName::Minus)
+                            .icon_only()
+                            .small()
+                            .tooltip("Zoom Out")
+                            .clicked()
+                        {
+                            zoom_step = Some(2.0);
+                        }
+                        if ui
+                            .button("Zoom In")
+                            .icon(IconName::Plus)
+                            .icon_only()
+                            .small()
+                            .tooltip("Zoom In")
+                            .clicked()
+                        {
+                            zoom_step = Some(0.5);
+                        }
+                        if ui.button("Reset").small().clicked() {
+                            reset = true;
+                        }
+                    });
+                    ui.custom_area(TAG_SCATTER, Sizing::FILL, panel)
+                        .revision(scatter_rev);
+                });
+            });
+        });
+    });
+    hover_card(ui, charts, &theme);
+    if reload {
+        charts.reload_bars();
+    }
+    if let Some(factor) = zoom_step {
+        charts.view.zoom(factor, (DOMAIN / 2.0, DOMAIN / 2.0));
+    }
+    if reset {
+        charts.view = View::FULL;
+    }
+}
+
+/// The ring around the hovered point and the tooltip card, as cpui overlays (layers above the
+/// page) so that moving between points does not repaint the 100,000 dots under them.
+fn hover_card(ui: &mut Ui<'_>, charts: &ChartsState, theme: &cpui::Theme) {
+    let (Some(i), Some(data), Some(rect)) = (charts.hover, &charts.scatter, charts.rects[2]) else {
+        return;
+    };
+    let plot = plot_of(rect);
+    let (sx, sy) = charts.view.to_screen(plot, data.xs[i], data.ys[i]);
+    let name = data
+        .names
+        .get(data.cats[i] as usize)
+        .map_or("", String::as_str);
+    let head = format!("#{} \u{b7} {name}", thousands(i + 1));
+    let tail = format!("x {:.2}, y {:.2}", data.xs[i], data.ys[i]);
+    let fonts = ui.font_system();
+    let width = fonts
+        .measure(Font::ui(theme.font_size), &head)
+        .max(fonts.measure(Font::ui(theme.font_size_sm), &tail))
+        + 20.0;
+    let x = if sx + 12.0 + width > plot.x + plot.w {
+        sx - 12.0 - width
+    } else {
+        sx + 12.0
+    };
+    ui.overlay(Place::At(sx - 6.0, sy - 6.0))
+        .w(12)
+        .h(12)
+        .border(2, theme.foreground)
+        .rounded(6)
+        .children(|_| {});
+    ui.overlay(Place::At(x, sy - 22.0))
+        .px(10)
+        .py(6)
+        .gap(2)
+        .bg(theme.tooltip)
+        .rounded(6)
+        .children(|ui| {
+            ui.text(head.as_str()).text_color(theme.tooltip_foreground);
+            ui.text(tail.as_str())
+                .text_sm()
+                .text_color(theme.tooltip_foreground);
+            ui.custom_area(TAG_TOOLTIP, 1, 1);
+        });
+}
+
+/// A number that changes when any of `parts` does (FNV-1a), for `CustomArea::revision`.
+fn revision(parts: &[u64]) -> u64 {
+    parts.iter().fold(0xcbf2_9ce4_8422_2325, |hash, part| {
+        (hash ^ part).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Hover, drag and scroll on the scatter plot, using the rectangle of its last paint.
+fn handle_input(ui: &Ui<'_>, charts: &mut ChartsState) {
+    let input = ui.input();
+    let pointer = charts.pointer_override.or(input.pointer);
+    charts.pointer = pointer;
+    let Some(rect) = charts.rects[2] else {
+        charts.hover = None;
+        return;
+    };
+    let plot = plot_of(rect);
+    let inside = pointer.filter(|(x, y)| {
+        *x >= plot.x && *x <= plot.x + plot.w && *y >= plot.y && *y <= plot.y + plot.h
+    });
+    // Drag pans: the data under the pointer follows it.
+    if charts.pointer_override.is_none() {
+        match (input.pressed, input.down, inside, charts.dragging) {
+            (true, _, Some(at), _) => charts.dragging = Some(at),
+            (_, true, _, Some(from)) => {
+                if let Some(at) = pointer {
+                    let (dx, dy) = (at.0 - from.0, at.1 - from.1);
+                    let view = charts.view;
+                    charts
+                        .view
+                        .pan(-dx / plot.w * view.width(), dy / plot.h * view.height());
+                    charts.dragging = Some(at);
+                }
+            }
+            _ => charts.dragging = None,
+        }
+        if let Some(at) = inside {
+            if input.command && input.scroll != 0.0 {
+                let about = charts.view.to_data(plot, at.0, at.1);
+                charts
+                    .view
+                    .zoom((-input.scroll * ZOOM_PER_SCROLL).exp(), about);
+            } else if input.scroll != 0.0 || input.scroll_x != 0.0 {
+                let view = charts.view;
+                charts.view.pan(
+                    -input.scroll_x / plot.w * view.width(),
+                    input.scroll / plot.h * view.height(),
+                );
+            }
+        }
+    }
+    charts.hover = match (inside, charts.dragging) {
+        (Some(at), None) => charts.nearest(plot, at, HOVER_RADIUS),
+        _ => None,
+    };
+}
+
+/// The sparkline cell of the data grid: 32 points as a polyline, scaled to its own range.
+pub fn sparkline(ui: &mut Ui<'_>, points: Option<&[f32]>, color: Color) {
+    ui.canvas(96, 20).paint(|p| {
+        let Some(points) = points else { return };
+        let (min, max) = points
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+        let range = (max - min).max(f32::EPSILON);
+        let step = 96.0 / (points.len().max(2) - 1) as f32;
+        let at = |n: usize, v: f32| (n as f32 * step, 18.0 - (v - min) / range * 16.0);
+        for (n, pair) in points.windows(2).enumerate() {
+            p.line(at(n, pair[0]), at(n + 1, pair[1]), 1.5, color);
+        }
+    });
+}
+
+// ---- painting -------------------------------------------------------------------------------
+
+pub fn paint(charts: &mut ChartsState, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+    let Some(palette) = charts.palette else {
+        return;
+    };
+    charts.note_drawn();
+    match tag {
+        TAG_LINE => {
+            charts.rects[0] = Some(rect);
+            line_chart(charts, &palette, frame, rect);
+        }
+        TAG_BARS => {
+            charts.rects[1] = Some(rect);
+            bar_chart(charts, &palette, frame, rect);
+        }
+        TAG_SCATTER => {
+            charts.rects[2] = Some(rect);
+            scatter_plot(charts, &palette, frame, rect);
+        }
+        TAG_TOOLTIP => {
+            // The tooltip card is a cpui overlay; this 1 px area inside it is painted with it, so
+            // this is the moment the frame that shows it is handed to the display.
+            if let Some(probe) = &mut charts.probe {
+                probe.visible.get_or_insert_with(Instant::now);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn label(frame: &mut Frame<'_>, palette: &Palette, at: (f32, f32), text: &str, clip: Rect) {
+    frame.text(Font::ui(11.0), at, text, palette.muted, clip);
+}
+
+fn gridlines(frame: &mut Frame<'_>, palette: &Palette, plot: Rect, rows: u32, clip: Rect) {
+    let lines: Vec<Stroke> = (0..=rows)
+        .map(|n| {
+            let y = plot.y + plot.h * n as f32 / rows as f32;
+            Stroke::Line(plot.x, y, plot.x + plot.w, y)
+        })
+        .collect();
+    frame.stroke(&lines, 1.0, palette.grid, clip);
+}
+
+fn line_chart(charts: &mut ChartsState, palette: &Palette, frame: &mut Frame<'_>, rect: Rect) {
+    let plot = plot_of(rect);
+    gridlines(frame, palette, plot, 4, rect);
+    let (mut min, mut max) = (f32::MAX, f32::MIN);
+    for series in &charts.live {
+        for value in series {
+            min = min.min(*value);
+            max = max.max(*value);
+        }
+    }
+    if min > max {
+        label(
+            frame,
+            palette,
+            (plot.x, plot.y + 14.0),
+            "Waiting for data\u{2026}",
+            rect,
+        );
+        return;
+    }
+    let pad = ((max - min) * 0.05).max(0.5);
+    let (lo, hi) = (min - pad, max + pad);
+    for n in 0..=4 {
+        let value = hi - (hi - lo) * n as f32 / 4.0;
+        let y = plot.y + plot.h * n as f32 / 4.0;
+        label(
+            frame,
+            palette,
+            (rect.x + 4.0, y + 4.0),
+            &format!("{value:.0}"),
+            rect,
+        );
+    }
+    let step = plot.w / (HISTORY - 1) as f32;
+    let mut strokes = std::mem::take(&mut charts.scratch);
+    for (series, color) in charts.live.iter().zip(palette.series) {
+        strokes.clear();
+        let count = series.len();
+        // The newest point sits at the right edge; the line grows from there to the left.
+        let point = |i: usize, value: &f32| {
+            (
+                plot.x + plot.w - (count - 1 - i) as f32 * step,
+                plot.y + plot.h - (value - lo) / (hi - lo) * plot.h,
+            )
+        };
+        if charts.decimate {
+            decimate(
+                series.iter().enumerate().map(|(i, v)| point(i, v)),
+                plot.x,
+                &mut strokes,
+            );
+        } else {
+            let mut previous: Option<(f32, f32)> = None;
+            for (i, value) in series.iter().enumerate() {
+                let (x, y) = point(i, value);
+                if let Some((px, py)) = previous {
+                    strokes.push(Stroke::Line(px, py, x, y));
+                }
+                previous = Some((x, y));
+            }
+        }
+        for chunk in strokes.chunks(CHUNK) {
+            frame.stroke(chunk, 1.5, color, plot);
+        }
+    }
+    charts.scratch = strokes;
+    label(
+        frame,
+        palette,
+        (plot.x, rect.y + rect.h - 6.0),
+        &format!("Last {} samples", thousands(HISTORY)),
+        rect,
+    );
+}
+
+/// One vertical min-to-max segment per pixel column, joined by a segment from the last point of a
+/// column to the first of the next: the same picture as the full polyline with at most two
+/// segments per column instead of one per point.
+fn decimate(points: impl Iterator<Item = (f32, f32)>, left: f32, out: &mut Vec<Stroke>) {
+    let mut column = i64::MIN;
+    let (mut first, mut last, mut low, mut high) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let mut previous: Option<(f32, f32)> = None;
+    let mut flush = |column: i64, first: f32, last: f32, low: f32, high: f32| {
+        let x = left + column as f32 + 0.5;
+        if let Some((px, py)) = previous {
+            out.push(Stroke::Line(px, py, x, first));
+        }
+        if high - low > 0.3 {
+            out.push(Stroke::Line(x, low, x, high));
+        }
+        previous = Some((x, last));
+    };
+    for (x, y) in points {
+        let c = (x - left).floor() as i64;
+        if c != column {
+            if column != i64::MIN {
+                flush(column, first, last, low, high);
+            }
+            (column, first, low, high) = (c, y, y, y);
+        }
+        last = y;
+        low = low.min(y);
+        high = high.max(y);
+    }
+    if column != i64::MIN {
+        flush(column, first, last, low, high);
+    }
+}
+
+fn bar_chart(charts: &ChartsState, palette: &Palette, frame: &mut Frame<'_>, rect: Rect) {
+    if charts.bars.is_empty() {
+        label(
+            frame,
+            palette,
+            (rect.x, rect.y + 16.0),
+            "Loading\u{2026}",
+            rect,
+        );
+        return;
+    }
+    let max = charts
+        .bars
+        .iter()
+        .map(|(_, n)| *n)
+        .max()
+        .unwrap_or(1)
+        .max(1) as f32;
+    let growth = charts.bar_growth();
+    let (name_w, value_w) = (74.0, 52.0);
+    let room = (rect.w - name_w - value_w).max(10.0);
+    let row = (rect.h / charts.bars.len() as f32).min(28.0);
+    for (n, (name, count)) in charts.bars.iter().enumerate() {
+        let y = rect.y + n as f32 * row;
+        frame.text(
+            Font::ui(12.0),
+            (rect.x, y + row * 0.62),
+            name,
+            palette.text,
+            rect,
+        );
+        let width = (*count as f32 / max * room * growth).max(0.0);
+        let bar = Rect::new(rect.x + name_w, y + 4.0, width, row - 8.0);
+        if bar.w > 0.5 {
+            frame.rounded(bar, 3.0, palette.categories[n % CATEGORIES]);
+        }
+        let shown = (*count as f32 * growth).round() as usize;
+        frame.text(
+            Font::ui(11.0),
+            (bar.x + width + 6.0, y + row * 0.62),
+            &thousands(shown),
+            palette.muted,
+            rect,
+        );
+    }
+}
+
+fn scatter_plot(charts: &mut ChartsState, palette: &Palette, frame: &mut Frame<'_>, rect: Rect) {
+    let plot = plot_of(rect);
+    frame.rect(plot, palette.surface);
+    let Some(data) = charts.scatter.clone() else {
+        label(
+            frame,
+            palette,
+            (plot.x + 8.0, plot.y + 20.0),
+            "Loading\u{2026}",
+            rect,
+        );
+        return;
+    };
+    let view = charts.view;
+    // Axis ticks: five on each axis.
+    for n in 0..=4 {
+        let fraction = n as f32 / 4.0;
+        let (x, y) = (
+            plot.x + plot.w * fraction,
+            plot.y + plot.h * (1.0 - fraction),
+        );
+        label(
+            frame,
+            palette,
+            (x - 8.0, plot.y + plot.h + 14.0),
+            &format!("{:.0}", view.x0 + view.width() * fraction),
+            rect,
+        );
+        label(
+            frame,
+            palette,
+            (rect.x + 8.0, y + 4.0),
+            &format!("{:.0}", view.y0 + view.height() * fraction),
+            rect,
+        );
+    }
+    let mut dots = std::mem::take(&mut charts.dots);
+    for bucket in &mut dots {
+        bucket.clear();
+    }
+    for (i, (&x, &y)) in data.xs.iter().zip(&data.ys).enumerate() {
+        let (sx, sy) = view.to_screen(plot, x, y);
+        if sx >= plot.x && sx <= plot.x + plot.w && sy >= plot.y && sy <= plot.y + plot.h {
+            dots[data.cats[i] as usize % CATEGORIES].push(Stroke::Line(sx, sy, sx + 0.01, sy));
+        }
+    }
+    for (bucket, color) in dots.iter().zip(palette.categories) {
+        frame.stroke(bucket, 2.5, color, plot);
+    }
+    charts.dots = dots;
+}
