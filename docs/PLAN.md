@@ -14,15 +14,13 @@ flowchart LR
   p5 --> p6["6. Final report"]
 ```
 
-## Where things stand (2026-12-04)
+## Where things stand (2026-12-05)
 
-- Phase 1 of the test app is built in all three apps, on the shared scenario schema and design
-  spec, with gaps recorded.
-- Phase 2 batch B (routing, themes, editor, layout, images, accessibility, IME, clipboard and drag
-  and drop, dialogs, notifications, crash handling) was started in all three apps and stopped part
-  way: gpui has routing, themes, editor, layout, and crash handling; cpui has routing, themes,
-  editor, and layout; rune has routing. The ledger shows each cell. Each app's research note has a
-  "Next steps" line where the agent stopped.
+- Phases 1 and 2 of this plan are done: batch B and batch C are built in all three apps, each cell
+  `done`, `partial`, or `gap` in the ledger, with gaps in `KNOWN_ISSUES.md`.
+- Open before the full benchmark: KI-133 (Rune draws about 60 frames per second at 10–17% CPU
+  while idle; needs a bisect) and KI-074 (keep the app window in front during scenarios).
+- Next: phase 3 (packaging).
 - Preliminary benchmark and initial report: `results/2026-12-04-prelim/`,
   [`reports/2026-12-04-initial.md`](reports/2026-12-04-initial.md).
 
