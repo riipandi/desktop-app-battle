@@ -2094,11 +2094,11 @@ pub async fn prepare_state(
             });
             open_file(&this, cx, path).await?;
             if csv {
-                // Sorted by a column, as the screenshot list asks.
+                // Sorted by a visible column, as the screenshot list asks, so the arrow shows.
                 let column = this.update(cx, |view, cx| {
                     view.files_page
                         .as_ref()
-                        .and_then(|files| files.read(cx).column_index("score"))
+                        .and_then(|files| files.read(cx).column_index("name"))
                 })?;
                 let (sender, receiver) = async_channel::bounded(2);
                 this.update_in(cx, |view, window, cx| {
