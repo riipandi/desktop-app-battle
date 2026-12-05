@@ -1775,6 +1775,37 @@ token has Save Token, Read Back and Remove for a dummy token.
   earlier run.
 - **Effort**: about 40 minutes; no API surprises.
 
+## App folders and logging
+
+Verdict: **not in cpui; the app wrote the lookup and the logger.** cpui at `f4a1586` has no
+per-user data, config, cache or log folder API and no logger: searching `vendor/cpui` for
+`application support`, `data_dir`, `app_dir`, `config_dir`, `Library/Logs`, `ProjectDirs`, `log::`,
+`tracing` and `env_logger` finds only font-search paths
+(`crates/cpui-render/src/text/font_path.rs:331-352`) and unrelated test names. No rotation either.
+
+- **What the app uses**: `shared/app_log.rs` (copied unchanged; `make check-shared` passes) with
+  `builtin = None`. Folders: `APP_DATA_DIR` / `APP_LOG_DIR`, else
+  `~/Library/Application Support/dev.battle.cpui` and `~/Library/Logs/dev.battle.cpui`. The log is
+  `cpui-bench.log` (5 MB rotation to `cpui-bench.1.log`), started in `main` right after the crash
+  hook, so panics reach the file through the shared hook. `log = "0.4"` is a direct dependency now
+  (it was in the lockfile already, 0.4.35).
+- **Data folder use**: without `--db` the app opens `<data>/battle.db` when it exists (not for
+  `--scenario=...` runs, which keep their placeholder rows without `--db`). `find_fixture`
+  (editor, images, files) tries the CLI flag, then `<data>/<name>`, then the `results/tmp` walk-up.
+  `--scenario=term-flood` has no code in this app (no fixture to look up).
+- **Log content**: startup line, window open and close, DB query and insert, HTTP fetches, file
+  open and load, update check and install, deep links and opened files, activation policy
+  switches, quit reason. The old `eprintln!` errors (tray, menu, hotkey, notification, sort
+  thread, theme file, activation policy) are `log::error!` now; trace output behind
+  `CPUI_BENCH_TRACE`, `fail()` and the CLI errors stay on stderr.
+- **Help > Show Log Folder** runs `open <logs>`; the menu item is a normal muda item.
+- **Checked**: `APP_DATA_DIR=<tmp>/data make install-data APP=cpui`, then the release binary with
+  both variables and no `--db`: the grid loaded 10,000 rows from `battle.db`, the log held the
+  startup line, the window, the query (4 ms) and, after the close button, the quit reason; the menu
+  item opened a Finder window named `logs`.
+- **Gap**: the window-closed line prints cpui's `Window` id (`Window(Id(...))`), not the name,
+  because the name is only known when the window opens.
+
 ## Animation
 
 Verdict: **a small built-in animation layer that drives cpui's own widgets from one duration;
@@ -2120,6 +2151,12 @@ Friction log, in the order it happened. Times are rough.
     with screen coordinates aimed at the view. A slip of mine: staging hunks from a zero-context
     diff with a script put two hunks in the wrong commits, so two follow-up fix commits repair
     the history instead of an amend.
+54. **App data and logs** (about 1.5 h). cpui has no folder API or logger, so the app adds
+    `log` and the shared module (nothing to fight there). The one catch was the order in `main`:
+    the logger must start after `crash::install_hook()`, and the default database needs the data
+    folder before `Bench::new` takes the config. The log lines went into the places where worker
+    messages are applied (`apply_db`, `apply_http`, `Files::apply`), so the durations come from the
+    messages already there and the UI thread logs only once per operation.
 
 ## Next steps
 
