@@ -14,6 +14,7 @@ How they were taken:
   light set was taken with the system in light mode, the dark set with the system in dark mode.
   The apps ran from the packaged `.app` layout, so the app menu carries the product name.
 - `dmg`: the mounted DMG window from `dist/`.
+- `context` (CPUI): a window capture; `--state=context` sends the right click to row 3 itself.
 
 ## main
 
@@ -91,10 +92,10 @@ Cmd+Tab switcher and Dock with the app in tray-only mode (absent).
 
 Context menu on a list row.
 
-| Rune                                          | CPUI                                                                                                                                                                         | GPUI                                          |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| ![rune context light](rune/context-light.png) | not available: System Events listed only the three window buttons for the window, so a script cannot right-click a row; the state only selects row 2. Manual capture needed. | ![gpui context light](gpui/context-light.png) |
-| ![rune context dark](rune/context-dark.png)   | not available: System Events listed only the three window buttons for the window, so a script cannot right-click a row; the state only selects row 2. Manual capture needed. | ![gpui context dark](gpui/context-dark.png)   |
+| Rune                                          | CPUI                                          | GPUI                                          |
+| --------------------------------------------- | --------------------------------------------- | --------------------------------------------- |
+| ![rune context light](rune/context-light.png) | ![cpui context light](cpui/context-light.png) | ![gpui context light](gpui/context-light.png) |
+| ![rune context dark](rune/context-dark.png)   | ![cpui context dark](cpui/context-dark.png)   | ![gpui context dark](gpui/context-dark.png)   |
 
 ## about
 
