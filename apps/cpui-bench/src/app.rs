@@ -587,7 +587,8 @@ pub struct Bench {
     pub dock_hidden: bool,
     /// "Keep Running When Closed": closing the main window keeps the process and tray.
     pub keep_running: bool,
-    applied_dock_hidden: bool,
+    /// The activation policy now in force: accessory (no Dock icon, no menu bar) or regular.
+    applied_accessory: bool,
 
     pub frames: FrameRecorder,
     /// Start time of the frame the latest main-window `ui` pass belongs to (`Ui::elapsed`).
@@ -772,7 +773,7 @@ impl Bench {
             hidden_by_tray: false,
             dock_hidden: false,
             keep_running,
-            applied_dock_hidden: false,
+            applied_accessory: false,
             frames: FrameRecorder::default(),
             frame_stamp: std::time::Duration::ZERO,
             counted_stamp: None,
@@ -904,8 +905,17 @@ impl Bench {
             self.hidden_by_tray = true;
         }
         self.close_all = false;
-        if self.cfg.tray && self.dock_hidden != self.applied_dock_hidden {
-            self.apply_dock_policy();
+        if self.cfg.tray {
+            let open = windows.len()
+                + outcome
+                    .open
+                    .iter()
+                    .filter(|(window, _)| !windows.contains(window))
+                    .count();
+            let accessory = want_accessory(self.dock_hidden, open);
+            if accessory != self.applied_accessory {
+                self.apply_dock_policy(accessory);
+            }
         }
         if self.cfg.tray && self.cfg.scenario.is_none() {
             let open = (1..=MAX_CHILDREN)
@@ -969,26 +979,28 @@ impl Bench {
         outcome
     }
 
-    /// Applies `dock_hidden` to the activation policy. Windows, the tray icon and the global
-    /// hotkey are untouched by the change; going back to a regular app also brings it forward.
-    fn apply_dock_policy(&mut self) {
-        let hidden = self.dock_hidden;
-        if platform::set_dock_hidden(hidden) {
+    /// Switches the activation policy. Windows, the tray icon and the global hotkey are untouched
+    /// by the change; a regular app is also brought forward so its menu bar shows.
+    fn apply_dock_policy(&mut self, accessory: bool) {
+        let reason = match (accessory, self.dock_hidden) {
+            (true, _) => "Hide from Dock is on and the last window closed",
+            (false, true) => {
+                "a window is open in tray-only mode (the menu bar needs a regular app)"
+            }
+            (false, false) => "Hide from Dock is off",
+        };
+        // Whatever the system says, do not retry on every update.
+        self.applied_accessory = accessory;
+        if platform::set_dock_hidden(accessory) {
             log::info!(
-                "activation policy: {}",
-                if hidden {
-                    "accessory (tray-only)"
-                } else {
-                    "regular"
-                }
+                "activation policy: {}: {reason}",
+                if accessory { "accessory" } else { "regular" }
             );
-            self.applied_dock_hidden = hidden;
-            if !hidden || self.cfg.tray_only {
+            if !accessory {
                 platform::activate();
             }
         } else {
-            log::error!("the system refused the activation policy change");
-            self.dock_hidden = self.applied_dock_hidden;
+            log::error!("the system refused the activation policy change ({reason})");
         }
     }
 
@@ -3466,6 +3478,12 @@ impl Bench {
             });
         });
     }
+}
+
+/// Tray-only mode ("Hide from Dock") is an accessory app only while no window is open: an
+/// accessory app has no menu bar, so any open window makes the app regular until the last closes.
+pub fn want_accessory(dock_hidden: bool, open_windows: usize) -> bool {
+    dock_hidden && open_windows == 0
 }
 
 /// The app quits when the main window is gone, unless the tray hid it or the app stays running

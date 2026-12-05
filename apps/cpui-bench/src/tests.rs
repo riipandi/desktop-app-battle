@@ -9,7 +9,7 @@ use cpui::accesskit::{Node, Role};
 use cpui::{Context, FrameOutput, Offscreen, Theme, Waker, Window};
 use rusqlite::Connection;
 
-use crate::app::{Bench, child_window, should_quit};
+use crate::app::{Bench, child_window, should_quit, want_accessory};
 use crate::cli::Config;
 use crate::cmd::{Cmd, default_keymap};
 use crate::data::Source;
@@ -339,6 +339,21 @@ fn keep_running_toggles_and_saves_to_the_data_folder() {
     app.update_core(&[Window::MAIN], &waker, false);
     assert!(!app.keep_running && !crate::settings::load_keep_running(&dir));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn tray_only_is_accessory_only_while_no_window_is_open() {
+    assert!(
+        want_accessory(true, 0),
+        "tray-only, no window: no Dock, no menu bar"
+    );
+    assert!(!want_accessory(true, 1), "a window needs the menu bar");
+    assert!(!want_accessory(true, 3));
+    assert!(
+        !want_accessory(false, 0),
+        "Hide from Dock off: always regular"
+    );
+    assert!(!want_accessory(false, 2));
 }
 
 #[test]
