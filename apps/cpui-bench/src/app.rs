@@ -2256,7 +2256,10 @@ impl Bench {
                         {
                             commands.push(Cmd::ToggleSidebar);
                         }
-                        ui.text(about::APP_NAME).font_bold();
+                        // The native title bar already shows the name.
+                        if !self.cfg.native_titlebar {
+                            ui.text(about::APP_NAME).font_bold();
+                        }
                     });
                     let search = ui
                         .text_input(&mut self.search)
