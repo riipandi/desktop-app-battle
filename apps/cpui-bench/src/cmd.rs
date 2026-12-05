@@ -22,6 +22,8 @@ pub enum Cmd {
     Quit,
     /// The app menu's Quit (Cmd+Q): tray-only mode closes the windows and keeps running.
     QuitApp,
+    /// Help > Show Log Folder.
+    ShowLogs,
     /// A left click on the tray icon itself.
     IconClicked,
     Settings,
@@ -77,6 +79,7 @@ impl Cmd {
             "child" => Cmd::OpenChild,
             "update" => Cmd::CheckUpdate,
             "quit" => Cmd::Quit,
+            "logs" => Cmd::ShowLogs,
             "app_quit" => Cmd::QuitApp,
             "settings" => Cmd::Settings,
             "load" => Cmd::LoadDb,

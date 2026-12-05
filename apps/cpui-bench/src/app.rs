@@ -834,6 +834,9 @@ impl Bench {
             }
         }
 
+        for window in self.announced.iter().filter(|w| !windows.contains(w)) {
+            log::info!("window closed: {window:?}");
+        }
         self.announced.retain(|window| windows.contains(window));
         // Closing the Web View window drops the native view.
         if self.web.has_view() && !self.web.in_main && !windows.contains(&web_window()) {
@@ -942,6 +945,14 @@ impl Bench {
         }
         let after: &[Window] = if main_after { &[Window::MAIN] } else { &[] };
         if should_quit(after, self.hidden_by_tray, self.dock_hidden) || self.want_quit {
+            log::info!(
+                "quit: {}",
+                if self.want_quit {
+                    "requested (scenario finished or update installed)"
+                } else {
+                    "the main window closed"
+                }
+            );
             outcome.quit = true;
         }
         outcome
@@ -952,12 +963,20 @@ impl Bench {
     fn apply_dock_policy(&mut self) {
         let hidden = self.dock_hidden;
         if platform::set_dock_hidden(hidden) {
+            log::info!(
+                "activation policy: {}",
+                if hidden {
+                    "accessory (tray-only)"
+                } else {
+                    "regular"
+                }
+            );
             self.applied_dock_hidden = hidden;
             if !hidden || self.cfg.tray_only {
                 platform::activate();
             }
         } else {
-            eprintln!("cpui-bench: the system refused the activation policy change");
+            log::error!("the system refused the activation policy change");
             self.dock_hidden = self.applied_dock_hidden;
         }
     }
@@ -984,6 +1003,7 @@ impl Bench {
         for line in lines {
             self.show_main(main_open, outcome);
             // A file the system asked this app to open (Finder, `open -a`, the Dock icon).
+            log::info!("system request: {line}");
             if let Some(path) = line.strip_prefix("file ") {
                 self.open_file_event(std::path::PathBuf::from(path));
                 continue;
@@ -1049,7 +1069,7 @@ impl Bench {
         };
         match theme::FileWatch::start(path, waker) {
             Ok(watch) => self.theme_watch = Some(watch),
-            Err(error) => eprintln!("cpui-bench: cannot watch {}: {error}", path.display()),
+            Err(error) => log::error!("cannot watch {}: {error}", path.display()),
         }
         self.reload_theme_file(path);
     }
@@ -1063,7 +1083,7 @@ impl Bench {
             }
             // A half-written file: keep the current theme, the next change event retries.
             Ok(_) => {}
-            Err(error) => eprintln!("cpui-bench: cannot read {}: {error}", path.display()),
+            Err(error) => log::error!("cannot read {}: {error}", path.display()),
         }
     }
 
@@ -1376,9 +1396,18 @@ impl Bench {
                 self.note_recent("Check for Updates", command);
             }
             Cmd::InstallUpdate => self.start_update_install(),
-            Cmd::Quit => host.quit(),
-            Cmd::QuitApp if self.dock_hidden => self.close_all = true,
-            Cmd::QuitApp => host.quit(),
+            Cmd::Quit => {
+                log::info!("quit: tray menu");
+                host.quit();
+            }
+            Cmd::QuitApp if self.dock_hidden => {
+                log::info!("app menu Quit in tray-only mode: windows close, the app keeps running");
+                self.close_all = true;
+            }
+            Cmd::QuitApp => {
+                log::info!("quit: app menu");
+                host.quit();
+            }
             Cmd::Settings => self.navigate(Route::Settings),
             Cmd::LoadDb => {
                 self.start_query(None);
@@ -1447,6 +1476,11 @@ impl Bench {
                     .arg("https://cpui.io")
                     .spawn();
             }
+            Cmd::ShowLogs => {
+                let dir = crate::app_log::resolve("dev.battle.cpui", None).logs;
+                log::info!("show log folder: {}", dir.display());
+                let _ = std::process::Command::new("open").arg(dir).spawn();
+            }
             Cmd::Recent(n) => {
                 if let Some((_, original)) = self.recent.get(n).cloned() {
                     self.apply_cmd(original, host);
@@ -1476,13 +1510,13 @@ impl Bench {
                 self.tray = Some(tray);
             }
             Err(error) => {
-                eprintln!("tray unavailable: {error}");
+                log::error!("tray unavailable: {error}");
                 self.tray_error = Some(error);
             }
         }
         match AppMenu::install(&self.keymap) {
             Ok(menu) => self.menu = Some(menu),
-            Err(error) => eprintln!("native menu unavailable: {error}"),
+            Err(error) => log::error!("native menu unavailable: {error}"),
         }
         let edit_actions = platform::install_edit_actions(MAIN_TITLE);
         if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
@@ -1494,7 +1528,7 @@ impl Bench {
         }
         match Hotkey::register(commands, waker.clone()) {
             Ok(hotkey) => self.hotkey = Some(hotkey),
-            Err(error) => eprintln!("global hotkey unavailable: {error}"),
+            Err(error) => log::error!("global hotkey unavailable: {error}"),
         }
     }
 
@@ -1535,6 +1569,15 @@ impl Bench {
         }
         let reports: Vec<update::Report> = self.update_rx.try_iter().collect();
         for report in reports {
+            match &report.status {
+                update::Status::Failed(error) => log::error!("update check failed: {error}"),
+                status => log::info!(
+                    "update check: {}, manifest {:.0} ms, verify {:?} ms",
+                    status.label(),
+                    report.manifest_ms,
+                    report.verify_ms
+                ),
+            }
             self.update_pending = report.pending.clone();
             self.update_status = report.status.label();
             self.last_op = report.status.message();
@@ -1546,8 +1589,12 @@ impl Bench {
             self.update_installing = false;
             match result {
                 // The new app starts when this process has exited.
-                Ok(()) => self.want_quit = true,
+                Ok(()) => {
+                    log::info!("update installed: relaunching");
+                    self.want_quit = true;
+                }
                 Err(error) => {
+                    log::error!("update install failed: {error}");
                     self.update_status = format!("update install failed: {error}");
                     self.last_op = "Could not install the update.".into();
                 }
@@ -1618,6 +1665,7 @@ impl Bench {
                 if self.sort.is_some() {
                     self.start_sort();
                 }
+                log::info!("import: {count} rows from {name} in {ms:.0} ms");
                 self.last_op = format!(
                     "Imported {} rows from {name} in {}",
                     thousands(count),
@@ -1625,6 +1673,7 @@ impl Bench {
                 );
             }
             import::Msg::Exported { name, rows, ms } => {
+                log::info!("export: {rows} rows to {name} in {ms:.0} ms");
                 self.last_op = format!(
                     "Exported {} rows to {name} in {}",
                     thousands(rows),
@@ -1632,6 +1681,7 @@ impl Bench {
                 );
             }
             import::Msg::Failed { what, name, error } => {
+                log::error!("could not {what} {name}: {error}");
                 self.last_op = format!("Could not {what} {name}: {error}");
             }
         }
@@ -1674,6 +1724,10 @@ impl Bench {
                 if self.sort.is_some() {
                     self.start_sort();
                 }
+                log::info!(
+                    "db query: {total} rows, query {query_ms:.0} ms, to the list {:.0} ms",
+                    at.saturating_duration_since(requested).as_secs_f64() * 1000.0
+                );
                 self.db_status = format!("database: {total} rows in {query_ms:.0} ms");
                 self.last_op = format!(
                     "Loaded from SQLite in {}",
@@ -1693,6 +1747,9 @@ impl Bench {
                     insert_ms,
                     visible: None,
                 });
+                log::info!(
+                    "db insert: {inserted} rows in {insert_ms:.0} ms, table has {total_rows}"
+                );
                 self.db_status = format!(
                     "database: inserted {inserted} rows in {insert_ms:.0} ms, table has {total_rows}"
                 );
@@ -1704,10 +1761,13 @@ impl Bench {
                 if let Some(alerts) = &self.alerts
                     && let Err(error) = alerts.insert_finished(inserted, insert_ms)
                 {
-                    eprintln!("cpui-bench: notification not sent: {error}");
+                    log::error!("notification not sent: {error}");
                 }
             }
-            db::Msg::Failed(error) => self.db_status = format!("database error: {error}"),
+            db::Msg::Failed(error) => {
+                log::error!("db: {error}");
+                self.db_status = format!("database error: {error}");
+            }
         }
     }
 
@@ -1728,6 +1788,10 @@ impl Bench {
                 else {
                     return;
                 };
+                log::info!(
+                    "http items: {} rows, {bytes} bytes, fetch {fetch_ms:.0} ms, parse {parse_ms:.0} ms",
+                    rows.len()
+                );
                 track.applied = Some(now);
                 track.done_at = Some(at);
                 track.fetch_ms = fetch_ms;
@@ -1768,6 +1832,7 @@ impl Bench {
                 self.finish_progress(now);
             }
             http::Msg::Failed { gen_id, error } => {
+                log::error!("http: {error}");
                 if self
                     .http_track
                     .as_ref()
@@ -1798,6 +1863,12 @@ impl Bench {
                 .map_or(0.0, |(start, end)| {
                     end.saturating_duration_since(start).as_secs_f64()
                 });
+            log::info!(
+                "http small requests: {} done, {} failed, {:.0} ms",
+                progress.done,
+                progress.failed,
+                took * 1000.0
+            );
             self.last_op = format!(
                 "Fetched {} requests in {}",
                 progress.total,
@@ -1832,6 +1903,7 @@ impl Bench {
             self.db_status = "database: pass --db=<path> to use SQLite".into();
             return;
         };
+        log::info!("db query started: pattern {pattern:?}, limit {limit:?}");
         let seq = db.query(pattern, limit);
         self.track = Some(QueryTrack {
             seq,
@@ -1856,6 +1928,7 @@ impl Bench {
             self.db_status = "database: pass --db=<path> to use SQLite".into();
             return;
         };
+        log::info!("db insert started: 10000 rows");
         db.insert();
         self.insert_requested = Some(now);
         self.insert_done = None;
@@ -1878,6 +1951,7 @@ impl Bench {
         let Some(http) = self.http_handle() else {
             return;
         };
+        log::info!("http fetch started: items.json, delay {delay_ms:?} ms");
         let gen_id = http.fetch_items(delay_ms);
         self.http_error = None;
         self.http_track = Some(HttpTrack {
@@ -1900,6 +1974,10 @@ impl Bench {
         let Some(http) = self.http_handle() else {
             return;
         };
+        log::info!(
+            "http fetch started: {} small requests",
+            http::SMALL_REQUESTS
+        );
         let gen_id = http.fetch_many(http::SMALL_REQUESTS);
         self.http_error = None;
         self.http_track = None;
@@ -1921,6 +1999,7 @@ impl Bench {
         if self.update_installing {
             return;
         }
+        log::info!("update install started");
         self.update_installing = true;
         self.update_status = "updates: installing...".into();
         self.last_op = "Installing the update\u{2026}".into();
@@ -1939,10 +2018,12 @@ impl Bench {
             return;
         };
         let pubkey = self.cfg.update_pubkey.clone().unwrap_or_default();
+        log::info!("update check started: {url}");
         self.update_requested = Some(Instant::now());
         self.update_report = None;
         self.update_status = "updates: checking...".into();
         if let Err(error) = update::spawn_check(url, pubkey, self.update_tx.clone(), waker) {
+            log::error!("update check could not start: {error}");
             self.update_status = format!("update check could not start: {error}");
         }
     }
@@ -3521,6 +3602,7 @@ impl Bench {
             return;
         };
         if let Some(number) = platform::window_number(&title) {
+            log::info!("window opened: {name} (window id {number})");
             println!("WINDOW_ID={number} NAME={name}");
             crate::flush_stdout();
             self.announced.push(window);

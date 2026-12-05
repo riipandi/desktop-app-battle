@@ -98,7 +98,7 @@ pub fn spawn_sort(
             waker.wake();
         });
     if let Err(error) = spawned {
-        eprintln!("cpui-bench: cannot start the sort thread: {error}");
+        log::error!("cannot start the sort thread: {error}");
     }
 }
 

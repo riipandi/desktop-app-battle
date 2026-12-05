@@ -231,7 +231,8 @@ mod mac {
                 ],
             )?;
             let docs = item("docs", "Documentation", keymap, Some(Command::Docs));
-            let help = submenu("Help", &[&docs])?;
+            let logs = item("logs", "Show Log Folder", keymap, None);
+            let help = submenu("Help", &[&docs, &logs])?;
 
             let menu = Menu::new();
             menu.append_items(&[&app_menu, &file, &edit, &view, &window, &help])

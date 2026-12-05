@@ -329,6 +329,7 @@ impl FilesState {
             ));
             return;
         };
+        log::info!("file open: {}", path.display());
         self.path = Some(path);
         self.kind = Some(kind);
         self.csv = Csv::default();
@@ -505,7 +506,7 @@ impl FilesState {
                 waker.wake();
             });
         if let Err(error) = spawned {
-            eprintln!("cpui-bench: cannot start the sort thread: {error}");
+            log::error!("cannot start the sort thread: {error}");
         }
     }
 
@@ -565,7 +566,10 @@ impl FilesState {
                 };
                 self.finish(at);
             }
-            Msg::Failed(seq, message) if seq == self.seq => self.phase = Phase::Failed(message),
+            Msg::Failed(seq, message) if seq == self.seq => {
+                log::error!("file load failed: {message}");
+                self.phase = Phase::Failed(message);
+            }
             Msg::Cancelled(seq) if seq == self.seq => self.phase = Phase::Cancelled,
             Msg::Sorted { seq, order, at } => {
                 if let Some(track) = self.sort_track.as_mut().filter(|t| t.seq == seq) {
@@ -579,6 +583,15 @@ impl FilesState {
     }
 
     fn finish(&mut self, at: Instant) {
+        log::info!(
+            "file loaded: {} in {:.0} ms",
+            self.path
+                .as_ref()
+                .map_or_else(String::new, |p| p.display().to_string()),
+            self.started
+                .map_or(0.0, |s| at.saturating_duration_since(s).as_secs_f64()
+                    * 1000.0)
+        );
         self.phase = Phase::Ready;
         self.progress = 1.0;
         self.done_at = Some(at);
