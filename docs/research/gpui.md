@@ -111,6 +111,10 @@ parent.
 - Quit behavior: `QuitMode::Default` is `Explicit` on macOS and `LastWindowClosed` elsewhere
   (`crates/gpui/src/app.rs:529-539`); set it with `Application::with_quit_mode` (`app.rs:296`) or
   `App::set_quit_mode` (`app.rs:2346`). Needed for a tray app that keeps running with no window.
+  That is `main`; gpui 0.2.2 has no `QuitMode` and its macOS platform has no
+  `applicationShouldTerminateAfterLastWindowClosed` (searched `~/.cargo/registry` source), so the
+  process stays alive after the last window closes and nothing extra is needed for a tray app. The
+  bench app confirms it at runtime (below).
 - Passing state between windows: entities are `Entity<T>` handles that can be cloned into another
   window's root view (`examples/move_entity_between_windows.rs`), or use `cx.set_global` /
   `Global` (`examples/set_menus.rs` uses a global). Subscriptions and `cx.emit` work across windows.
@@ -813,8 +817,17 @@ System Events (accessibility actions) and the app's own readback; not verified w
     A real click or key press might behave differently; recorded as KI-044.
   - After switching back to Regular, `cx.activate(true)` did not make the app frontmost by itself
     in one test (the previous app stayed in front) until "Show" was used.
-  - Closing the main window still quits the app (the lifecycle rule shared by all three apps), so in
-    tray-only mode "Hide" (`cx.hide()`) is the way to put the windows away.
+  - Closing the main window: in regular mode it quits the app; in tray-only mode (`--tray-only` or
+    the checkbox) it closes every window and keeps the process and the tray icon. Cmd+Q and the app
+    menu Quit do the same there; only "Quit Battle GPUI" in the tray menu exits. Tray Show and the
+    hotkey recreate the main window (`ui::ensure_main`, new `WINDOW_ID`; the data grid starts empty
+    again). The main handle lives in a `MainWindow` global because the handle changes on reopen, and
+    one `on_window_closed` observer reads it. GPUI 0.2.2 needs no workaround: it does not quit when
+    the last window closes. Run with the release binary: close button in `--tray-only` mode left the
+    process and tray item alive (label "Show Battle GPUI"), tray Show opened `WINDOW_ID` again
+    (label "Hide Battle GPUI"); the same after toggling Hide from Dock in the View menu; regular
+    mode quit on close. Cmd+W, Cmd+Q, File > Close Window and the app-menu Quit were not driven
+    (KI-144); a unit test covers `quit_app` in tray-only mode.
 - Global hotkey (Ctrl+Opt+Cmd+B): `global-hotkey` uses Carbon `RegisterEventHotKey`, which does not
   depend on the activation policy. On the dev machine the registration failed
   (`HotKey already registered`, held by another process), so the toggle was not observed (KI-044).
