@@ -174,8 +174,8 @@ Tray menu:
 | separator                                                                   |
 | `Quit Battle <Name>`                                                        |
 
-What closing and quitting do in each mode is in [test-app.md](test-app.md) phase 1 item 3,
-"Closing and quitting". Settings has the same `Keep Running When Closed` toggle, next to Launch at Login.
+What closing and quitting do in each mode is in [test-app.md](test-app.md) phase 1 item 3, "Closing
+and quitting". Settings has the same `Keep Running When Closed` toggle, next to Launch at Login.
 
 Menu bar labels are in docs/test-app.md item 3; use them exactly, with `<App>` replaced by
 the product name.
