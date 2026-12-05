@@ -65,6 +65,24 @@ xychart-beta
   SQLite query itself is the fastest (36 ms); its time to visible rows is the slowest.
 - All three scroll at 60 Hz with no dropped frames.
 
+## Corrections after this run
+
+Two measurement bugs inflated or deflated numbers above. The raw files stay as recorded; the full
+benchmark replaces them.
+
+- Rune (KI-133, fixed in `5e0d9d4`): a measurement hook from the editor scenarios woke the app after
+  every presented frame in every scenario, so it never went idle. With the fix, in 3 runs: idle 0
+  frames and under 0.4% CPU, search keystroke to visible 46–56 ms, warm route switch 23–33 ms,
+  query done 21 ms. The 657 ms for 5 child windows is not a regression: phase 1 opened them in one
+  batch, now they open one after another at about 90–106 ms each (KI-139).
+- CPUI (KI-140, fixed in `0aa2581` and `e4b7794`): the "visible" mark was stamped before the frame
+  was drawn and presented. Stamped at the next display refresh, in 3 runs: warm route switch
+  9.8 ms, rows visible 26 ms, search 16.5 ms, sort 42 ms, HTTP rows visible 34 ms. These are still
+  lower bounds: CPUI does not tell the app when a frame reaches the screen.
+
+The "What stands out" points about Rune's idle CPU, its search time, and CPUI's 0.3 ms route switch
+are superseded by these corrections.
+
 ## Limits
 
 - 3 runs per scenario is too few for p95 and p99 to mean much.
