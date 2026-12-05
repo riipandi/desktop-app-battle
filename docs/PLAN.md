@@ -92,9 +92,9 @@ Needs the user at the machine for part of it.
 
 The hands-on checks are listed per app in [`VERIFY.md`](VERIFY.md).
 
-- Real-input checks that scripts could not do: KI-040 to KI-046 (tray menu clicks, menu bar,
-  global hotkey, Show from tray in tray-only mode, About Opt+click, light/dark switch while
-  running). Free Ctrl+Opt+Cmd+B first (another process holds it on the test machine).
+- Real-input checks that scripts could not do: KI-040 to KI-046 (tray menu clicks, menu bar, global
+  hotkey, Show from tray in tray-only mode, About Opt+click, light/dark switch while running). The
+  global hotkey is Ctrl+Opt+Cmd+; since 2026-12-06 (Ctrl+Opt+Cmd+B was held by another process).
 - Static screenshots of every state in docs/test-app.md "Screenshots", light and dark, with
   `screencapture`, into `docs/screenshots/<key>/`.
 - Interaction demos recorded by the user with Screendrop (tray animation, live resize, scrolling,

@@ -88,7 +88,7 @@ Environment and folders (phase 2 item 21):
       dark-mode checkmark)
 - [ ] 3 Context menu on a row: Copy Name, Copy as JSON, Delete Row
 - [ ] 3 Shortcuts: list navigation, Enter, Cmd+C, Esc, Tab order, chord Cmd+K Cmd+T, global hotkey
-      Ctrl+Opt+Cmd+B, `--keymap` overrides shown in menus, text field wins when focused
+      Ctrl+Opt+Cmd+;, `--keymap` overrides shown in menus, text field wins when focused
 - [ ] 3 About window (custom, Opt+click for the standard panel)
 - [ ] 4 SQLite panel: Load, `LIKE` search, Insert 10k in one transaction, all off the UI thread
 - [ ] 5 Fonts window: Allo, Obel Mono, Helvetica Neue, Menlo × Regular/Medium/Bold, mixed-script

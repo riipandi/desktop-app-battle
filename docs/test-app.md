@@ -94,8 +94,8 @@ layout, labels, formatting, styling, and every state (empty, loading, error, dis
      - Escape closes the focused child window; Tab/Shift+Tab cycles focus (search box, buttons,
        list).
      - Chord: Cmd+K then Cmd+T toggles dark mode.
-     - Global hotkey Ctrl+Opt+Cmd+B shows/hides the main window even when the app is in the
-       background. (Ctrl+Opt+Space is taken by macOS input-source switching.)
+     - Global hotkey Ctrl+Opt+Cmd+; (semicolon) shows/hides the main window even when the app is in
+       the background. (Ctrl+Opt+Space is taken by macOS input-source switching.)
      - `--keymap=<file.json>` overrides bindings at startup (format: `{"action": "shortcut"}`),
        and the menu shows the overridden shortcut.
      - When the search box is focused, text editing keys (Cmd+A, Cmd+Z, arrows) go to the text

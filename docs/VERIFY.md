@@ -11,7 +11,8 @@ entry and the ledger cell.
 
 1. `make bundles`, then open the apps from `dist/` (deep links and Dock items need the bundle).
 2. `make seed fixtures-files`, and `make serve` in another terminal for the update and HTTP checks.
-3. Free Ctrl+Opt+Cmd+B: another process held it during testing (KI-042).
+3. Make sure no other app uses Ctrl+Opt+Cmd+; (the global hotkey; Ctrl+Opt+Cmd+B was held by another
+   process, KI-042).
 4. Test one app at a time; quit the others (they register the same `battle://` scheme).
 
 ## Tray, Dock, and menus
@@ -34,7 +35,7 @@ entry and the ledger cell.
 
 | Check                                                                      | Rune | CPUI | GPUI | KI                      |
 | -------------------------------------------------------------------------- | ---- | ---- | ---- | ----------------------- |
-| Ctrl+Opt+Cmd+B shows and hides the main window from another app            |      |      |      | KI-042                  |
+| Ctrl+Opt+Cmd+; shows and hides the main window from another app            |      |      |      | KI-042                  |
 | Cmd+[ and Cmd+] go back and forward between routes                         |      |      |      | KI-058, KI-069          |
 | Ctrl+Cmd+S hides and shows the sidebar                                     |      |      |      | KI-120                  |
 | Menu shortcuts work while the web view has focus                           |      |      |      | KI-110, KI-129          |

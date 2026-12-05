@@ -20,7 +20,7 @@ list before trusting a surprising number.
 
 | Symptom                                                  | Cause                                                                                         | Do                                                                                  |
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Global hotkey test fails: "already registered"           | Another process holds Ctrl+Opt+Cmd+B on this machine (KI-042)                                 | Ask the user to free it; record the check as not run                                |
+| Global hotkey test fails: "already registered"           | Another process holds the hotkey (Ctrl+Opt+Cmd+B was taken here, KI-042; now Ctrl+Opt+Cmd+;)  | Ask the user to free it; record the check as not run                                |
 | `make bundles` warns "Finder view not saved (attempt 1)" | The first Finder pass on a fresh volume never saves (KI-138)                                  | Expected once per app; a second warning is a problem                                |
 | `make bundles` fails with an automation error            | The terminal lacks Finder automation permission                                               | Ask the user to allow it in System Settings → Privacy & Security → Automation       |
 | `screencapture` writes a black or empty image            | No Screen Recording permission for the terminal                                               | Ask the user to grant it                                                            |
