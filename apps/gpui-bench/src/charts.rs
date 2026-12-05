@@ -849,7 +849,8 @@ impl Render for ChartsView {
         );
         let bars = self
             .card(theme, "Items per Category")
-            .w(px(300.0))
+            // Wide enough that the longest category name ("groceries") fits its slot.
+            .w(px(420.0))
             .flex_none()
             .child(
                 div()
