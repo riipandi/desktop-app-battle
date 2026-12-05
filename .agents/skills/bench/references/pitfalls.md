@@ -27,7 +27,7 @@ list before trusting a surprising number.
 | System Events clicks hit the wrong app                   | An installed copy (`/Applications/Battle X.app`) has the same process name as the test binary | Target the process by unix id, or run the test binary under a unique name           |
 | Cmd+W or Cmd+Q cannot be sent in tray-only mode          | An Accessory app never becomes frontmost under System Events (KI-143, KI-144)                 | Use the window's close button or menu path; leave the key check to `docs/VERIFY.md` |
 | `rm` of a temporary folder is denied                     | The permission system blocks some deletions                                                   | Put scratch files under `results/tmp/`; ask the user to delete anything else        |
-| A deep link opens the wrong app                          | All apps register `battle://`                                                                 | `open -a <bundle path> <url>`                                                       |
+| A file opens in the wrong app                            | All apps register `.csv`, `.md`, `.json`                                                      | `open -a <bundle path> <file>`; deep links use `battle-<key>://` per app            |
 
 ## sudo steps
 

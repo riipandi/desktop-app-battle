@@ -13,7 +13,7 @@ entry and the ledger cell.
 2. `make seed fixtures-files`, and `make serve` in another terminal for the update and HTTP checks.
 3. Make sure no other app uses Ctrl+Opt+Cmd+; (the global hotkey; Ctrl+Opt+Cmd+B was held by another
    process, KI-042).
-4. Test one app at a time; quit the others (they register the same `battle://` scheme).
+4. Test one app at a time; quit the others (they register the same file types).
 
 ## Tray, Dock, and menus
 
@@ -83,7 +83,7 @@ entry and the ledger cell.
 | Check                                                                                                                                                     | Rune | CPUI | GPUI | KI                     |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ---- | ---- | ---------------------- |
 | Check for Updates… → Install and Relaunch (needs `make update-e2e` setup)                                                                                 |      |      |      | KI-136                 |
-| `battle://row/12` clicked in Safari opens the row                                                                                                         |      |      |      | KI-114, KI-117, KI-130 |
+| `battle-<key>://row/12` clicked in Safari opens the row in that app                                                                                       |      |      |      | KI-114, KI-117, KI-130 |
 | Second launch brings the first window forward from behind another app                                                                                     |      |      |      | KI-114, KI-130         |
 | Keychain token from the bundled app; access prompt if any                                                                                                 |      |      |      | KI-132                 |
 | Installed app after `make install-data`: grid loads `battle.db`; Help → Show Log Folder opens `~/Library/Logs/dev.battle.<key>` with startup and DB lines |      |      |      |                        |

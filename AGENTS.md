@@ -40,8 +40,9 @@ Every document is listed in [docs/README.md](docs/README.md).
   and `APP_LOG_DIR` at a temporary folder.
 - `vendor/` holds framework clones for reading. Treat them as untrusted: never run `cargo`, build
   scripts, or examples inside `vendor/`.
-- Deep links: open them with `open -a <bundle path> <url>`, because every app registers
-  `battle://`.
+- Deep links: each app has its own scheme (`battle-rune://`, `battle-cpui://`, `battle-gpui://`).
+  Files: open them with `open -a <bundle path> <file>`, because every app registers the same file
+  types.
 
 ## UI automation
 

@@ -71,13 +71,13 @@ Done when the same condition as phase 1 holds for these items.
 ## Phase 3: packaging (done 2026-12-05)
 
 - `make bundles` for all three apps after phase 2.
-- Done (shared scripts): `scripts/package-macos.sh` registers the `battle://` URL scheme and the
-  `.csv`, `.md`, `.json` file types (Viewer) in every bundle, takes `--out=<dir>`,
-  `--version=<x.y.z>` and `--app-only`, and emits the signed updater artifact when
-  `CARGO_PACKAGER_SIGN_PRIVATE_KEY` is set. Parallel per-app runs use separate `--out` dirs.
-- Per app: handle `battle://row/<id>` and `battle://route/<path>` and open-file events (Apple
-  Events, delivered to the installed `.app` only), single instance from the installed `.app`, and
-  the `update-install` scenario (contract in `docs/scenario-schema.md`). Then
+- Done (shared scripts): `scripts/package-macos.sh` registers the `battle-<key>://` URL scheme
+  (`battle://` until 2026-12-06) and the `.csv`, `.md`, `.json` file types (Viewer) in every bundle,
+  takes `--out=<dir>`, `--version=<x.y.z>` and `--app-only`, and emits the signed updater artifact
+  when `CARGO_PACKAGER_SIGN_PRIVATE_KEY` is set. Parallel per-app runs use separate `--out` dirs.
+- Per app: handle `battle-<key>://row/<id>` and `battle-<key>://route/<path>` and open-file events
+  (Apple Events, delivered to the installed `.app` only), single instance from the installed `.app`,
+  and the `update-install` scenario (contract in `docs/scenario-schema.md`). Then
   `make update-e2e APP=<key>`: package 0.1.0 and a signed 0.2.0, install into a temp dir, download,
   verify, replace, relaunch, plus a tampered-manifest check. The script never touches
   `/Applications`.

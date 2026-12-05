@@ -175,8 +175,9 @@ app, gaps recorded instead of faked.
 7. **Dialogs**: File → Export (save dialog, JSON), File → Import (open dialog), confirm dialog
    before Delete Row, folder picker in Settings.
 8. **Notifications**: notify when "Insert 10k" finishes, with a "Show" action.
-9. **Single instance and deep link**: second launch focuses the first window; `battle://row/<id>`
-   opens that row; registering requires the bundled `.app`, so verify at packaging time.
+9. **Single instance and deep link**: second launch focuses the first window;
+   `battle-<key>://row/<id>` (for example `battle-cpui://row/12`; each app has its own scheme) opens
+   that row; registering requires the bundled `.app`, so verify at packaging time.
 10. **Dock and autostart**: Dock badge with the number of open child windows, Dock menu with
     "Open child", "Launch at login" toggle in Settings.
 11. **Secure storage**: Settings stores a dummy API token in the Keychain and reads it back.
@@ -193,8 +194,8 @@ app, gaps recorded instead of faked.
 15. **Routing**: the main window has a sidebar with routes Home (list), Data (SQLite + HTTP), Files,
     Editor, Settings, and About, plus a detail route `/item/<id>` opened from the list. Back/forward
     with Cmd+[ / Cmd+] and trackpad swipe; `--route=<path>` sets the start route;
-    `battle://route/<path>` navigates there (verified at packaging). Home keeps its scroll position
-    and search text when returning; Settings is rebuilt each visit. The sidebar expands and
+    `battle-<key>://route/<path>` navigates there (verified at packaging). Home keeps its scroll
+    position and search text when returning; Settings is rebuilt each visit. The sidebar expands and
     collapses (toggle button, View menu, Ctrl+Cmd+S, drag below 120 px) as specified in
     `docs/design.md`; `--sidebar=collapsed` starts collapsed. Scenario `sidebar-toggle`.
 16. **Files window** (File → Open File…, Opt+Cmd+O; dropping a file on the window also opens it):

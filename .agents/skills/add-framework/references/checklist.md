@@ -108,7 +108,8 @@ Environment and folders (phase 2 item 21):
 - [ ] 2 Layout window with RTL toggle; 3 Images window, 1,000 thumbnails
 - [ ] 4 Accessibility roles and labels; 5 IME and mixed scripts
 - [ ] 6 Clipboard and drag and drop; 7 Dialogs; 8 Notifications with Show action
-- [ ] 9 Single instance and `battle://row/<id>`, `battle://route/<path>`, file open events
+- [ ] 9 Single instance and `battle-<key>://row/<id>`, `battle-<key>://route/<path>`, file open
+      events
 - [ ] 10 Dock badge, Dock menu, Launch at Login; 11 Keychain token
 - [ ] 12 Every design.md "Motion" animation, Reduce Motion respected
 - [ ] 13 Web view on browserleaks WebGL with both messages
@@ -140,7 +141,7 @@ Every name below prints one JSON line that passes `scripts/check-schema.sh`, wit
 ## Packaging (test-app.md "Packaging stage")
 
 - [ ] `make bundles APP=<key>`: `.app` and `.dmg`, ad-hoc signature valid, DMG layout correct
-- [ ] `battle://` scheme and `.csv`, `.md`, `.json` file types registered
+- [ ] `battle-<key>://` scheme and `.csv`, `.md`, `.json` file types registered
 - [ ] `make update-e2e APP=<key>` passes, tampered update rejected
 
 ## Screenshots (test-app.md "Screenshots")

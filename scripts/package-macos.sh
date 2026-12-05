@@ -23,7 +23,7 @@ Output:
                                           CARGO_PACKAGER_SIGN_PRIVATE_KEY is set
   <out>/bundles.json                      sizes and packaging time per app
 
-Every bundle registers the battle:// URL scheme (CFBundleURLTypes) and the .csv, .md and
+Every bundle registers its own battle-<key>:// URL scheme (CFBundleURLTypes) and the .csv, .md and
 .json file types as Viewer (CFBundleDocumentTypes). The DMG volume icon is the app icon
 (cargo-packager passes it to create-dmg as --volicon).
 
@@ -258,7 +258,7 @@ for key in "${KEYS[@]}"; do
       formats: ($formats | split(",")),
       icons: [$icon],
       macos: {minimumSystemVersion: $min, signingIdentity: "-"},
-      deepLinkProtocols: [{schemes: ["battle"], name: "Battle deep link", role: "viewer"}],
+      deepLinkProtocols: [{schemes: [("battle-" + $key)], name: "Battle deep link", role: "viewer"}],
       fileAssociations: [
         {extensions: ["csv"], mimeType: "text/csv", description: "CSV table", name: "CSV", role: "viewer"},
         {extensions: ["md"], mimeType: "text/markdown", description: "Markdown document", name: "Markdown", role: "viewer"},

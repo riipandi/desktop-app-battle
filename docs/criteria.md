@@ -198,8 +198,8 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
   opens once (a second click focuses it), is not resizable, closes with Esc and Cmd+W, and appears
   from the app menu on macOS and Help on Windows/Linux. Record what is built in.
 - **Notifications**: system notifications with actions; permission flow on macOS.
-- **Single instance and deep links**: second launch focuses the first instance, `battle://` URL
-  scheme, file associations, opening files dropped on the Dock icon.
+- **Single instance and deep links**: second launch focuses the first instance, `battle-<key>://`
+  URL scheme, file associations, opening files dropped on the Dock icon.
 - **Autostart, Dock, and taskbar**: login item, Dock badge, taskbar progress, Dock menu.
 - **Secure storage**: Keychain / Credential Manager / Secret Service.
 - **App folders and logging**: an API for the per-user data, config, cache, and log folders
@@ -217,7 +217,7 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
   widgets follow the theme without extra code. Record what the framework ships vs what was built.
 - **Screen and page routing**: navigation model (router, stack, tabs, sidebar), route parameters,
   back/forward history with Cmd+[ / Cmd+] and mouse/trackpad back gestures, deep links into a
-  route (`battle://route/...`), per-route state kept or rebuilt on return, lazy loading of
+  route (`battle-<key>://route/...`), per-route state kept or rebuilt on return, lazy loading of
   routes, transitions, and nested routes (a route inside a child window). Record whether the
   framework ships a router or it was hand-built.
 - **Web view embedding**: built-in web view or an external crate (e.g. `wry`), embedding inside a
