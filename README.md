@@ -47,12 +47,63 @@ benchmark, and the final report.
 | Full benchmark                        | Not started ([plan](docs/PLAN.md), phase 5)                                          |
 | Final report (`docs/REPORT.md`)       | Not started                                                                          |
 
-Results so far, none of them final:
+## Results so far
 
-- [Initial report](docs/reports/2026-12-04-initial.md): first numbers after phase 1.
-- [Phase 3 report](docs/reports/2026-12-05-phase3.md): feature counts, sizes, packaging, update.
-- [Quick benchmark](docs/reports/2026-12-05-quick-bench.md): a short run, with corrections.
-- [DX scores](docs/dx-scores.md): developer experience, scored from the friction logs.
+Preliminary. The full benchmark (20 runs per scenario, GPU and energy, cold start) has not run;
+these numbers come from a 3-run [quick benchmark](docs/reports/2026-12-05-quick-bench.md) on an
+Apple M2 Pro, with the corrections that report lists applied, and from the
+[phase 3 report](docs/reports/2026-12-05-phase3.md). Use them to see the shape of the
+differences, not to rank.
+
+```mermaid
+xychart-beta
+  title "First frame from process start (ms, lower is better)"
+  x-axis [Rune, CPUI, GPUI]
+  y-axis "ms" 0 --> 250
+  bar [198, 113, 219]
+```
+
+| Measure                                     | Rune        | CPUI        | GPUI        |
+| ------------------------------------------- | ----------- | ----------- | ----------- |
+| First frame from process start (ms)         | 198         | **113**     | 219         |
+| Idle CPU over 10 s (%)                      | < 0.4 ¹     | **0.0**     | 0.6         |
+| Idle memory, RSS (MB)                       | 121         | 119         | **113**     |
+| Scroll 10,000 rows: frame p95 / p99 (ms)    | 16.6 / 33.3 | 17.2 / 19.7 | 18.5 / 18.7 |
+| Search: keystroke to visible rows (ms)      | 46–56 ¹     | 16.5 ²      | 30          |
+| Sort 100,000 rows: sorted rows visible (ms) | 74          | 42 ²        | 52          |
+| Route switch, warm (ms)                     | 23–33 ¹     | 9.8 ²       | 25          |
+| Open 5 child windows (ms)                   | 657 ³       | **173**     | 384         |
+| `.dmg` size (MB)                            | 18.8        | **7.9**     | 9.8         |
+| Update download, install, relaunch (s)      | 1.8         | **1.2**     | 1.4         |
+| Test app items `done` of 38                 | 14          | **18**      | 17          |
+| Items the framework cannot do (`gap`)       | 1           | **0**       | 2           |
+| Developer experience, mean of 13 (1–5)      | **3.23**    | 3.15        | 2.77        |
+
+¹ After the KI-133 fix, 3 runs. ² After the KI-140 fix; still lower bounds, because CPUI cannot
+report when a frame reaches the screen. ³ Rune opens child windows one after another (KI-139).
+
+**In short:**
+
+- **CPUI** is the fastest to start and on most data paths, and ships the smallest app. Its CPU
+  renderer is the cost: the live chart runs at about 18 frames per second on a full core (KI-102).
+- **GPUI** has the tightest frame times while scrolling (p99 18.7 ms) and the most stable API and
+  async model, but 0.2.2 has no accessibility tree, no tray, and no bundler, and pulls the most
+  crates (626).
+- **Rune** has the most built in (tray, menus, app folders, panels) and ties CPUI on developer
+  experience, but it is pre-release, has the largest app (37.5 MB), and is the slowest
+  from data to visible rows.
+
+### Which one for what (provisional)
+
+| Framework | Fits                                                                                                                              | Think twice when                                                                                                                     |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Rune      | An app that wants tray, menus, panels, and app folders without platform code, from a team that can follow a moving git dependency | You need a stable release, small downloads, or heavy documents and plots (Markdown on the UI thread, KI-111; 400 MB scatter, KI-121) |
+| CPUI      | Data, forms, and tools: fast start, small bundle, working hot reload, good docs                                                   | The UI is graphics-heavy or animated (CPU rasterizing, KI-102), or you need presentation timing; the project is weeks old            |
+| GPUI      | GPU-heavy UIs and teams that value a production-proven core (Zed) and strong async                                                | You need accessibility (no tree in 0.2.2), a tray or packaging out of the box, or current crates.io releases (last in October 2025)  |
+
+No framework is recommended outright until `docs/REPORT.md` exists. All reports:
+[initial](docs/reports/2026-12-04-initial.md), [phase 3](docs/reports/2026-12-05-phase3.md),
+[quick benchmark](docs/reports/2026-12-05-quick-bench.md), [DX scores](docs/dx-scores.md).
 
 ## What is compared
 
