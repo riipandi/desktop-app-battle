@@ -1665,8 +1665,8 @@ interruptible (a change starts from the value on screen).
   ms and p95 73 to 123 ms over several runs on a busy machine, with and without the sidebar
   highlight flight, so no animation is blamed for it. A micro-animation that costs frames is not
   visible in these numbers.
-- **Idle.** Separately, and not caused by this item: `idle` now records about 60 presented frames
-  per second and 10 to 17% of a core on the Home route (see KI-133).
+- **Idle.** Separately, and not caused by this item: `idle` recorded about 60 presented frames per
+  second and 10 to 17% of a core on the Home route; fixed (KI-133, see "Quick benchmark follow-up").
 - Tests: the tokens reach the kit's motion, a busy button shows a spinner and keeps its name, the
   child view's content element, and (earlier) the bar chart's Reduce Motion jump. What a transition
   looks like frame by frame was not captured.
@@ -2001,9 +2001,63 @@ history; the other agents were compiling at the same time on this machine.
     off, one at a time, the sidebar highlight, the buttons' motion, the Trend sparklines, the kit
     tokens, the tooltip delay, the root drop handler, the Dock menu and each batch C poll changed
     nothing; a build of the commit before batch C (`c788d25`) showed the same 298 frames and 16%
-    CPU, so it is older than this batch and its cause is open (KI-133).
+    CPU, so it is older than this batch. The cause was found later by bisecting the commits (KI-133,
+    "Quick benchmark follow-up"): a benchmark hook, not an animation.
   - AI-assistant fit: 0 invented APIs; one wrong a11y role string in a test ("progressbar", Rune
     says "progress-indicator").
+
+## Quick benchmark follow-up
+
+The quick benchmark (`results/2026-12-05-quick/`, 3 runs per scenario) showed three Rune problems.
+Check runs below: `RESULTS_DIR=results/tmp/rune-check scripts/bench-scenario.sh --runs=3 --warmup=1
+rune <scenario>`, window in front (KI-074), nothing building at the same time, Apple M2 Pro, 60 Hz.
+The check output is not committed (`results/tmp`); the quick-run files are the "before".
+
+| Metric                                | Before (quick run) | After (`5e0d9d4`)            |
+| ------------------------------------- | ------------------ | ---------------------------- |
+| `idle` frames in 10 s                 | 345 to 516         | 0, 0, 0                      |
+| `idle` CPU (%)                        | 11 to 15           | 0.02 to 0.36                 |
+| `db-search` key to visible p50 (ms)   | 74 (57 to 74)      | 46, 56, 49                   |
+| `db-search` key to done p50 (ms)      | 28 to 32           | 8, 9, 12                     |
+| `db-search` CPU (%)                   | 36 to 41           | 9 to 17                      |
+| `routes` warm p50 (ms)                | 39                 | 23, 23, 33                   |
+| `db-load` query done / visible (ms)   | 36 / 57            | 21 / 40 to 56                |
+| `table-sort` sorted rows visible (ms) | 74                 | 73, 73, 73                   |
+| `multiwindow` open 5 children (ms)    | 607 to 658         | 573, 573, 590 (unchanged)    |
+
+- **KI-133, idle frames.** Bisected over the app commits in a git worktree (`git worktree add
+  results/tmp/rune-wt`, a copy-on-write copy of `target/` so only the app crate rebuilt, 1 min per
+  step): `7016044`, `b4c6c44`, `d3f336f` 0 frames in 5 s; `7a6e3ce`, `47c002f`, `162f76c`, `67f7c53`
+  150 to 300. `7a6e3ce` added `bench_editor::frame_presented`, which returned true whenever a
+  presented frame had a pending record (every frame, in every scenario), and `main.rs` turns true
+  into `AppHandle::wake()`. A wake draws a frame, the frame is encoded and presented, and the hook
+  wakes again: a loop at the display rate. Rune is event driven as its notes say; the app's own
+  measurement hook broke it. Fix: the recorder is off until an editor or input scenario starts.
+  Why the earlier guesses failed: motion, polls, the Dock menu and the drop handler were innocent,
+  and the loop needs only a wake from the presented hook, so no element was "requesting redraws".
+  Why the sidebar halved it is not known (not checked). The bisect took about 25 min of builds and
+  runs after about 1 h of guesses. A presented or encoded hook that wakes must be conditional.
+- **`multiwindow` is not a regression.** Phase 1 opened the five children in one batch and
+  `open_ms_total` was the time to the last of them (91 to 101 ms). `64eec79` opens them one at a
+  time as the schema asks, so the total is five windows in a row: each one 89 to 106 ms (the phase 1
+  per-window time was 89 to 101 ms). Per window that is 5 to 6 frames. Setting `transparent: false`
+  on the child (an experiment, reverted) gave 72 to 89 ms per window, so the translucent background
+  costs about one frame; the rest is Rune creating the window, its Metal layer and the first
+  frame (KI-139). No per-child work added since phase 1 shows up.
+- **`db-search`.** KI-004 reported 41 to 49 ms per key; the quick run read 74 ms because of the
+  wake loop above (the main thread kept drawing, so the query took 28 to 32 ms instead of about
+  10 and the frame that showed it waited behind another). After the fix it is 46 to 56 ms, in line
+  with KI-004. What is left is about 10 ms of query and 2 to 3 frames of present latency inside Rune
+  (the answer is encoded at the next refresh and the presented callback arrives about 35 ms later);
+  the app already marks the result commit with `Tx::instant()` and runs no heartbeat, so there is
+  nothing more to remove in the app. Where GPUI (30 ms) and CPUI (6.5 ms) stop their timers was
+  not checked, so the gap to them is not all Rune.
+- **DX notes.** Friction: Rune has `RUNE_FRAME_LOG` and `RUNE_PERF`, but both need the
+  `frame-profile` feature or a tooling build, which the bench app does not enable, so there was no
+  "why did this frame run" log; the bisect replaced it. About 1 h 30 min in total (25 min bisect,
+  15 min `multiwindow` and `db-search` reading, the rest measuring and notes). AI-assistant fit: 0
+  invented APIs; the wrong lead (an element that requests redraws) came from reading the symptom,
+  not from the framework docs.
 
 ## Next steps
 
@@ -2011,12 +2065,9 @@ Batch C is done for Rune (Files, Charts, Terminal, Web view, single instance and
 and login item, Keychain, motion; the ledger has each cell and the KI number behind each `partial`).
 What is left:
 
-- **Find the idle frames (KI-133).** `idle` presents about 60 frames per second and uses 10 to 17%
-  of a core with the sidebar open, in the commit before batch C as well. It halves with the sidebar
-  collapsed. Not the layout hook, the motion tokens, the polls, the Dock menu or the drop handler.
-  Next: bisect the batch B commits (`sidebar`, `scroll bars`) and try the app with the scroll bars
-  off; check whether the prelim idle run had a covered window (KI-074). This decides whether Rune's
-  idle numbers in the full benchmark mean anything.
+- **Idle frames (KI-133): fixed** in `5e0d9d4`; see "Quick benchmark follow-up". Rerun the full
+  benchmark's `idle`, `db-search` and `routes` for Rune; the quick run's numbers for them were
+  inflated.
 - **Memory of the scatter and the Markdown tree (KI-111, KI-121).** The 1 MB Markdown document is
   one element tree (656 ms to the first frame, 789 MB, 9 frames per second while scrolling) and
   100,000 `Shape::rect` ops cost about 400 MB. A virtual list of per-block `Markdown` elements and a
