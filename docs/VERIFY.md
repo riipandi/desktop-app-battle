@@ -16,16 +16,17 @@ entry and the ledger cell.
 
 ## Tray, Dock, and menus
 
-| Check                                                                      | Rune | CPUI | GPUI | KI                      |
-| -------------------------------------------------------------------------- | ---- | ---- | ---- | ----------------------- |
-| Tray menu: Show, Hide, Open Window, Check for Updates…, Hide from Dock     |      |      |      | KI-040, KI-045          |
-| Tray icon readable on a light and a dark menu bar                          |      |      |      | KI-041                  |
-| Tray-only mode: Show from the tray brings the window to the front          |      |      |      | KI-044, KI-045          |
-| Dock: right-click → Open Window; badge counts child windows                |      |      |      | KI-115, KI-117, KI-131  |
-| Settings → Launch at Login, then log out and in                            |      |      |      | KI-117, KI-131          |
-| App menu → About with Option held opens the standard About panel           |      |      |      | KI-046                  |
-| Services submenu filled; Help search finds menu items                      |      |      |      | KI-040                  |
-| Titlebar drag moves the window; double-click zooms                         |      |      |      | KI-040                  |
+| Check                                                                                         | Rune | CPUI | GPUI | KI                     |
+| --------------------------------------------------------------------------------------------- | ---- | ---- | ---- | ---------------------- |
+| Tray menu: Show, Hide, Open Window, Check for Updates…, Hide from Dock                        |      |      |      | KI-040, KI-045         |
+| Tray icon readable on a light and a dark menu bar                                             |      |      |      | KI-041                 |
+| Tray-only mode: Show from the tray brings the window to the front                             |      |      |      | KI-044, KI-045         |
+| Dock: right-click → Open Window; badge counts child windows                                   |      |      |      | KI-115, KI-117, KI-131 |
+| Settings → Launch at Login, then log out and in                                               |      |      |      | KI-117, KI-131         |
+| App menu → About with Option held opens the standard About panel                              |      |      |      | KI-046                 |
+| Services submenu filled; Help search finds menu items                                         |      |      |      | KI-040                 |
+| Titlebar drag moves the window; double-click zooms                                            |      |      |      | KI-040                 |
+| Tray-only: close button, Cmd+W, Cmd+Q keep the app in the tray; Show reopens; tray Quit exits |      |      |      | KI-143, KI-144         |
 
 ## Keyboard
 
@@ -76,12 +77,13 @@ entry and the ledger cell.
 
 ## Update, links, and storage
 
-| Check                                                                      | Rune | CPUI | GPUI | KI                      |
-| -------------------------------------------------------------------------- | ---- | ---- | ---- | ----------------------- |
-| Check for Updates… → Install and Relaunch (needs `make update-e2e` setup)  |      |      |      | KI-136                  |
-| `battle://row/12` clicked in Safari opens the row                          |      |      |      | KI-114, KI-117, KI-130  |
-| Second launch brings the first window forward from behind another app      |      |      |      | KI-114, KI-130          |
-| Keychain token from the bundled app; access prompt if any                  |      |      |      | KI-132                  |
+| Check                                                                                                                                                     | Rune | CPUI | GPUI | KI                     |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ---- | ---- | ---------------------- |
+| Check for Updates… → Install and Relaunch (needs `make update-e2e` setup)                                                                                 |      |      |      | KI-136                 |
+| `battle://row/12` clicked in Safari opens the row                                                                                                         |      |      |      | KI-114, KI-117, KI-130 |
+| Second launch brings the first window forward from behind another app                                                                                     |      |      |      | KI-114, KI-130         |
+| Keychain token from the bundled app; access prompt if any                                                                                                 |      |      |      | KI-132                 |
+| Installed app after `make install-data`: grid loads `battle.db`; Help → Show Log Folder opens `~/Library/Logs/dev.battle.<key>` with startup and DB lines |      |      |      |                        |
 
 ## Recordings (Screendrop)
 
