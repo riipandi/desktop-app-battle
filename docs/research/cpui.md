@@ -186,12 +186,12 @@ Built in `apps/cpui-bench` (macOS), checked on the running app with System Event
   `CheckMenuItem`s, kept in step through `MenuState` and `Tray::set_dock_hidden`), and
   `--tray-only` (also `--state=tray-only`). The window is still shown at start; tray-only here
   means "no Dock icon", not "no window".
-- **What kept working** in Accessory mode (one running process, switched with the View item and
-  the tray item): the open windows (count stayed 2 and 1), the tray icon and its menu, Hide and
-  Show from the tray (0 windows, then 1; the app stays alive), window creation, and menu key
-  equivalents (Cmd+M minimized the main window). The global hotkey stays registered across the
-  switch by construction (the manager is untouched), but it could not be pressed: another process
-  held Ctrl+Opt+Cmd+B during testing ("HotKey already registered"). `lsappinfo` reports
+- **What kept working** in Accessory mode (one running process, switched with the View item and the
+  tray item): the open windows (count stayed 2 and 1), the tray icon and its menu, Hide and Show
+  from the tray (0 windows, then 1; the app stays alive), window creation, and menu key equivalents
+  (Cmd+M minimized the main window). The global hotkey stays registered across the switch by
+  construction (the manager is untouched), but it could not be pressed: another process held the
+  first hotkey, Ctrl+Opt+Cmd+B, during testing ("HotKey already registered"). `lsappinfo` reports
   `type="UIElement"` in Accessory mode and `type="Foreground"` in Regular mode; the View item's
   check mark follows the tray item in both directions.
 - **What changes in Accessory mode**:
@@ -343,7 +343,8 @@ empty state, a child window, the Fonts window and the About window (captured wit
   (request to first presented frame) and `Close`; the counter button is gone. Fonts has one row per
   font and weight (`Allo Regular` and so on); About has `Copy Version Info`; the tray menu is
   `Hide Battle CPUI` (the label follows the window state), `Open Window`, `Check for Updates…`,
-  `Hide from Dock`, a separator and `Quit Battle CPUI`. Menu bar labels follow docs/test-app.md item
+  a separator, an `Options` submenu (`Hide from Dock` and `Keep Running When Closed`, both check
+  items), a separator and `Quit Battle CPUI`. Menu bar labels follow docs/test-app.md item
   3 (`New Window`, `Load from DB`, `Insert 10k`, `Toggle Dark Mode`, `Reset Zoom`).
 - **Deviations** (KNOWN_ISSUES): no alternating row background (KI-050), focus ring 3 px (KI-051),
   search field in the interface font (KI-010); the toolbar now wraps (KI-052, fixed). Not framework
@@ -788,6 +789,18 @@ a trigger-to-frame time passed `scripts/check-schema.sh` after the change.
   flag, app-menu Quit exited, and with the setting off the close button quit. A bare binary (no
   bundle) did not react to the Dock item, so the Dock check needs a bundle. The Settings switch
   was built but not clicked (KI-146).
+- **Menu bar in tray-only mode**: an accessory app has no menu bar, so `Hide from Dock` now means
+  accessory only while no window is open (`want_accessory(dock_hidden, open_windows)`). A window
+  opening, counted from the window list plus what the update itself opens, switches the policy to
+  regular and activates the app; the last close switches back (the update that runs after the
+  close sees the empty list). `--tray-only` therefore starts regular (no Dock flash) and drops to
+  accessory when its window closes. Each switch is logged with its reason. Checked by process id
+  on the release binary: with `--tray-only` and the window open `background only` was false and
+  `menu bar 1` had 7 items; after the close button `background only` was true and the process
+  stayed alive; tray Show made it regular again.
+- **Tray Options submenu**: `Hide from Dock` and `Keep Running When Closed` sit in an `Options`
+  `Submenu` (muda) between two separators. Check marks still follow the state (`✓` read through
+  System Events) and a click on the submenu item reaches the same command (`settings.json` changed).
 - **Tray** (`tray-icon 0.28.0`): created inside the first `update`. Verified on macOS: the status
   item has a real screen rectangle after 5 s (`TrayIcon::rect()` gave `(2276, 0, 76, 78)`;
   right after creation it reads `(0, 2338, 76, 0)`, so poll later). Menu clicks, icon clicks and
@@ -1048,8 +1061,11 @@ Windows and Linux rows come from reading source only.
 - **Runtime rebinding**: `--keymap=<file.json>` holds `{"action": "shortcut"}` or an array; the
   app rewrites it into cpui's `name = key, key` text and calls `with_overrides`. Problems print on
   stderr. Unit test covers it; the file is read once at startup.
-- **Global hotkey**: external `global-hotkey` 0.11.0, Ctrl+Opt+Cmd+B, toggles the main window by
-  closing and reopening it. Registration succeeded; a real key press was not tried.
+- **Global hotkey**: external `global-hotkey` 0.11.0, Ctrl+Opt+Cmd+; (semicolon, `Code::Semicolon`;
+  it was Ctrl+Opt+Cmd+B until another app held that), toggles the main window by closing and
+  reopening it. Registration succeeded and System Events `key code 41` with control, option and
+  command down closed the window and, pressed again, opened it (checked by window count; the app
+  itself was frontmost, not another app).
 - **Layout independence**: shortcut keys are characters (`KeyCode::Char`, `input.rs:595-605`),
   so bindings follow the typed character. Behaviour on AZERTY or Dvorak is unverified.
 
@@ -1180,7 +1196,8 @@ Verdict: **no router in cpui; hand-built** (`apps/cpui-bench/src/router.rs`, 150
 - Detail route from the list: double click opens `/item/<id>`; Enter still opens a child window
   (docs/test-app.md, item 3), because `Table::activated` reports both the same way and the app
   tells them apart by looking at the Enter key in the frame's input.
-- Deep link `battle://route/<path>` is out of scope here (verified at packaging, phase 2 item 9).
+- Deep link `battle-cpui://route/<path>` is out of scope here (verified at packaging, phase 2 item
+  9).
 - Nested routes inside a child window: not built.
 - `routes` scenario: `navigate()` is the call a sidebar click makes; the time runs to the app's
   presented-frame mark (as in the other scenarios, see "Presented-frame audit"); the next visit
@@ -1710,31 +1727,32 @@ Verdict: **neither is in cpui; both are hand-built (a socket and an Apple event 
 - **Single instance**: a normal launch (no scenario, state or `--exit-after-first-frame`, and not
   `--no-single-instance`) tries to connect to a Unix socket in the user's temporary folder
   (`battle-cpui-<uid>.sock`, mode 0600). If someone answers, it sends `focus` (or
-  `open battle://...`) and exits printing `INSTANCE=running`; otherwise it removes a stale socket,
-  binds, and serves lines from a thread that queues them and wakes the app. The first instance
-  handles a queued line in `update`: it brings the main window forward (`show_main`, which also
-  reopens it) and follows the link. Verified live: a second launch with `battle://row/3` made the
-  running window show the item 3 page, and a launch without a link only focused it.
+  `open battle-cpui://...`) and exits printing `INSTANCE=running`; otherwise it removes a stale
+  socket, binds, and serves lines from a thread that queues them and wakes the app. The first
+  instance handles a queued line in `update`: it brings the main window forward (`show_main`, which
+  also reopens it) and follows the link. Verified live: a second launch with `battle-cpui://row/3`
+  made the running window show the item 3 page, and a launch without a link only focused it.
 
-- **Links**: `battle://row/<id>` opens the row's detail page (and starts loading the list when the
-  row is not loaded yet); `battle://route/<path>` navigates to a route. Anything else is refused
-  by the parser (unit tested), so the socket and the system event can only navigate.
+- **Links**: `battle-cpui://row/<id>` opens the row's detail page (and starts loading the list when
+  the row is not loaded yet); `battle-cpui://route/<path>` navigates to a route. Anything else is
+  refused by the parser (unit tested), so the socket and the system event can only navigate.
 
 - **System delivery**: macOS sends a URL as the Apple event `GURL`/`GURL` to an app whose
   `Info.plist` declares the scheme. `links.rs` registers an `NSAppleEventManager` handler through
   `objc2` (`define_class!`) before the event loop starts, so the link that launched the app is kept.
   winit does not forward it and cpui has no URL event. Verified from a packaged bundle
   (`scripts/package-macos.sh --out=results/tmp/phase3/cpui cpui`, never `/Applications`), always
-  with `open -a "<path>/Battle CPUI.app" ...` because three apps register `battle://`. The app
-  prints `LINK_OPENED=<url> ROUTE=<route>` and `FILE_OPENED=<path>` (read with `open --stdout`):
+  with `open -a "<path>/Battle CPUI.app" ...` because an installed copy may also be running (each
+  app registers its own `battle-<key>://` scheme). The app prints `LINK_OPENED=<url> ROUTE=<route>`
+  and `FILE_OPENED=<path>` (read with `open --stdout`):
 
-  | Case                       | Cold (app not running)         | Warm (running)                                                           |
-  | -------------------------- | ------------------------------ | ------------------------------------------------------------------------ |
-  | `battle://row/12`          | pass, `ROUTE=/item/12`         | pass (`row/7` gave `/item/7`)                                            |
-  | `battle://route/files`     | pass, `ROUTE=/files`           | pass, `ROUTE=/files`                                                     |
-  | `data.csv` with `open -a`  | pass, Files shows 100,000 rows | pass                                                                     |
-  | `doc.md` with `open -a`    | pass                           | pass                                                                     |
-  | second `open -n -a` launch | n/a                            | pass: `INSTANCE=running`, the new process exited, the first kept its PID |
+  | Case                        | Cold (app not running)         | Warm (running)                                                           |
+  | --------------------------- | ------------------------------ | ------------------------------------------------------------------------ |
+  | `battle-cpui://row/12`      | pass, `ROUTE=/item/12`         | pass (`row/7` gave `/item/7`)                                            |
+  | `battle-cpui://route/files` | pass, `ROUTE=/files`           | pass, `ROUTE=/files`                                                     |
+  | `data.csv` with `open -a`   | pass, Files shows 100,000 rows | pass                                                                     |
+  | `doc.md` with `open -a`     | pass                           | pass                                                                     |
+  | second `open -n -a` launch  | n/a                            | pass: `INSTANCE=running`, the new process exited, the first kept its PID |
 
   The CSV case was also checked on a screenshot of the window (Files route, `data.csv`, status
   "100,000 rows · 12 columns").
@@ -2184,8 +2202,8 @@ person at the machine or the bundle, each with a KNOWN_ISSUES entry:
   shell and IME in the terminal (KI-107), the Dock menu clicked and the badge seen (KI-115), a real
   mouse on the scrollbars and the "Always show scroll bars" setting (KI-125), shortcuts while the
   web view has focus (KI-110);
-- the bundle: `battle://` links and open-file events through Launch Services were checked at the
-  packaging stage (KI-114); a link clicked in a browser and the focus change on a second launch
+- the bundle: `battle-cpui://` links and open-file events through Launch Services were checked at
+  the packaging stage (KI-114); a link clicked in a browser and the focus change on a second launch
   were not.
 
 Known gaps recorded rather than faked: Markdown rows are wrapped by hand and cannot be selected
