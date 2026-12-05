@@ -590,7 +590,7 @@ whatever is running. No tokio. `rusqlite::Connection` is opened inside the closu
   of the menu bar: normal icon, and the busy badge during `http-slow`. Only the dark menu bar was
   checked; the light variant was not (changing the system appearance was out of scope). Menu clicks
   were not exercised.
-- Global hotkey Ctrl+Opt+Cmd+B (`global-hotkey 0.11`): registers without error on this machine. The
+- Global hotkey Ctrl+Opt+Cmd+; (was B) (`global-hotkey 0.11`): registers without error on this machine. The
   first choice, Ctrl+Opt+Space, failed with `HotKey already registered` because macOS reserves it
   for "Select next input source". The key press itself (show/hide) was not triggered by hand.
 - Cold start: single runs of `--exit-after-first-frame`, 8 runs each, median-ish values: 515-527 ms
@@ -773,7 +773,7 @@ state indicators are missing in 0.2.2. Evidence: `gpui-0.2.2/src/platform/app_me
   `window.focus_next()/focus_prev()` (GPUI has no default Tab binding; they must be bound), with
   `tab_index` on buttons and the list.
 - Global hotkey while unfocused: not built in. Used `global-hotkey 0.11`; registration of
-  Ctrl+Opt+Cmd+B succeeds here (Ctrl+Opt+Space is reserved by macOS). The key press was not
+  Ctrl+Opt+Cmd+; (was B) succeeds here (Ctrl+Opt+Space is reserved by macOS). The key press was not
   triggered by hand.
 - Layout independence (AZERTY/Dvorak): not tested. GPUI matches keystrokes by the produced key, not
   the physical key (unverified).
@@ -839,7 +839,7 @@ System Events (accessibility actions) and the app's own readback; not verified w
     (label "Hide Battle GPUI"); the same after toggling Hide from Dock in the View menu; regular
     mode quit on close. Cmd+W, Cmd+Q, File > Close Window and the app-menu Quit were not driven
     (KI-144); a unit test covers `quit_app` in tray-only mode.
-- Global hotkey (Ctrl+Opt+Cmd+B): `global-hotkey` uses Carbon `RegisterEventHotKey`, which does not
+- Global hotkey (Ctrl+Opt+Cmd+;): `global-hotkey` uses Carbon `RegisterEventHotKey`, which does not
   depend on the activation policy. On the dev machine the registration failed
   (`HotKey already registered`, held by another process), so the toggle was not observed (KI-044).
 - Windows and Linux: not built. The criterion's Windows equivalent (tool window / skip taskbar) has

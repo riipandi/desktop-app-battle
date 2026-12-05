@@ -537,10 +537,10 @@ fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {
     };
     let hotkey = HotKey::new(
         Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META),
-        Code::KeyB,
+        Code::Semicolon,
     );
     if let Err(error) = manager.register(hotkey) {
-        log::warn!("global hotkey Ctrl+Opt+Cmd+B not registered: {error}");
+        log::warn!("global hotkey Ctrl+Opt+Cmd+; not registered: {error}");
         return;
     }
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
