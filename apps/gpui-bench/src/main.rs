@@ -1,4 +1,4 @@
-//! GPUI benchmark app. See AGENTS.md ("Test app") for the behavior shared by all apps and
+//! GPUI benchmark app. See docs/test-app.md for the behavior shared by all apps and
 //! docs/research/gpui.md ("Bench app implementation") for the measurement definitions.
 
 mod about;
