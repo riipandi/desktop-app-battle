@@ -804,6 +804,17 @@ System Events (accessibility actions) and the app's own readback; not verified w
     Accessory mode; Open child created the window).
   - The checkbox mark (`AXMenuItemMarkChar`) is set after a switch from either menu, and at start
     with `--tray-only`.
+- Menu bar while a window is open: an Accessory app has no menu bar, so with Hide from Dock on the
+  app turns Regular when a window opens and Accessory when the last one closes
+  (`actions::sync_activation_policy`, decision `wants_accessory(hide_from_dock, open_windows)`).
+  GPUI 0.2.2 has no window-opened hook, so `platform::announce_window` (called by every window
+  builder) triggers it; the close side uses the `on_window_closed` observer. The Dock icon and the
+  Cmd+Tab entry come back with the menu bar (AppKit ties them together). Checked by unix id on the
+  release binary with `--tray-only`: window open gave `background only` false and menu bar items
+  Apple, gpui-bench, File, Edit, View, Window, Help; the close button gave `background only` true
+  with the process alive; tray Show made it Regular again; toggling Hide from Dock with a window
+  open changed nothing until the window closed. The earlier notes below about having no menu bar
+  describe the previous behavior.
 - Menu bar and focus in Accessory mode:
   - The process still has a menu bar in the accessibility tree and View > Hide from Dock can be
     clicked by script, but macOS shows the menu bar of the frontmost app, so an Accessory app has no
