@@ -77,7 +77,8 @@ Environment and folders (phase 2 item 21):
 - [ ] 3 Tray: template icons from `assets/tray/`, menu (Show/Hide, Open Window, Check for
       Updates…, Hide from Dock, Quit) with design.md labels; busy icon; 10 fps animation with
       progress title and tooltip; ends on busy badge for 2 s
-- [ ] 3 Tray-only mode at runtime and with `--tray-only`
+- [ ] 3 Tray-only mode at runtime and with `--tray-only`; regular (menu bar, Dock icon) while a
+      window is open, tray-only again when the last window closes
 - [ ] 3 Closing and quitting per the table in item 3: "Keep Running When Closed" (tray menu and
       Settings, `--keep-running`, saved as `keep_running` in `<data>/settings.json`); tray-only
       always keeps running; only tray Quit exits in tray-only mode; tray Show, the hotkey, a Dock

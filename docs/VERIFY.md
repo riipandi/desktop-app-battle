@@ -27,6 +27,7 @@ entry and the ledger cell.
 | Services submenu filled; Help search finds menu items                                                      |      |      |      | KI-040                 |
 | Titlebar drag moves the window; double-click zooms                                                         |      |      |      | KI-040                 |
 | Tray-only: close button, Cmd+W, Cmd+Q keep the app in the tray; Show reopens; tray Quit exits              |      |      |      | KI-143, KI-144         |
+| Tray-only with a window open: menu bar shows; Dock icon shows until the last window closes                 |      |      |      |                        |
 | Keep Running When Closed on, regular mode: close main keeps Dock and tray; Dock click reopens; Cmd+Q quits |      |      |      |                        |
 
 ## Keyboard
