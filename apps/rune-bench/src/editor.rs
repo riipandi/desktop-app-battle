@@ -87,10 +87,18 @@ impl Editor {
 }
 
 /// The folder that holds `<name>/<marker>`: `given` (`--fixtures`, the `results/tmp` folder), else
-/// the first `results/tmp` found walking up from the working directory or the executable.
+/// `<data folder>/<name>`, else the first `results/tmp` found walking up from the working
+/// directory or the executable.
 pub fn fixture_dir(given: Option<&Path>, name: &str, marker: &str) -> Option<PathBuf> {
     if let Some(dir) = given {
         return Some(dir.join(name));
+    }
+    if let Some(dir) = crate::FOLDERS
+        .get()
+        .map(|p| p.data.join(name))
+        .filter(|d| d.join(marker).is_file())
+    {
+        return Some(dir);
     }
     [
         std::env::current_dir().ok(),

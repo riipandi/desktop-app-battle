@@ -29,6 +29,7 @@ csv = "1"
 rio-vt = "0.5.32"
 rustc-hash = "2"
 libc = "=0.2.191"
+log = "0.4"
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "7b09698beec3f15107d7970187dd22cbfc801b01" }
 
 [target.'cfg(target_os = "macos")'.dependencies]

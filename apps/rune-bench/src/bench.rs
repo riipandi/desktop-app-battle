@@ -1864,6 +1864,7 @@ fn window_number(_window: &rune::WindowHandle) -> i64 {
 /// Prints `WINDOW_ID=<id> NAME=<key>` when a window is ready, for the screenshot script.
 pub fn announce_window(window: &rune::WindowHandle) {
     crate::app::track_window(window);
+    log::info!("window opened: {}", window.key());
     use std::io::Write;
     println!("WINDOW_ID={} NAME={}", window_number(window), window.key());
     let _ = std::io::stdout().flush();

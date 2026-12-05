@@ -50,7 +50,7 @@ pub fn watch(path: PathBuf, handle: AppHandle<State>) -> notify::Result<()> {
             }
             // A removed or replaced file is not an error; the next event reads the new one.
             Err(_) if !file.exists() => {}
-            Err(e) => eprintln!("rune-bench: theme file {}: {e}", file.display()),
+            Err(e) => log::error!("theme file {}: {e}", file.display()),
         }
     })?;
     watcher.watch(&directory, RecursiveMode::NonRecursive)?;

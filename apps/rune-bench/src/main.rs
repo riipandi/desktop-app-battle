@@ -3,6 +3,7 @@
 
 mod about;
 mod app;
+mod app_log;
 mod bench;
 mod bench_charts;
 mod bench_editor;
@@ -212,7 +213,7 @@ fn register_global_hotkey(handle: &rune::AppHandle<State>) {
     }
     let shortcut = match spec.parse::<rune::Shortcut>() {
         Ok(s) => s,
-        Err(e) => return eprintln!("rune-bench: bad global hotkey '{spec}': {e}"),
+        Err(e) => return log::error!("bad global hotkey '{spec}': {e}"),
     };
     let toggle = handle.clone();
     if let Err(e) = handle.register_shortcut(shortcut, move |_, _| {
@@ -224,13 +225,42 @@ fn register_global_hotkey(handle: &rune::AppHandle<State>) {
         }
         toggle.update(move |s, _| s.main_shown = !hide);
     }) {
-        eprintln!("rune-bench: global hotkey unavailable: {e}");
+        log::error!("global hotkey unavailable: {e}");
     }
 }
+
+/// The data and log folders: `APP_DATA_DIR` and `APP_LOG_DIR`, else Rune's `AppDirs`.
+fn init_logging() {
+    let builtin = rune::dirs::AppDirs::new(deep_link::APP_ID).map(|d| app_log::AppPaths {
+        data: d.data().to_path_buf(),
+        logs: d.logs().to_path_buf(),
+    });
+    let paths = app_log::resolve(deep_link::APP_ID, builtin);
+    match app_log::init(&paths, "rune-bench", "rune_bench") {
+        Ok(file) => {
+            log::info!(
+                "start: rune-bench {} (rune {}) pid {} args {:?} data {} logs {} log file {}",
+                env!("CARGO_PKG_VERSION"),
+                env!("BENCH_RUNE_REV"),
+                std::process::id(),
+                std::env::args().skip(1).collect::<Vec<_>>(),
+                paths.data.display(),
+                paths.logs.display(),
+                file.display()
+            );
+        }
+        Err(e) => eprintln!("rune-bench: log file: {e}"),
+    }
+    let _ = FOLDERS.set(paths);
+}
+
+/// The folders resolved at startup (unset in unit tests, which then never touch them).
+pub static FOLDERS: std::sync::OnceLock<app_log::AppPaths> = std::sync::OnceLock::new();
 
 fn main() -> ExitCode {
     // Time before main (dyld, loader) from the process start time, then a monotonic clock.
     crash::install();
+    init_logging();
     let age = rune::process_age().unwrap_or_default();
     let t0 = rune::time::now();
     println!("PID={}", std::process::id());
@@ -250,7 +280,18 @@ fn main() -> ExitCode {
         };
         return ExitCode::from(update::install_scenario(url, pubkey) as u8);
     }
-    let config = Arc::new(cli.config);
+    let mut config = cli.config;
+    // Without --db the installed app reads `battle.db` from its data folder, if there is one.
+    if config.db.is_none()
+        && let Some(db) = FOLDERS
+            .get()
+            .map(|p| p.data.join("battle.db"))
+            .filter(|p| p.is_file())
+    {
+        log::info!("database: {}", db.display());
+        config.db = Some(db);
+    }
+    let config = Arc::new(config);
     let (exit_after, scenario) = (cli.exit_after_first_frame, cli.scenario);
     // Only the real app is a single instance: a second launch hands its links (`battle://...`) to
     // the first and exits. Scenarios and screenshot states run side by side with it.
@@ -375,6 +416,7 @@ fn main() -> ExitCode {
             state
         })
         .keep_running()
+        .on_quit(|_, _| log::info!("quit: {:?}", rune::quit_reason()))
         .on_close(app::on_main_close)
         .on_quit_request_with_reason(app::on_quit_request)
         .on_placement(app::on_main_placement)
@@ -433,7 +475,7 @@ fn main() -> ExitCode {
             if let Some(path) = &theme_file
                 && let Err(e) = theme_file::watch(path.clone(), handle.clone())
             {
-                eprintln!("rune-bench: cannot watch {}: {e}", path.display());
+                log::error!("cannot watch {}: {e}", path.display());
             }
             tray::create(handle, tray_only);
         })

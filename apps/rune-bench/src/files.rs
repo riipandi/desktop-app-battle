@@ -516,6 +516,19 @@ impl State {
         }
         let f = &mut self.files;
         f.reloading = false;
+        let name = f
+            .path
+            .as_ref()
+            .map_or_else(String::new, |p| p.display().to_string());
+        let took = started.elapsed();
+        match &outcome {
+            Ok(Outcome::Finished { bytes, .. }) => log::info!(
+                "file load {name}: {bytes} bytes in {:.1} ms",
+                took.as_secs_f64() * 1000.0
+            ),
+            Ok(Outcome::Cancelled) => log::info!("file load {name}: cancelled"),
+            Err(e) => log::error!("file load {name}: {e}"),
+        }
         match outcome {
             Ok(Outcome::Finished {
                 lossy,

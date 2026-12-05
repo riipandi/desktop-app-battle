@@ -249,7 +249,7 @@ pub fn set_menu_state(hide_dock: bool, shown: bool) {
 pub fn create(handle: AppHandle<State>, hide_dock: bool) {
     let icon = match icon(false) {
         Ok(icon) => icon,
-        Err(e) => return eprintln!("rune-bench: tray icon: {e}"),
+        Err(e) => return log::error!("tray icon: {e}"),
     };
     DRAWN.with(|d| d.set((hide_dock, true)));
     let spec = TraySpec::new("dev.battle.rune", "Battle Rune", icon)
@@ -284,7 +284,7 @@ pub fn create(handle: AppHandle<State>, hide_dock: bool) {
     });
     match result {
         Ok(tray) => TRAY.with(|t| *t.borrow_mut() = Some(tray)),
-        Err(e) => eprintln!("rune-bench: tray unavailable: {e}"),
+        Err(e) => log::error!("tray unavailable: {e}"),
     }
 }
 

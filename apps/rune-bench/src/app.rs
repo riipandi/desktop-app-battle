@@ -71,6 +71,19 @@ impl Default for Config {
     }
 }
 
+/// One line per finished operation: its name, duration, and either the count or the error.
+pub fn log_op<T: std::fmt::Display, E: std::fmt::Display>(
+    op: &str,
+    took: Duration,
+    result: Result<T, E>,
+) {
+    let ms = took.as_secs_f64() * 1000.0;
+    match result {
+        Ok(n) => log::info!("{op}: {n} rows in {ms:.1} ms"),
+        Err(e) => log::error!("{op}: failed after {ms:.1} ms: {e}"),
+    }
+}
+
 thread_local! {
     /// Handles of the shared windows that opened, from `bench::announce_window` (UI thread).
     /// A handle of a window that closed since is harmless to close again.
@@ -538,6 +551,7 @@ impl State {
         let result = rune::task::spawn("db-initial", move || {
             let rows = db::first_rows(&path, db::INITIAL_ROWS);
             let took = started.elapsed();
+            log_op("db initial load", took, rows.as_ref().map(|r| r.len()));
             handle.update(move |s, tx| {
                 tx.instant();
                 // A "Load" or a fetch that finished first wins.
@@ -611,6 +625,7 @@ impl State {
     fn finish_load(&mut self, result: Result<usize, String>, took: Duration, tx: &mut Tx) {
         tx.instant();
         self.loading = false;
+        log_op("db load", took, result.as_ref().copied());
         match result {
             Ok(n) => {
                 self.status = format!(
@@ -649,6 +664,11 @@ impl State {
                 progress_handle.update(move |s, _| s.progress = p);
             });
             let done_ms = trigger.elapsed().as_secs_f64() * 1000.0;
+            log_op(
+                "db insert",
+                trigger.elapsed(),
+                result.as_ref().map(|d| d.rows),
+            );
             handle.update(move |s, tx| {
                 tx.instant();
                 s.writing = false;
@@ -713,6 +733,11 @@ impl State {
             return false;
         };
         self.last_answer_done = Some(answer.done_at);
+        log_op(
+            &format!("db search '{}'", answer.query),
+            Duration::from_secs_f64(answer.query_ms / 1000.0),
+            answer.rows.as_ref().map(|r| r.len()),
+        );
         match answer.rows {
             Ok(rows) => {
                 self.status = format!(
@@ -764,6 +789,7 @@ impl State {
                 progress_handle.update(move |s, _| s.progress = p);
             });
             let took = started.elapsed();
+            log_op("http fetch", took, result.as_ref().map(|r| r.len()));
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
@@ -822,6 +848,12 @@ impl State {
                 s.http_done = p.done;
                 s.progress = p.done as f32 / http::MANY as f32;
                 if p.finished {
+                    log::info!(
+                        "http fetch 100: {} ok, {} errors, cancelled {} in {done_ms:.1} ms",
+                        p.ok,
+                        p.errors,
+                        p.cancelled
+                    );
                     s.fetching = false;
                     if p.errors > 0 && p.ok == 0 {
                         s.error = Some(ErrorKind::Server);
@@ -859,7 +891,13 @@ impl State {
         let pubkey = self.cfg.update_pubkey.clone();
         self.notice = "Checking for updates…".into();
         let result = rune::task::spawn("update-check", move || {
+            let started = Instant::now();
             let outcome = update::check(&url, &pubkey, verify_payload);
+            log::info!(
+                "update check: {} in {:.1} ms",
+                outcome.summary(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
             handle.update(move |s, tx| {
                 tx.instant();
                 s.notice = outcome.summary();
@@ -884,6 +922,10 @@ impl State {
         self.notice = "Downloading the update…".into();
         let result = rune::task::spawn("update-install", move || {
             let outcome = update::download_verify_install(&update, true);
+            match &outcome {
+                Ok(ms) => log::info!("update install: verified and installed in {ms:.1} ms"),
+                Err(e) => log::error!("update install: {e}"),
+            }
             handle.update(move |s, tx| match outcome {
                 Ok(_) => {
                     s.notice = "Update installed. Restarting…".into();
@@ -1120,6 +1162,14 @@ impl State {
             "zoom_out" => self.zoom = (self.zoom / 1.1).max(0.6),
             "zoom_reset" => self.zoom = 1.0,
             "fullscreen" => tx.toggle_full_screen(),
+            "show_log" => {
+                if let Some(paths) = crate::FOLDERS.get() {
+                    log::info!("show log folder: {}", paths.logs.display());
+                    if let Err(e) = std::process::Command::new("open").arg(&paths.logs).spawn() {
+                        log::error!("show log folder: {e}");
+                    }
+                }
+            }
             "docs" => {
                 let _ = tx.open_url("https://github.com/anomalyco/rune");
             }
@@ -1133,6 +1183,10 @@ impl State {
     /// stay. The menu and tray checkmarks follow in `poll`.
     pub fn set_hide_dock(&mut self, hide: bool) {
         self.hide_dock = hide;
+        log::info!(
+            "tray-only mode {}",
+            if hide { "on (Hide from Dock)" } else { "off" }
+        );
         if let Some(handle) = &self.handle {
             handle.set_dock_icon(!hide);
         }
@@ -1466,6 +1520,7 @@ pub fn menu_items(
         items.push(menu_action("Enter Full Screen", "fullscreen").menu("View"));
     }
     items.push(menu_action("Documentation", "docs").menu("Help"));
+    items.push(menu_action("Show Log Folder", "show_log").menu("Help"));
     items
 }
 
@@ -1490,6 +1545,7 @@ pub fn main_on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 fn on_child_close(s: &mut State, tx: &mut Tx) {
     if let Some(key) = tx.window_key().map(str::to_owned) {
+        log::info!("window closed: {key}");
         s.children.retain(|c| c.key != key);
     }
 }
@@ -1536,6 +1592,7 @@ pub fn quits_when_main_closes(hide_dock: bool, already_quitting: bool) -> bool {
 /// The app is `keep_running` so the tray-only app survives its last window; a regular app quits
 /// here instead (`Tx::quit`, since Rune's default quit on the last window is off).
 pub fn on_main_close(s: &mut State, tx: &mut Tx) {
+    log::info!("window closed: main (tray-only {})", s.hide_dock);
     s.close_all();
     s.main_shown = false;
     if quits_when_main_closes(s.hide_dock, rune::quitting()) {
@@ -1550,6 +1607,14 @@ pub fn on_quit_request(
     reason: rune::QuitReason,
     _tx: &mut Tx,
 ) -> rune::QuitResponse {
+    log::info!(
+        "quit requested: {reason:?}, {}",
+        if s.hide_dock {
+            "tray-only: windows close, app stays"
+        } else {
+            "quitting"
+        }
+    );
     if !s.hide_dock || reason.is_session_end() {
         return rune::QuitResponse::Quit;
     }

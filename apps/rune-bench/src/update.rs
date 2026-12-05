@@ -197,7 +197,7 @@ pub fn install_scenario(url: &str, pubkey: &str) -> i32 {
                 .spawn()
         });
         if let Err(e) = spawned {
-            eprintln!("rune-bench: relaunch failed: {e}");
+            log::error!("relaunch failed: {e}");
             return 1;
         }
     }

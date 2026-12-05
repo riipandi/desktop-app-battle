@@ -39,7 +39,7 @@ pub fn parse(url: &str) -> Option<Link> {
 /// `App::on_open_url`: shows the window and goes where the link says.
 pub fn open_url(s: &mut State, url: &str, tx: &mut Tx) {
     let Some(link) = parse(url) else {
-        eprintln!("rune-bench: open url {url}: not a valid link");
+        log::warn!("open url {url}: not a valid link");
         s.notice = "Could not open the link.".into();
         return;
     };
@@ -50,7 +50,7 @@ pub fn open_url(s: &mut State, url: &str, tx: &mut Tx) {
             s.open_child(tx);
         }
     }
-    eprintln!("rune-bench: open url {url}: route {}", s.route().path());
+    log::info!("open url {url}: route {}", s.route().path());
     if let Some(handle) = s.handle.clone() {
         crate::show_window(&handle);
     }
@@ -60,13 +60,10 @@ pub fn open_url(s: &mut State, url: &str, tx: &mut Tx) {
 /// A CSV or Markdown file opens on the Files page; a `.json` file is imported as rows.
 pub fn open_files(s: &mut State, paths: &[std::path::PathBuf], tx: &mut Tx) {
     if s.open_dropped(paths, tx) {
-        eprintln!(
-            "rune-bench: open files {paths:?}: route {}",
-            s.route().path()
-        );
+        log::info!("open files {paths:?}: route {}", s.route().path());
     } else {
         s.import_dropped(paths);
-        eprintln!("rune-bench: open files {paths:?}: imported or ignored");
+        log::info!("open files {paths:?}: imported or ignored");
     }
     if let Some(handle) = s.handle.clone() {
         crate::show_window(&handle);
