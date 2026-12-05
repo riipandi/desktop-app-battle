@@ -808,8 +808,10 @@ layers, `on_key_preview`, focused handlers, the focused text editor, then `AppSp
 | List navigation              | selection state, Up/Down/PageUp/PageDown/Home/End/Enter/Cmd+C in `on_key`, `Tx::scroll_into_view("r<i>")`                                                        | by hand (a virtual list has no selection model) |
 | Escape closes child          | `SharedWindowSpec::on_key`                                                                                                                                       | built in                                        |
 
-- Global hotkey: Ctrl+Opt+Cmd+B (`ctrl+alt+super+b`) hides and shows the main window. Checked on the
-  running app by posting the chord with System Events: window count went 1, 0, 1. Registration
+- Global hotkey: Ctrl+Opt+Cmd+; (`ctrl+alt+super+semicolon`, key code 41, `shortcuts/macos.rs:406`) hides and
+  shows the main window. It was Ctrl+Opt+Cmd+B, checked on the running app by posting the chord
+  with System Events (window count went 1, 0, 1). The semicolon chord registered without error and, posted with System Events (key code 41 with
+  Control, Option and Command down), toggled the window on screen 1, 0, 1. Registration
   logs an error if it fails (none did). Ctrl+Opt+Space is reserved by macOS and was dropped from the
   spec.
 - Gotchas: in `Keybind` strings a comma separates alternatives, so `"mod+,"` (Settings) does not

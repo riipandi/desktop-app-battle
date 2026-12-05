@@ -54,7 +54,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("close_child", "escape"),
     ("dark_chord", "mod+k mod+t"),
     // Global (system-wide) hotkey.
-    ("global_hotkey", "ctrl+alt+super+b"),
+    ("global_hotkey", "ctrl+alt+super+semicolon"),
 ];
 
 #[derive(Debug, Default)]

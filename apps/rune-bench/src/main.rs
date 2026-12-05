@@ -196,7 +196,7 @@ fn report_first_frame(ms: f64) -> bool {
     true
 }
 
-/// Ctrl+Opt+Cmd+B (rebindable) shows or hides the main window while the app is in the
+/// Ctrl+Opt+Cmd+; (rebindable) shows or hides the main window while the app is in the
 /// background: Rune's built-in global shortcuts (Carbon hot keys on macOS).
 /// Shows the main window and brings the app to the front, also in tray-only mode.
 pub fn show_window(handle: &rune::AppHandle<State>) {
