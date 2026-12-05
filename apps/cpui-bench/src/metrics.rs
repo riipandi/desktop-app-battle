@@ -227,9 +227,132 @@ pub fn refresh_interval_ms() -> f64 {
     1000.0 / 60.0
 }
 
+/// The time of the latest display-link tick, written by CoreVideo's thread.
+static LAST_TICK: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// A free-running display link of the main display that records when each refresh tick fires.
+/// GPUI's "next frame" callback is a tick of the same kind, so a frame's presented time is
+/// aligned to a tick the same way. Stopped on drop.
+pub struct Vsync {
+    link: *mut std::ffi::c_void,
+}
+
+#[cfg(target_os = "macos")]
+impl Vsync {
+    pub fn start() -> Option<Vsync> {
+        use std::ffi::c_void;
+
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGMainDisplayID() -> u32;
+        }
+        #[link(name = "CoreVideo", kind = "framework")]
+        unsafe extern "C" {
+            fn CVDisplayLinkCreateWithCGDisplay(display: u32, link: *mut *mut c_void) -> i32;
+            fn CVDisplayLinkSetOutputCallback(
+                link: *mut c_void,
+                callback: extern "C" fn(
+                    *mut c_void,
+                    *const c_void,
+                    *const c_void,
+                    u64,
+                    *mut u64,
+                    *mut c_void,
+                ) -> i32,
+                context: *mut c_void,
+            ) -> i32;
+            fn CVDisplayLinkStart(link: *mut c_void) -> i32;
+        }
+        extern "C" fn tick(
+            _: *mut c_void,
+            _: *const c_void,
+            _: *const c_void,
+            _: u64,
+            _: *mut u64,
+            _: *mut c_void,
+        ) -> i32 {
+            if let Ok(mut last) = LAST_TICK.lock() {
+                *last = Some(Instant::now());
+            }
+            0
+        }
+        // SAFETY: plain CoreVideo calls; the callback only locks a mutex and the link is stopped
+        // and released in `drop`.
+        unsafe {
+            let mut link: *mut c_void = std::ptr::null_mut();
+            if CVDisplayLinkCreateWithCGDisplay(CGMainDisplayID(), &mut link) != 0
+                || link.is_null()
+                || CVDisplayLinkSetOutputCallback(link, tick, std::ptr::null_mut()) != 0
+                || CVDisplayLinkStart(link) != 0
+            {
+                return None;
+            }
+            Some(Vsync { link })
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl Vsync {
+    pub fn start() -> Option<Vsync> {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Vsync {
+    fn drop(&mut self) {
+        #[link(name = "CoreVideo", kind = "framework")]
+        unsafe extern "C" {
+            fn CVDisplayLinkStop(link: *mut std::ffi::c_void) -> i32;
+            fn CVDisplayLinkRelease(link: *mut std::ffi::c_void);
+        }
+        // SAFETY: `link` came from `CVDisplayLinkCreateWithCGDisplay` and is released once.
+        unsafe {
+            CVDisplayLinkStop(self.link);
+            CVDisplayLinkRelease(self.link);
+        }
+    }
+}
+
+/// The first refresh tick after `t`, from the latest recorded tick and the refresh period (ticks
+/// are periodic). `None` before the first tick.
+pub fn next_tick_after(t: Instant, period_ms: f64) -> Option<Instant> {
+    let last = (*LAST_TICK.lock().ok()?)?;
+    Some(tick_after(last, t, period_ms))
+}
+
+fn tick_after(last: Instant, t: Instant, period_ms: f64) -> Instant {
+    let period = std::time::Duration::from_secs_f64(period_ms / 1000.0);
+    if t >= last {
+        let n = (t - last).as_secs_f64() / period.as_secs_f64();
+        last + period.mul_f64(n.floor() + 1.0)
+    } else {
+        let k = ((last - t).as_secs_f64() / period.as_secs_f64()).floor();
+        last - period.mul_f64(k)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_tick_follows_the_time_on_either_side_of_the_last_one() {
+        let last = Instant::now();
+        let ms = |n: u64| std::time::Duration::from_millis(n);
+        let near =
+            |a: Instant, b: Instant| a.max(b) - a.min(b) < std::time::Duration::from_micros(5);
+        // 10 ms period: ticks at last + 10 n.
+        assert!(near(tick_after(last, last + ms(3), 10.0), last + ms(10)));
+        assert!(near(tick_after(last, last + ms(25), 10.0), last + ms(30)));
+        let later = last + ms(100);
+        assert!(near(tick_after(later, later - ms(3), 10.0), later));
+        assert!(near(
+            tick_after(later, later - ms(35), 10.0),
+            later - ms(30)
+        ));
+    }
 
     #[test]
     fn percentiles_use_nearest_rank() {

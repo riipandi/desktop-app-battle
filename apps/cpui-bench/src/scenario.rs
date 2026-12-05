@@ -390,9 +390,10 @@ fn round2(value: f64) -> f64 {
 }
 
 /// Added to every scenario that reports a trigger-to-frame time (see `Bench::restamp_presented`).
-const PRESENTED_NOTE: &str = "cpui has no present or vsync callback: a frame counts as presented \
-    at the start of the next main-window frame, after the present call has returned (the screen \
-    shows it at the next vsync, up to one refresh interval later)";
+const PRESENTED_NOTE: &str = "cpui has no present callback: a frame counts as presented at the \
+    later of the start of the next main-window frame (the present call has returned) and the \
+    first display-link tick after the draw (an own CVDisplayLink, as GPUI's next-frame callback \
+    is a tick)";
 
 /// The JSON object of one scenario: the common fields of docs/scenario-schema.md, then the
 /// scenario's own (`extra`). Whatever could not be measured is `null` and `notes` says why.
@@ -942,6 +943,10 @@ impl Bench {
             (Scenario::Routes, 4) => {
                 let Some(nav) = self.nav.as_ref() else { return };
                 let Some(visible) = nav.visible else { return };
+                // The next visit starts after that frame is on screen.
+                if Instant::now() < visible {
+                    return;
+                }
                 let took = visible.saturating_duration_since(nav.requested);
                 let run = self.run();
                 if run.index < ROUTES_COLD.len() {

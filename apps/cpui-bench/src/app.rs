@@ -590,6 +590,8 @@ pub struct Bench {
     /// Paint times of the frames (main and children) drawn since the main window's last frame
     /// began: their marks become presented-frame times when the next main frame starts.
     drawn_stamps: Vec<Instant>,
+    /// Display-link ticks, recorded while a scenario that times frames runs.
+    vsync: Option<metrics::Vsync>,
     pub refresh_ms: f64,
     pub child_first_ui: [Option<Instant>; MAX_CHILDREN as usize],
     /// First presented frame of each child window.
@@ -765,6 +767,7 @@ impl Bench {
             frame_stamp: std::time::Duration::ZERO,
             counted_stamp: None,
             drawn_stamps: Vec::new(),
+            vsync: None,
             refresh_ms: 1000.0 / 60.0,
             child_first_ui: Default::default(),
             child_presented: Default::default(),
@@ -2098,6 +2101,16 @@ impl Bench {
         self.frame_stamp = ui.elapsed();
         self.new_frame = new_frame;
         if new_frame {
+            if self.vsync.is_none()
+                && self.scenario.as_ref().is_some_and(|run| {
+                    !matches!(
+                        run.kind,
+                        crate::cli::Scenario::Idle | crate::cli::Scenario::TrayAnim
+                    )
+                })
+            {
+                self.vsync = metrics::Vsync::start();
+            }
             self.restamp_presented(Instant::now());
             self.pass = Some((
                 Instant::now(),
@@ -3505,14 +3518,20 @@ impl Bench {
 
     /// `App::paint` runs while a frame is drawn, before it is presented, and cpui has no present
     /// hook. The marks are decided at paint time (what the frame shows), but their time is the
-    /// start of the next main-window frame, by which time the present has been issued
-    /// (docs/scenario-schema.md: "the next frame callback after the draw"). Every scenario
-    /// repaints each frame, so that frame follows within one refresh interval.
+    /// later of two lower bounds on the present: the start of the next main-window frame (the
+    /// present call has returned) and the first display-link tick after the draw (the earliest
+    /// the display shows it). This is the "next frame callback after the draw" of
+    /// docs/scenario-schema.md, the way GPUI's next-frame callback is a display-link tick.
     fn restamp_presented(&mut self, presented: Instant) {
         let drawn = std::mem::take(&mut self.drawn_stamps);
-        if drawn.is_empty() {
+        let Some(&last_drawn) = drawn.last() else {
             return;
-        }
+        };
+        // A frame that follows at once (a wake-up redraws without waiting for the display) starts
+        // before the display could show the previous one: the screen shows it at the first tick
+        // after the draw, so the time is not earlier than that.
+        let presented = metrics::next_tick_after(last_drawn, self.refresh_ms)
+            .map_or(presented, |tick| tick.max(presented));
         let fix = |at: &mut Option<Instant>| {
             if at.is_some_and(|t| drawn.contains(&t)) {
                 *at = Some(presented);
