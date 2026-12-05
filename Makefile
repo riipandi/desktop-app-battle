@@ -15,6 +15,8 @@ SOAK_DURATION ?= 3600
 
 # Each app is a standalone crate (see docs/workflow.md), so every cargo target loops
 # over apps/<key>-bench. Select one with APP=gpui (default: all).
+space := $(subst ,, )
+comma := ,
 _check_app = $(if $(filter-out $(KEYS),$(APPS)),$(error APP must be one of: all $(KEYS)))
 
 # for_each_app <cargo args> — run a cargo command in each selected app dir,
@@ -34,7 +36,7 @@ cargo_tool = if command -v cargo-binstall >/dev/null 2>&1; then $(CARGO) binstal
 .PHONY: check-diagrams check-shared help prepare build run test check lint fmt fmt-md lint-md lint-sh
 .PHONY: bundles update-e2e icon seed install-data fixtures fixtures-editor fixtures-images fixtures-files serve machine-info bench
 .PHONY: bench-startup bench-scenario bench-size bench-build bench-test bench-iterate
-.PHONY: bench-audit bench-soak health stats clean clean-results
+.PHONY: bench-audit bench-soak health stats clean clean-results parity capture-tools summary
 
 # ─── Build ──────────────────────────────────────────────────────────────────
 
@@ -125,6 +127,16 @@ update-e2e: ## Real update flow (0.1.0 -> signed 0.2.0, install, relaunch) in re
 
 # ─── Benchmarks ─────────────────────────────────────────────────────────────
 # Run on AC power with other heavy apps closed. Never run in parallel with builds.
+
+parity: ## Static parity check across the apps: crates, shared files, flags, scenarios, labels, screenshots (APP=...)
+	@python3 -I scripts/parity-check.py --keys=$(subst $(space),$(comma),$(APPS))
+
+capture-tools: ## List screenshot and screencast tools on this machine, with a recommendation
+	@scripts/capture-tools.sh
+
+summary: ## Summarize a results folder as Markdown tables (DIR=results/<date>)
+	@test -n "$(DIR)" || { echo "usage: make summary DIR=results/<date>" >&2; exit 2; }
+	@python3 -I scripts/summarize-results.py $(DIR) --keys=$(subst $(space),$(comma),$(APPS))
 
 machine-info: ## Record machine info into results/<date>/machine.txt
 	@mkdir -p results/$$(date +%F) && scripts/machine-info.sh results/$$(date +%F)/machine.txt
