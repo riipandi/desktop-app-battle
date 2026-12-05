@@ -757,8 +757,22 @@ a trigger-to-frame time passed `scripts/check-schema.sh` after the change.
   no abort handle (a request blocked on a slow server finishes first). The update check spawns a
   thread per click. Results are drained in `App::update`, which runs on every `wake()` before the
   windows redraw.
-- **Closing with the parent**: `should_quit(windows, hidden_by_tray)` quits when the main window
-  is gone and the tray did not hide it; quitting closes the children.
+- **Closing with the parent**: `should_quit(windows, hidden_by_tray, dock_hidden)` quits when the
+  main window is gone, the tray did not hide it and the app is not in tray-only mode; quitting
+  closes the children.
+- **Tray-only keeps running when the windows close**: with `dock_hidden` on, a closed main window
+  (button, Cmd+W) closes the children and marks the app as hidden (tray item reads "Show"); the
+  app-menu Quit does the same. cpui keeps running with zero windows because `update` is the
+  owner of the quit decision (`run` with an overridden `update`). The app menu's Quit had to be
+  replaced: muda's `PredefinedMenuItem::quit` calls `[NSApp terminate:]`, which exits before the
+  app sees an event. It is now a normal item (id `app_quit`, `Cmd+Q`) that maps to `Cmd::QuitApp`;
+  the tray's Quit (`Cmd::Quit`) still exits. Checked on the release binary with `--tray-only`
+  (System Events): window close button, then pgrep (alive) and the tray item "Show Battle CPUI";
+  tray Show opened a new `WINDOW_ID`; app-menu Quit closed the window and kept the process;
+  tray Quit exited; without `--tray-only` the close button exited the process. Not driven: the
+  Cmd+W and Cmd+Q key presses and File > Close Window, because an Accessory app never became
+  frontmost under System Events (`frontmost` stayed false), so a key press could have gone to
+  another app (KI-143). Dock-icon Quit also calls `terminate:`, but tray-only mode has no Dock icon.
 - **Tray** (`tray-icon 0.28.0`): created inside the first `update`. Verified on macOS: the status
   item has a real screen rectangle after 5 s (`TrayIcon::rect()` gave `(2276, 0, 76, 78)`;
   right after creation it reads `(0, 2338, 76, 0)`, so poll later). Menu clicks, icon clicks and
