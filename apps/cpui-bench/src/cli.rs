@@ -212,7 +212,7 @@ pub struct Config {
     /// Draw the live chart's lines decimated to one segment pair per pixel column (default: every
     /// segment, the stress case).
     pub chart_decimate: bool,
-    /// A `battle://` link given on the command line, for the running instance to open.
+    /// A `battle-cpui://` link given on the command line, for the running instance to open.
     pub open_url: Option<String>,
     /// `--no-single-instance`: do not look for a running instance.
     pub no_single_instance: bool,
@@ -307,7 +307,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--chart-decimate" => config.chart_decimate = true,
             "--no-single-instance" => config.no_single_instance = true,
             "--reduce-motion" => config.reduce_motion = true,
-            _ if arg.starts_with("battle://") => config.open_url = Some(arg.clone()),
+            _ if arg.starts_with("battle-cpui://") => config.open_url = Some(arg.clone()),
             "--open" => config.open = Some(PathBuf::from(need(value)?)),
             "--sidebar" => {
                 config.sidebar_collapsed = match need(value)?.as_str() {

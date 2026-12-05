@@ -1017,7 +1017,7 @@ impl Bench {
     }
 
     /// Handles what the second launch and the system's URL events queued: bring the main window
-    /// forward, then follow a `battle://` link (the row's page, or a route).
+    /// forward, then follow a `battle-cpui://` link (the row's page, or a route).
     fn apply_pending_links(&mut self, main_open: bool, outcome: &mut Outcome) {
         self.apply_links(instance::take_pending(), main_open, outcome);
     }

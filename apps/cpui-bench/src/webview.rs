@@ -402,7 +402,7 @@ mod tests {
         for bad in [
             "file:///etc/passwd",
             "javascript:alert(1)",
-            "battle://row/1",
+            "battle-cpui://row/1",
             "data:text/html,x",
         ] {
             assert!(!allowed_url(bad), "{bad}");

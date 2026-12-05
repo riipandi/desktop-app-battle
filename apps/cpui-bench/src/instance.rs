@@ -1,8 +1,8 @@
 //! Single instance and deep links.
 //!
 //! A second launch finds the first one through a Unix socket in the user's temporary folder,
-//! tells it to come forward (and which `battle://` link to open, if any) and exits. The same
-//! `battle://row/<id>` and `battle://route/<path>` links also arrive from the system as an Apple
+//! tells it to come forward (and which `battle-cpui://` link to open, if any) and exits. The same
+//! `battle-cpui://row/<id>` and `battle-cpui://route/<path>` links also arrive from the system as an Apple
 //! event (`kInternetEventClass`/`kAEGetURL`) once the app is a bundle that declares the scheme
 //! (`CFBundleURLTypes`, done at the packaging stage): `links::install` registers the handler;
 //! checked from a packaged bundle with `open -a` (docs/research/cpui.md). Files opened with the
@@ -22,18 +22,18 @@ use crate::router::Route;
 /// Longest line the socket accepts.
 const MAX_LINE: usize = 2_048;
 
-/// Where a `battle://` link goes.
+/// Where a `battle-cpui://` link goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
-    /// `battle://row/<id>`: the row's detail page.
+    /// `battle-cpui://row/<id>`: the row's detail page.
     Row(i64),
-    /// `battle://route/<path>`: a route of the main window, such as `data` or `item/7`.
+    /// `battle-cpui://route/<path>`: a route of the main window, such as `data` or `item/7`.
     Route(Route),
 }
 
 /// Parses a link; anything that is not exactly one of the two forms is refused.
 pub fn parse_link(url: &str) -> Option<Link> {
-    let rest = url.trim().strip_prefix("battle://")?;
+    let rest = url.trim().strip_prefix("battle-cpui://")?;
     let rest = rest.split(['?', '#']).next()?.trim_end_matches('/');
     if let Some(id) = rest.strip_prefix("row/") {
         return id.parse::<i64>().ok().filter(|id| *id > 0).map(Link::Row);
@@ -149,24 +149,27 @@ mod tests {
 
     #[test]
     fn only_the_two_link_forms_are_accepted() {
-        assert_eq!(parse_link("battle://row/42"), Some(Link::Row(42)));
-        assert_eq!(parse_link("battle://row/42/?x=1#y"), Some(Link::Row(42)));
+        assert_eq!(parse_link("battle-cpui://row/42"), Some(Link::Row(42)));
         assert_eq!(
-            parse_link("battle://route/data"),
+            parse_link("battle-cpui://row/42/?x=1#y"),
+            Some(Link::Row(42))
+        );
+        assert_eq!(
+            parse_link("battle-cpui://route/data"),
             Some(Link::Route(Route::Data))
         );
         assert_eq!(
-            parse_link("battle://route/item/7"),
+            parse_link("battle-cpui://route/item/7"),
             Some(Link::Route(Route::Item(7)))
         );
         for bad in [
-            "battle://row/0",
-            "battle://row/-3",
-            "battle://row/abc",
-            "battle://route/nope",
-            "battle://other/1",
+            "battle-cpui://row/0",
+            "battle-cpui://row/-3",
+            "battle-cpui://row/abc",
+            "battle-cpui://route/nope",
+            "battle-cpui://other/1",
             "https://row/1",
-            "battle://",
+            "battle-cpui://",
             "row/1",
         ] {
             assert_eq!(parse_link(bad), None, "{bad}");
@@ -177,8 +180,8 @@ mod tests {
     fn socket_lines_are_filtered() {
         assert_eq!(handle_line("focus\n"), Some("focus".into()));
         assert_eq!(
-            handle_line("open battle://row/9\n"),
-            Some("open battle://row/9".into())
+            handle_line("open battle-cpui://row/9\n"),
+            Some("open battle-cpui://row/9".into())
         );
         assert_eq!(handle_line("open file:///etc/passwd"), None);
         assert_eq!(handle_line("quit"), None);
@@ -205,9 +208,12 @@ mod tests {
             }
             lines
         });
-        let second = claim(&path, &["focus".into(), "open battle://row/5".into()]).unwrap();
+        let second = claim(&path, &["focus".into(), "open battle-cpui://row/5".into()]).unwrap();
         assert!(matches!(second, Claim::Second));
-        assert_eq!(accept.join().unwrap(), ["focus", "open battle://row/5"]);
+        assert_eq!(
+            accept.join().unwrap(),
+            ["focus", "open battle-cpui://row/5"]
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

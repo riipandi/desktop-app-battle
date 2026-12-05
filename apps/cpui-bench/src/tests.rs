@@ -2261,21 +2261,21 @@ fn a_row_link_loads_the_list_and_shows_the_rows_page_and_a_route_link_navigates(
     let mut outcome = Outcome::default();
     harness
         .app
-        .apply_links(vec!["open battle://row/7".into()], true, &mut outcome);
+        .apply_links(vec!["open battle-cpui://row/7".into()], true, &mut outcome);
     assert_eq!(harness.app.router.current(), Route::Item(7));
     // The row is not loaded yet: the link started the load, and the page shows it when it is in.
     harness.wait_for("the list", wait_done);
     assert!(harness.has_label("Item 7"));
     assert!(harness.has_label("Name"));
     harness.app.apply_links(
-        vec!["open battle://route/settings".into()],
+        vec!["open battle-cpui://route/settings".into()],
         true,
         &mut outcome,
     );
     assert_eq!(harness.app.router.current(), Route::Settings);
     // A link that is not one of the two forms, and a bare `focus`, change nothing.
     harness.app.apply_links(
-        vec!["open battle://row/x".into(), "focus".into()],
+        vec!["open battle-cpui://row/x".into(), "focus".into()],
         true,
         &mut outcome,
     );

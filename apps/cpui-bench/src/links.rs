@@ -1,5 +1,5 @@
 //! The system side of deep links and files: Apple event handlers for `kInternetEventClass` /
-//! `kAEGetURL`, which macOS sends when a `battle://` link is opened and the app's bundle declares
+//! `kAEGetURL`, which macOS sends when a `battle-cpui://` link is opened and the app's bundle declares
 //! the scheme, and for `kCoreEventClass` / `kAEOpenDocuments`, sent for a file opened with the app
 //! (Finder, `open -a`, a drop on the Dock icon). Written with `objc2` (cpui has no such events;
 //! winit does not forward them). The handlers only queue the request (`instance::push`); the UI
