@@ -1,13 +1,14 @@
 # Shared source
 
 Files here are written once and copied **unchanged** into each app, so the three apps run the same
-code and the comparison stays fair. They are plain Rust with no dependencies beyond `std`: no
-framework types, no crates. Apps are separate crates (see `AGENTS.md`), so the files are copied, not
-linked.
+code and the comparison stays fair. They are plain Rust with no framework types and no crates beyond
+`std`, except `app_log.rs`, which implements the `log` facade (the same `log` version resolves in
+every app). Apps are separate crates (see `AGENTS.md`), so the files are copied, not linked.
 
-| File            | Copy to                              | What it does                                                              |
-| --------------- | ------------------------------------ | ------------------------------------------------------------------------- |
-| `term_input.rs` | `apps/<key>-bench/src/term_input.rs` | Key, paste, and mouse encoder for the embedded terminal (KI-026), item 19 |
+| File            | Copy to                              | What it does                                                                 |
+| --------------- | ------------------------------------ | ---------------------------------------------------------------------------- |
+| `term_input.rs` | `apps/<key>-bench/src/term_input.rs` | Key, paste, and mouse encoder for the embedded terminal (KI-026), item 19    |
+| `app_log.rs`    | `apps/<key>-bench/src/app_log.rs`    | App data and log folders (`APP_DATA_DIR`, `APP_LOG_DIR`) and the file logger |
 
 ## Use
 
@@ -22,12 +23,13 @@ types.
 
 ## Tests
 
-The unit tests live in the shared file. `term-input-check/` is a tiny crate that points its library
-at `../term_input.rs` (it is not a workspace member and not an app), so they run without a
-framework:
+The unit tests live in the shared files. `term-input-check/` and `app-log-check/` are tiny crates
+that point their library at the shared file (not workspace members and not apps), so they run
+without a framework:
 
 ```sh
 cargo test --manifest-path shared/term-input-check/Cargo.toml
+cargo test --manifest-path shared/app-log-check/Cargo.toml
 ```
 
 The root `rustfmt.toml` applies to the copies, so `cargo fmt` in an app leaves them unchanged. Keep

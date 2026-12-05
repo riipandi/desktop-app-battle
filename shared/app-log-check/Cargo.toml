@@ -1,0 +1,16 @@
+# Test harness for ../app_log.rs. Not a workspace member and not an app: run
+#   cargo test --manifest-path shared/app-log-check/Cargo.toml
+[package]
+name = "app-log-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "app_log"
+path = "../app_log.rs"
+
+[dependencies]
+log = "0.4"
+
+[workspace]

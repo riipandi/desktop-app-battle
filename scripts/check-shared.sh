@@ -9,9 +9,9 @@ usage() {
   cat <<USAGE
 Usage: $SCRIPT_NAME
 
-Compare shared/term_input.rs with apps/*/src/term_input.rs by SHA-256. Prints one line per
-copy ("ok" or "DIFFERS") and exits 1 if any copy differs. With no copies it prints
-"no copies yet" and exits 0.
+Compare each file in shared/ (term_input.rs, app_log.rs) with its copies in apps/*/src/
+by SHA-256. Prints one line per copy ("ok" or "DIFFERS") and exits 1 if any copy differs.
+With no copies it prints "no copies yet" and exits 0.
 
 Options:
   -h, --help    Show this help
@@ -38,7 +38,7 @@ else
   die "need shasum or sha256sum"
 fi
 
-shared_files=(term_input.rs)
+shared_files=(term_input.rs app_log.rs)
 status=0
 found=0
 
