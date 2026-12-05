@@ -1,0 +1,36 @@
+
+[run]
+date_utc: 2026-12-04T23:01:49Z
+date_local: 2026-12-05 06:01:49 +0700
+
+[os]
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+kernel: Darwin 27.2.0
+arch: arm64
+
+[toolchain]
+rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo: cargo 1.100.1 (3acc79c0c 2026-11-05)
+hyperfine: hyperfine 2.0.0
+jq: jq-1.8.2
+sqlite3: 3.54.0 2026-04-09 12:25:13 8fa8248e303219400c646a885e36dfc52eae33d83f4412e3f369b2be5373aapl (64-bit)
+
+[cpu]
+brand: Apple M2 Pro
+logical_cores: 10
+physical_cores: 10
+performance_cores: 6
+efficiency_cores: 4
+
+[memory]
+ram_bytes: 17179869184
+ram_gib: 16
+
+[power]
+power_source: AC Power
+battery: -InternalBattery-0 (id=22741091)	100%; charged; 0:00 remaining present: true
+sleep: 1 (sleep prevented by powerd, useractivityd, caffeinate, caffeinate, caffeinate, sharingd)
+displaysleep: 10 (display sleep prevented by Theine)
+lowpowermode: 0
