@@ -193,6 +193,8 @@ More commands and the measurement rules: [docs/workflow.md](docs/workflow.md).
 ## Where to read next
 
 - [docs/README.md](docs/README.md): every document, by the question it answers.
+- [docs/gotchas.md](docs/gotchas.md): which features each framework lacks, and what it took to
+  add them anyway.
 - [AGENTS.md](AGENTS.md): rules for contributors and AI agents.
 - If you use Claude Code or another agent, the `explain` skill answers questions about the project
   (`/explain`, or `/explain benchmark` for one topic).
