@@ -144,7 +144,7 @@ Every name below prints one JSON line that passes `scripts/check-schema.sh`, wit
 
 ## Screenshots (test-app.md "Screenshots")
 
-- [ ] Every `--state` name in the table, light and dark, in `docs/screenshots/<key>/`
+- [ ] Every `--state` name in the table, light and dark, in `docs/screenshots/<key>/<light|dark>/`
 - [ ] Reviewed against design.md and the other apps; differences caused by the framework recorded
       in `KNOWN_ISSUES.md`
 

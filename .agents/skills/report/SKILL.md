@@ -1,78 +1,80 @@
 ---
 name: report
-description: Write a report for the Desktop App Battle from the raw results and the project records - a status report, a quick benchmark report, or the final comparison in docs/REPORT.md - with every number linked to its raw file, Mermaid charts next to the tables, and the limits stated. Use when asked to write, update, or draft a report, a summary of a benchmark run, or the final comparison.
+description: Write a report for the Desktop App Battle from the raw results and the project records - a status report, a benchmark report for one results folder, or the final comparison in docs/REPORT.md - with every number linked to its raw file, Mermaid charts next to their tables, the limits stated, and the README overview updated. Use when asked to write, update, or draft a report, summarize a benchmark run, or produce the final comparison.
 argument-hint: "[status | bench <results dir> | final]"
 ---
 
 # Write a report
 
-Reports turn raw files into a comparison a person can trust. The hint is `$ARGUMENTS`:
-`status` (where the project stands), `bench <results dir>` (one benchmark run), or `final`
-(`docs/REPORT.md`). Use the `clarity` skill for the prose if it is available.
+Reports turn raw files into a comparison a person can trust and check. The hint is `$ARGUMENTS`:
+`status`, `bench <results dir>`, or `final`. With no hint, ask which.
 
-Existing reports are the house style: read the newest one in `docs/reports/` before writing.
+## References
 
-## 1. Gather
+| File                                                   | Use it for                                                   |
+| ------------------------------------------------------ | ------------------------------------------------------------ |
+| [references/template.md](references/template.md)       | The section skeleton for each report type                    |
+| [references/style.md](references/style.md)             | Numbers, units, links, charts, wording of caveats            |
 
-| Need                               | Source                                                          |
-| ---------------------------------- | --------------------------------------------------------------- |
-| Numbers                            | `make summary DIR=results/<date>` (medians and p95 per field)   |
-| Machine and versions               | `results/<date>/machine.txt`, the pins in `README.md`           |
-| Feature status                     | `docs/LEDGER.md` (count `done`, `partial`, `gap` per framework) |
-| Problems and their effect          | `KNOWN_ISSUES.md`, section "Benchmark validity" first           |
-| Sizes and packaging                | `dist/bundles.json`, `results/<date>/<key>-size.json`           |
-| DX                                 | `docs/dx-scores.md`                                             |
-| Screens                            | `docs/screenshots/<key>/`                                       |
-| What changed since the last report | `git log --oneline <last report commit>..HEAD`                  |
+Use the `clarity` skill for the prose if it is available. Read the newest report in
+`docs/reports/` first; it is the house style.
 
-Run `make parity` too: a hard parity difference means the apps did not do the same work, and the
-report must say so next to the affected numbers.
+## 1. Gather (read-only)
 
-## 2. What every report contains
+| Need                         | Source                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| Numbers                      | `make summary DIR=results/<date>` (median and p95 per field and app)       |
+| Machine, toolchain, power    | `results/<date>/machine.txt`                                               |
+| Pins                         | `README.md` framework table                                                |
+| Feature status               | `docs/LEDGER.md` (count `done`, `partial`, `gap` per key)                  |
+| Problems that affect numbers | `KNOWN_ISSUES.md` "Benchmark validity", plus any KI the numbers touch      |
+| Sizes, packaging             | `dist/bundles.json`, `results/<date>/<key>-size.json`                      |
+| Time costs                   | `results/<date>/<key>-build.json`, `<key>-test.json`, `<key>-iterate.json` |
+| Quality and health           | `results/<date>/<key>-audit.json`, `<key>-health.json`                     |
+| DX                           | `docs/dx-scores.md`                                                        |
+| Screens                      | `docs/screenshots/<key>/<light|dark>/`                                     |
+| What changed                 | `git log --oneline <commit of the previous report>..HEAD`                  |
 
-1. Title with the date, and one paragraph: what this report covers and what it does not.
-2. The frameworks with their exact pins, the machine (from `machine.txt`), and the run counts.
-3. The results: a table per topic, each number linked to its raw file
-   (`[198](../../results/2026-12-05-quick/rune-startup.csv)` or a "Raw files" line under the
-   table), and a Mermaid `xychart-beta` bar chart next to a table where a comparison reads faster
-   as a picture. Say "lower is better" or "higher is better" in the chart title.
-4. What stands out: a few points, each backed by a number in the tables and, for a surprise, the
-   explanation or the KI entry.
-5. Limits: run counts, scenarios not run, steps that need `sudo` and were skipped, known
-   measurement problems (KI numbers), anything that makes a number not comparable.
-6. Next steps, if the report is not final.
+Also run `make parity`. A hard difference means the apps did not do the same work: name it next
+to every affected number.
 
-A report never ranks frameworks on fewer than 20 measured runs per scenario; call such numbers
-preliminary.
+## 2. Decide what the numbers can say
 
-## 3. Per type
+- Fewer than 20 measured runs per scenario: preliminary, no ranking.
+- A metric with a known measurement problem (a KI in "Benchmark validity"): show it with the
+  footnote, or leave it out and say why.
+- Values that are lower bounds (CPUI presentation, KI-140) are marked as such.
+- Differences smaller than the run-to-run spread are reported as ties.
 
-- `status`: `docs/reports/<date>-<topic>.md`. Feature counts from the ledger with a chart,
-  sizes, what changed, open problems, next steps. No performance ranking.
+## 3. Write
 
-- `bench <dir>`: `docs/reports/<date>-<name>.md`. The summary tables trimmed to the metrics in
-  `docs/criteria.md` A and B that were run, in reading order: startup, idle, rendering, data,
-  windows, then the rest.
+Follow [references/template.md](references/template.md) for the type, and
+[references/style.md](references/style.md) for every number, link, and chart. Files:
 
-- `final`: `docs/REPORT.md`, after the full benchmark. Everything above plus:
-  - the time cost table per framework (clean release build, incremental build, test build, test
-    run, total build + test, edit-to-screen with and without hot reload), from
-    `<key>-build.json`, `<key>-test.json`, `<key>-iterate.json`;
-  - the features matrix from the ledger, every `partial` and `gap` with its KI number;
-  - quality and project health (`<key>-audit.json`, `<key>-health.json`);
-  - the DX scores with one line of justification each;
-  - the screenshots side by side per state, with a placeholder for a state an app cannot show;
-  - a recommendation section that names the trade-offs, not only a winner.
+| Type     | File                                   | Ranks frameworks                                    |
+| -------- | -------------------------------------- | --------------------------------------------------- |
+| `status` | `docs/reports/<YYYY-MM-DD>-<topic>.md` | no                                                  |
+| `bench`  | `docs/reports/<YYYY-MM-DD>-<name>.md`  | no (unless 20+ runs and every validity KI resolved) |
+| `final`  | `docs/REPORT.md`                       | yes, with trade-offs                                |
 
-  Then mark the earlier reports as superseded with one line at their top.
+## 4. Update the overviews
 
-## 4. Rules
+- `README.md` "Results so far": the measures table, the "In short" bullets, and the "Which one
+  for what" table, from the new report. Keep the preliminary wording until `final`.
+- `docs/README.md` "Findings": a row for the new report.
+- `final` only: one line at the top of each earlier report, "Superseded by
+  [REPORT.md](../REPORT.md)."
 
-- Never edit raw files. A wrong number is rerun, and the report says why the run was repeated.
-- Never round a number into a different conclusion; keep units and significant digits as in the
-  summary.
-- A corrected number stays visible: add a "Corrections" section rather than rewriting history
-  (see `docs/reports/2026-12-05-quick-bench.md`).
-- Link `README.md` and `docs/README.md` to a new report.
-- `make fmt-md lint-md check-diagrams` pass before the commit; commit as
-  `docs: <report name>`.
+## 5. Check and commit
+
+- Every number in the report appears in the summary output or a raw file, and links to it.
+- Every chart has its table next to it and says which direction is better.
+- `make fmt-md lint-md check-diagrams` pass.
+- Commit as `docs: <report name>`; the README overview may go in the same commit.
+- Never edit raw files. A number found wrong is rerun, and the report gets a "Corrections"
+  section rather than a silent change.
+
+## Reporting back
+
+The report path, its scope and run counts, the three or four findings that matter most, what
+was left out and why, and the README sections updated.
