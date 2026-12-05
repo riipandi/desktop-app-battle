@@ -9,6 +9,29 @@ decide which framework to build a real app with.
 | `cpui` | [CPUI](https://github.com/DEEIX-AI/cpui)                            | git `f4a1586`      | CPU (softbuffer)   |
 | `gpui` | [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) | crates.io `=0.2.2` | GPU (Metal)        |
 
+## Why this exists
+
+Choosing a desktop UI framework for a real product is a bet that is hard to undo, and the Rust
+options are young: Rune is pre-release and git-only, CPUI's repository was created in late
+November 2026, and GPUI's last crates.io release is from October 2025 while newer work lives only
+in the Zed repository. A README or an example cannot show how a framework holds up once an app
+needs a tray, native menus, packaging, or 100,000 rows. So this project does the work instead:
+the same app, built to the same spec in each framework, measured with the same scripts, with
+every gap written down with evidence. The result supports one decision: which framework to build
+a real desktop app with, and what that choice will cost.
+
+## Why a full app and not a simple one
+
+A counter or a to-do list would pass in every framework and tell us nothing. The goal is to find
+out everything that is and is not possible when building a desktop app, so the test app covers
+what real apps need and where frameworks tend to fall short: several windows, a tray that works
+without a Dock icon, the native menu bar, global shortcuts, a 100,000-row data grid, a code
+editor, IME input, a web view, an embedded terminal, charts, packaging into a `.dmg`, a signed
+auto-update, app data and logs, and accessibility. Each item ends up as done, partial (works with
+a recorded gap), or impossible at the pinned version, and the partial and impossible ones are the
+findings that matter: so far [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) records 135 of them, most of
+which a simple app would never have hit.
+
 ## Where it stands
 
 All three apps implement the full test app (phase 1 and phase 2) and package into a signed `.app`
@@ -78,12 +101,30 @@ flowchart LR
   notes --> report
 ```
 
+## Prerequisites
+
+| Need                                   | Why                                                                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| A Mac with Apple silicon               | The measurements and packaging target macOS arm64                                                                      |
+| macOS 26 or later                      | Packaging uses `diskutil image`; the apps themselves run on macOS 12 or 13 and later                                   |
+| Xcode (full, not only the CLI tools)   | GPUI compiles Metal shaders with the Metal toolchain                                                                   |
+| Homebrew                               | `make prepare` installs the command-line tools with it                                                                 |
+| Rust via `rustup`                      | `rust-toolchain.toml` selects the stable toolchain                                                                     |
+| `make prepare`                         | Installs `hyperfine`, `jq`, `gh`, `rumdl`, `shellcheck`, `cargo-packager`, `cargo-audit`, `cargo-deny`, `cargo-geiger` |
+| `sqlite3`, `python3`                   | Seed database and fixture server (both ship with macOS)                                                                |
+| `bun` (optional)                       | `make check-diagrams` parses the Mermaid diagrams                                                                      |
+| `gh auth login` (optional)             | `make health` reads project data from GitHub                                                                           |
+| Screen Recording and Automation access | Screenshots, and the Finder step that lays out the DMG window                                                          |
+| Internet (once)                        | Crate downloads, and the web view test page                                                                            |
+| AC power, `sudo` (full benchmark only) | Stable numbers; `powermetrics` and `purge` are run by you, never by a script                                           |
+
+Screenshots and screencasts work with whatever capture tool you have: `make capture-tools` lists
+what is installed and recommends one.
+
 ## Try it
 
-Needs macOS on Apple silicon (macOS 26 or later for packaging), Rust, and Xcode.
-
 ```sh
-make prepare                     # install hyperfine, rumdl, cargo-packager, audit tools
+make prepare                     # install the command-line tools
 make seed fixtures               # SQLite seed DB and HTTP fixtures
 make serve                       # local fixture server (separate terminal)
 make run APP=gpui                # open one app with the seed data
@@ -104,6 +145,18 @@ More commands and the measurement rules: [docs/workflow.md](docs/workflow.md).
 - [AGENTS.md](AGENTS.md): rules for contributors and AI agents.
 - If you use Claude Code or another agent, the `explain` skill answers questions about the project
   (`/explain`, or `/explain benchmark` for one topic).
+
+## License
+
+No license has been chosen yet, so for now all rights are reserved by the author. Recommended:
+
+| Part                                  | License                  | Why                                                                                                                                                                                                |
+| ------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Code (`apps/`, `scripts/`, `shared/`) | MIT OR Apache-2.0 (dual) | The Rust ecosystem default, and compatible with all three frameworks (Rune: MIT; CPUI and GPUI: Apache-2.0), so anyone can reuse the bench apps as starting points; Apache-2.0 adds a patent grant |
+| Docs, reports, results, screenshots   | CC BY 4.0                | The comparison can be quoted and republished as long as it is credited                                                                                                                             |
+| Fonts (`assets/fonts/`)               | SIL OFL 1.1, unchanged   | Allo and Obel Mono are already under it; see `OFL.txt` in each folder                                                                                                                              |
+
+Each framework keeps its own license; `vendor/` is not part of this repository.
 
 [Allo]: https://allo.joshpuckett.me/
 [Obel Mono]: https://typographic.systems/obel-mono
