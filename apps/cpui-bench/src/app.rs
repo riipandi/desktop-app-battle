@@ -2335,58 +2335,57 @@ impl Bench {
                             }
                             match current {
                                 Route::Home => {
-                                    // Toolbar (44 px): database, network and windows, 8 px inside a group, 16 between.
-                                    // Narrower than the six buttons need (about 970 px), it scrolls sideways.
-                                    ui.scroll().flex_row().w(content_w).h(44).children(|ui| {
-                                        ui.row().h(44).px(16).gap(16).items_center().children(
-                                            |ui| {
-                                                ui.row().gap(8).items_center().children(|ui| {
-                                                    if ui.button("Load from Database").clicked() {
-                                                        commands.push(Cmd::LoadDb);
-                                                    }
-                                                    if ui
-                                                        .button(if insert_busy {
-                                                            "Inserting\u{2026}"
-                                                        } else {
-                                                            "Insert 10,000 Rows"
-                                                        })
-                                                        .loading(insert_busy)
+                                    // Toolbar: database, network and windows, 8 px inside a group, 16 between. The
+                                    // groups wrap onto a second row when the content is narrower than the six buttons
+                                    // need (about 970 px).
+                                    ui.flow().w_fill().px(16).py(8).gap_x(16).gap_y(8).children(
+                                        |ui| {
+                                            ui.row().gap(8).items_center().children(|ui| {
+                                                if ui.button("Load from Database").clicked() {
+                                                    commands.push(Cmd::LoadDb);
+                                                }
+                                                if ui
+                                                    .button(if insert_busy {
+                                                        "Inserting\u{2026}"
+                                                    } else {
+                                                        "Insert 10,000 Rows"
+                                                    })
+                                                    .loading(insert_busy)
+                                                    .clicked()
+                                                {
+                                                    commands.push(Cmd::InsertRows);
+                                                }
+                                            });
+                                            ui.row().gap(8).items_center().children(|ui| {
+                                                if ui.button("Fetch from Server").clicked() {
+                                                    commands.push(Cmd::FetchHttp);
+                                                }
+                                                if ui.button("Fetch 100 Requests").clicked() {
+                                                    commands.push(Cmd::FetchMany);
+                                                }
+                                            });
+                                            ui.row().gap(8).items_center().children(|ui| {
+                                                if ui
+                                                    .button("Open Window")
+                                                    .disabled(free_child.is_none())
+                                                    .clicked()
+                                                {
+                                                    commands.push(Cmd::OpenChild);
+                                                }
+                                                if ui.button("Check for Updates…").clicked() {
+                                                    commands.push(Cmd::CheckUpdate);
+                                                }
+                                                if update_ready
+                                                    && ui
+                                                        .button("Install and Relaunch")
+                                                        .disabled(update_installing)
                                                         .clicked()
-                                                    {
-                                                        commands.push(Cmd::InsertRows);
-                                                    }
-                                                });
-                                                ui.row().gap(8).items_center().children(|ui| {
-                                                    if ui.button("Fetch from Server").clicked() {
-                                                        commands.push(Cmd::FetchHttp);
-                                                    }
-                                                    if ui.button("Fetch 100 Requests").clicked() {
-                                                        commands.push(Cmd::FetchMany);
-                                                    }
-                                                });
-                                                ui.row().gap(8).items_center().children(|ui| {
-                                                    if ui
-                                                        .button("Open Window")
-                                                        .disabled(free_child.is_none())
-                                                        .clicked()
-                                                    {
-                                                        commands.push(Cmd::OpenChild);
-                                                    }
-                                                    if ui.button("Check for Updates…").clicked() {
-                                                        commands.push(Cmd::CheckUpdate);
-                                                    }
-                                                    if update_ready
-                                                        && ui
-                                                            .button("Install and Relaunch")
-                                                            .disabled(update_installing)
-                                                            .clicked()
-                                                    {
-                                                        commands.push(Cmd::InstallUpdate);
-                                                    }
-                                                });
-                                            },
-                                        );
-                                    });
+                                                {
+                                                    commands.push(Cmd::InstallUpdate);
+                                                }
+                                            });
+                                        },
+                                    );
                                     if let Some((message, action)) = banner {
                                         ui.row()
                                             .w_fill()
