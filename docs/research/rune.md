@@ -2005,6 +2005,22 @@ history; the other agents were compiling at the same time on this machine.
     "Quick benchmark follow-up"): a benchmark hook, not an animation.
   - AI-assistant fit: 0 invented APIs; one wrong a11y role string in a test ("progressbar", Rune
     says "progress-indicator").
+- **Design review fixes (about 1 h 30 min, mostly 80 to 95 s release builds).**
+  - Trend column last: `Table::column` order is the display order, so the fix moved one
+    `.column(...)` block; a fixed 120 pt column after the flexible `Created` column works. The cell
+    gets `cell_pad` on both sides (my `space_md`, 12 pt), so `canvas_with` draws into 96 x 28 and
+    the 4 px inset is inside that. At 1024 pt the design's widths overflow by about 17 pt: Name is
+    220 pt (KI-141). A first try with `Created` at 124 or 141 pt truncated the date with an
+    ellipsis, which showed only in the screenshot.
+  - Child cascade: `WindowOptions::position` is in physical pixels, and the main window's position
+    is not in `State`. `App::on_placement` delivers a `WindowPlacement` with `logical_position()`,
+    `logical_content_size()` and `logical_work_area()`; `SharedWindowSpec::logical_position` takes
+    points. Found by grepping `vendor/rune` for `placement`.
+  - File > Recent: `MenuItem::with_action` takes a closure that may capture, so each entry captures
+    the action id its label maps to. The entries were disabled only because I wrote them that way.
+  - Search field text sat on the top edge of the 28 px field: `text_input` is the text element
+    itself, so it needs vertical padding (`.py(5.0)`) instead of centering.
+  - AI-assistant fit: 0 invented APIs.
 
 ## Quick benchmark follow-up
 
