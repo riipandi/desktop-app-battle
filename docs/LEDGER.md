@@ -102,6 +102,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 2026-12-04 | Micro-animations for hover, press, focus, toggles, selection, tooltips, banners, progress, with `motion` theme tokens                                      | Requested by the user; consistent motion across the three apps                                                              |
 | 2026-12-05 | CSV parsed with the `csv` crate in every app                                                                                                               | gpui had its own parser; the same parser keeps `csv-load` about the framework                                               |
 | 2026-12-05 | DMG license page stays a gap (KI-031); no `hdiutil` step for it                                                                                            | Chosen by the user. Note: `cargo-packager` 0.11.8 has a top-level `licenseFile` (passed to create-dmg as `--eula`), untried |
+| 2026-12-06 | Custom tray popup (menu with custom rows, or a popover panel) documented in `docs/research/custom-tray.md`, not built                                      | Chosen by the user after the research                                                                                       |
 
 ## Work log
 

@@ -42,12 +42,13 @@ Every document in the repository, grouped by the question it answers. If you are
 
 ## Per framework
 
-| Document                                                   | What it holds                                                 |
-| ---------------------------------------------------------- | ------------------------------------------------------------- |
-| [research/rune.md](research/rune.md)                       | Rune: features with evidence, implementation notes, DX log    |
-| [research/cpui.md](research/cpui.md)                       | CPUI: the same                                                |
-| [research/gpui.md](research/gpui.md)                       | GPUI: the same                                                |
-| [research/terminal-engine.md](research/terminal-engine.md) | Why the embedded terminal uses `rio-vt`, and how it is shared |
+| Document                                                   | What it holds                                                                                                    |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| [research/rune.md](research/rune.md)                       | Rune: features with evidence, implementation notes, DX log                                                       |
+| [research/cpui.md](research/cpui.md)                       | CPUI: the same                                                                                                   |
+| [research/gpui.md](research/gpui.md)                       | GPUI: the same                                                                                                   |
+| [research/terminal-engine.md](research/terminal-engine.md) | Why the embedded terminal uses `rio-vt`, and how it is shared                                                    |
+| [research/custom-tray.md](research/custom-tray.md)         | Custom tray popups (menu with custom rows, popover panel): what each framework would need; documented, not built |
 
 The research notes are long working logs. Each starts with a "Summary" section; search them for
 the KI number or feature name you need.
