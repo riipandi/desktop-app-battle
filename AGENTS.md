@@ -365,7 +365,10 @@ layout, labels, formatting, styling, and every state (empty, loading, error, dis
    tray. The icon switches to the `busy` variant while a DB write or HTTP fetch runs. A "Hide from
    Dock" checkbox (tray menu and View menu) switches the app between a regular app and a tray-only
    app at runtime (no Dock icon, not in Cmd+Tab); `--tray-only` starts in that mode, and windows
-   stay reachable from the tray and the global hotkey. While a DB write, HTTP fetch, or file load
+   stay reachable from the tray and the global hotkey. In tray-only mode, closing the main window
+   (close button, Cmd+W) or quitting from the app menu (Cmd+Q) closes the windows but keeps the
+   process and the tray icon running; only "Quit" in the tray menu exits. In regular mode, closing
+   the main window quits the app as before. While a DB write, HTTP fetch, or file load
    runs, the tray plays the animation from `assets/tray/*/anim/` at 10 fps and shows the progress as
    tray title text on macOS (e.g. `42%`) and in the tooltip; it ends on the busy badge for 2 s, then
    idle. Application menu bar, same structure everywhere (shortcuts shown for macOS; use Ctrl

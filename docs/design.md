@@ -173,6 +173,10 @@ Tray menu:
 | separator                                                                   |
 | `Quit Battle <Name>`                                                        |
 
+With `Hide from Dock` on, closing the main window or choosing Quit from the app menu leaves the app
+running in the tray; `Quit Battle <Name>` in the tray menu is the only way out. `Show Battle <Name>`
+then opens the main window again.
+
 Menu bar labels are in AGENTS.md "Test app" item 3; use them exactly, with `<App>` replaced by
 the product name.
 
