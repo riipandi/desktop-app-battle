@@ -2065,7 +2065,7 @@ pub async fn prepare_state(
             }
         }
         "editor" => {
-            // The code editor tab of the Editor route, with the caret in the middle of the file.
+            // The code editor tab of the Editor route, at the top of the file (line 1).
             this.update_in(cx, |view, window, cx| {
                 view.editor_tab = crate::editor::Kind::Code;
                 view.navigate(Route::Editor, window, cx);
@@ -2075,9 +2075,6 @@ pub async fn prepare_state(
                     .and_then(|panel| panel.read(cx).current())
                 {
                     window.focus(editor.read(cx).focus_handle_ref());
-                    editor.update(cx, |editor, cx| {
-                        editor.set_cursor(crate::buffer::Pos::new(120, 0), cx)
-                    });
                 }
             })?;
         }
@@ -2092,16 +2089,6 @@ pub async fn prepare_state(
                 "files/doc.md"
             });
             open_file(&this, cx, path).await?;
-            if !csv {
-                // A screen with a table and a code block, not just the heading.
-                let block = 7;
-                this.update(cx, |view, cx| {
-                    if let Some(files) = &view.files_page {
-                        files.read(cx).scroll_to_block(block);
-                    }
-                    cx.notify();
-                })?;
-            }
             if csv {
                 // Sorted by a column, as the screenshot list asks.
                 let column = this.update(cx, |view, cx| {
@@ -2164,7 +2151,7 @@ pub async fn prepare_state(
         // Recent has entries) for a scripted click on the menu bar.
         "menu-app" | "menu-file" | "tray" => {
             cx.update(|_, cx| {
-                for label in ["Open child", "Load from DB", "Fetch from HTTP"] {
+                for label in ["New Window", "Load from DB", "Fetch from HTTP"] {
                     crate::actions::note_recent(cx, label);
                 }
             })?;

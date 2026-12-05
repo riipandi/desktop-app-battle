@@ -266,16 +266,6 @@ impl FilesView {
         Some(csv.table.cell(underlying, column).to_string())
     }
 
-    /// Scrolls the open Markdown file so that top-level block `block` is at the top.
-    pub fn scroll_to_block(&self, block: usize) {
-        if let Content::Markdown(markdown) = &self.content {
-            markdown.list.scroll_to(gpui::ListOffset {
-                item_ix: block.min(markdown.blocks.len().saturating_sub(1)),
-                offset_in_item: px(0.0),
-            });
-        }
-    }
-
     /// Stops a running load (the Cancel button). Whatever was read stays on screen.
     pub fn cancel_load(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Loading {

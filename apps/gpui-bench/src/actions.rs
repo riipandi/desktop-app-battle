@@ -256,7 +256,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         menu_item(format!("Quit {APP_NAME}"), Quit),
     ];
     let mut file = vec![
-        menu_item("Open child", OpenChild),
+        menu_item("New Window", OpenChild),
         menu_item("Open Editor", OpenEditor),
         menu_item("Open File\u{2026}", OpenFile),
         menu_item("Load from DB", LoadFromDb),
@@ -484,7 +484,7 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
         on_main(cx, main, |view, _, cx| {
             view.open_child(cx);
         });
-        note_recent(cx, "Open child");
+        note_recent(cx, "New Window");
     });
     // Opt+click (or Opt+menu key) opens the standard macOS panel, a plain click the custom one.
     cx.on_action(move |_: &About, cx| {
