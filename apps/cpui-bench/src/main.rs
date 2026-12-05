@@ -3,6 +3,7 @@
 mod about;
 mod alerts;
 mod app;
+mod app_log;
 mod charts;
 mod charts_ui;
 mod cli;
@@ -56,7 +57,7 @@ pub fn flush_stdout() {
 
 fn main() {
     metrics::mark_main_entry();
-    let config = match cli::parse(std::env::args().skip(1)) {
+    let mut config = match cli::parse(std::env::args().skip(1)) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("cpui-bench: {error}");
@@ -84,6 +85,13 @@ fn main() {
         }
     };
     crash::install_hook();
+    let paths = start_logging();
+    // Without --db the app opens the database `make install-data` put in its data folder.
+    // Scenarios keep their own rules (they run on placeholder rows without a database).
+    let default_db = paths.data.join("battle.db");
+    if config.db.is_none() && config.scenario.is_none() && default_db.is_file() {
+        config.db = Some(default_db);
+    }
     if config.single_instance() && !claim_instance(&config) {
         return;
     }
@@ -92,6 +100,26 @@ fn main() {
         eprintln!("cpui-bench: {error}");
         std::process::exit(1);
     }
+}
+
+/// Resolves the data and log folders and starts the file logger (cpui has no folder API or
+/// logger, so there is no `builtin`). A failure is reported once and the app runs without a file.
+fn start_logging() -> app_log::AppPaths {
+    let paths = app_log::resolve("dev.battle.cpui", None);
+    editor::set_data_dir(paths.data.clone());
+    match app_log::init(&paths, "cpui-bench", "cpui_bench") {
+        Ok(_) => log::info!(
+            "start: cpui-bench {} on {}, pid {}, args {:?}, data {}, logs {}",
+            about::version(),
+            about::framework_label(),
+            std::process::id(),
+            std::env::args().skip(1).collect::<Vec<_>>(),
+            paths.data.display(),
+            paths.logs.display()
+        ),
+        Err(error) => eprintln!("cpui-bench: file log unavailable: {error}"),
+    }
+    paths
 }
 
 /// Single instance: becomes the running instance (true), or tells the one that runs to come

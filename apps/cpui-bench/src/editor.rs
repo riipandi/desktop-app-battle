@@ -649,6 +649,13 @@ fn line_spans(
 
 // ---- fixtures -------------------------------------------------------------------------------
 
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Tells the fixture lookup where the app's data folder is.
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = DATA_DIR.set(dir);
+}
+
 /// The directory with `plain.txt` and `sample.rs` (`scripts/editor-fixtures.sh` writes it to
 /// `results/tmp/editor`): `--editor-dir`, or the first `results/tmp/editor` found walking up
 /// from the working directory and from the executable.
@@ -656,11 +663,17 @@ pub fn fixture_dir(given: Option<&Path>) -> Option<PathBuf> {
     find_fixture(given, "editor", "sample.rs")
 }
 
-/// `results/tmp/<name>` (the folder a fixture script writes): `given`, or the first one that holds
-/// `marker`, walking up from the working directory and from the executable.
+/// `results/tmp/<name>` (the folder a fixture script writes): `given`, `<data>/<name>`, or the
+/// first one that holds `marker`, walking up from the working directory and from the executable.
 pub fn find_fixture(given: Option<&Path>, name: &str, marker: &str) -> Option<PathBuf> {
     if let Some(dir) = given {
         return Some(dir.to_path_buf());
+    }
+    // The app's data folder (`make install-data`) comes before the repository walk-up.
+    if let Some(dir) = DATA_DIR.get().map(|data| data.join(name))
+        && dir.join(marker).is_file()
+    {
+        return Some(dir);
     }
     let starts = [
         std::env::current_dir().ok(),

@@ -18,6 +18,7 @@ subsecond = { version = "=0.7.10", optional = true }
 dioxus-devtools = { version = "=0.7.10", optional = true }
 cpui = { git = "https://github.com/DEEIX-AI/cpui", rev = "f4a1586cfb76d04543f7b0e1c56543852edfc572", features = ["png"] }
 cpui-notify = { git = "https://github.com/DEEIX-AI/cpui", rev = "f4a1586cfb76d04543f7b0e1c56543852edfc572" }
+log = "0.4"
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 tray-icon = "=0.28.0"
 ureq = "=3.5.2"
