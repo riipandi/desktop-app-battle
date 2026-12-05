@@ -346,7 +346,7 @@ empty state, a child window, the Fonts window and the About window (captured wit
   `Hide from Dock`, a separator and `Quit Battle CPUI`. Menu bar labels follow AGENTS.md item 3
   (`New Window`, `Load from DB`, `Insert 10k`, `Toggle Dark Mode`, `Reset Zoom`).
 - **Deviations** (KNOWN_ISSUES): no alternating row background (KI-050), focus ring 3 px (KI-051),
-  toolbar does not wrap (KI-052), search field in the interface font (KI-010). Not framework
+  search field in the interface font (KI-010); the toolbar now wraps (KI-052, fixed). Not framework
   caused: Allo ships Regular, Medium and Bold only, so the "semibold" title uses Bold; the bold
   menu bar name is still `cpui-bench` until the app runs from the `.app` bundle.
 - **No data without `--db`**: the grid starts empty (the empty state). Scenarios and unit tests
@@ -802,7 +802,8 @@ a trigger-to-frame time passed `scripts/check-schema.sh` after the change.
   and Redo do nothing because `TextInput` has no undo.
 - Global hotkey: wired, never pressed (another process held it). Tray menu clicks and menu key
   equivalents: exercised through System Events.
-- Alternating row backgrounds, a 2 px focus ring, a wrapping toolbar: see KI-050 to KI-052.
+- Alternating row backgrounds and a 2 px focus ring: see KI-050 and KI-051. The wrapping toolbar
+  (KI-052) was not a gap: `ui.flow()` wraps.
 - Linux and Windows code paths: written to compile, never built or run.
 
 ### KI-001: crash at exit in `multiwindow`
@@ -1823,10 +1824,10 @@ views cpui does not scroll, are hand-built.** `scrollbar.rs`; the spec is `docs/
   and the views leave its 14 px grab area out of their own mouse handling. Thumb and offset math
   has unit tests.
 - **Horizontal**: the CSV table and the Home grid sit in `ui.scroll().flex_row()` inside a column as
-  wide as the columns, so their horizontal bar is cpui's; the Home toolbar is the same. cpui's
-  `Table` has no horizontal scroll of its own (KI-095).
+  wide as the columns, so their horizontal bar is cpui's; the Home toolbar used to be the same and
+  now wraps in `ui.flow()`. cpui's `Table` has no horizontal scroll of its own (KI-095).
 - **Side effect** (KI-124): giving the page an explicit width so a wide toolbar cannot widen it,
-  and fitting six columns into 1024 px, changed the Home grid's Category and Price widths.
+  and fitting six columns into 1024 px, changed the Home grid's Name, Category and Price widths.
 - **Effort**: about 3 h, of which the horizontal-scroll layout of the Home page was half.
 
 ## DX notes
@@ -2089,6 +2090,22 @@ Friction log, in the order it happened. Times are rough.
     16-line restamp over every field the marks write. No compiler trouble; two slips of mine:
     `sed -i` without `''` on macOS left the wrong results directory in use, and a first
     `Scenario::Idle` match needed `crate::cli::Scenario`.
+53. **Screenshot review fixes** (2.5 h). KI-052 had said cpui cannot wrap a row; the research
+    section on layout already listed `flow()` (`ui/container.rs:782`, a row with `flex_wrap`), so
+    the toolbar groups moved into `ui.flow().gap_x(16).gap_y(8)` and wrap at once (first try).
+    The Trend column moved last: `TableColumn::w(120)` after the flexible Created column, and the
+    sort column indices no longer need an offset. Child cascade: `Options::position` takes screen
+    points, so the helper reads the main window's frame and screen from AppKit (`objc2`, checks
+    `NSThread.isMainThread` because the unit tests call `child_options`). For `--state=context`
+    a synthetic left click was easy (`NSEvent.mouseEventWithType:`) but the same call for a right
+    button opened no menu and printed nothing: winit reads `buttonNumber`, which that
+    constructor cannot set, so the click arrived as a left click (`CPUI_TRACE=1` showed
+    `MouseInput` but no `secondary press`). cpui also takes the menu position from the last
+    pointer motion, so the click needs a `mouseMoved:` first. Fix: build the three events as
+    `CGEvent`s (`CGEventCreateMouseEvent`, about 25 lines of FFI) and `NSEvent.eventWithCGEvent:`,
+    with screen coordinates aimed at the view. A slip of mine: staging hunks from a zero-context
+    diff with a script put two hunks in the wrong commits, so two follow-up fix commits repair
+    the history instead of an amend.
 
 ## Next steps
 
@@ -2110,8 +2127,8 @@ Known gaps recorded rather than faked: Markdown rows are wrapped by hand and can
 second on cpui's CPU rasterizer and there is no gradient or pinch (KI-102), the terminal draws no
 IME preedit and no grapheme clusters (KI-106), the web view is a native view above cpui's layer
 (KI-109), the motion layer has no transforms (KI-119), and cpui's own scrollbars lack a track and
-an always-visible style (KI-123). The Home grid's Category and Price columns are narrower than the
-design to fit the Trend column (KI-124).
+an always-visible style (KI-123). The Home grid's Name, Category and Price columns are narrower
+than the design to fit the 120 px Trend column (KI-124).
 
 Not started: nothing from batch C. Batch D (packaging, screenshots, measurement) needs the user:
 `make bundles`, the states in `docs/screenshots/`, and the sudo measurements.
