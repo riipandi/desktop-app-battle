@@ -1646,6 +1646,19 @@ Manager and the Secret Service are not wired).
   headless UI test that clicks Save Token and Remove Token. `State` starts with the real Keychain in
   the app and a map in tests, so no test touches the real one by accident.
 
+### Menu bar while a window is open (tray-only)
+
+An Accessory app has no menu bar, so a tray-only app is Regular while a window is open and
+Accessory again when the last one closes. `State::sync_policy` (`app.rs`) compares
+`dock_visible(hide_dock, open_window_count())` with the policy last applied and calls
+`AppHandle::set_dock_icon`, then activates the app when it turns Regular. The count is the main
+window (`main_shown`) plus the flags the app already keeps for each window and the children, so
+no window registry was added; every window's `on_close` calls `sync_policy`, and so do `poll`,
+`set_main_shown` and `set_hide_dock`. Each switch is logged with the window count. Verified by
+unix id: `--tray-only` with the main window open has `background only` false and six menu bar
+items; after File > Close Window it is true with the process alive; the tray item brings it back to
+false; a second close goes back to true.
+
 ### Keep Running When Closed
 
 The spec table (docs/test-app.md item 3) adds a regular-mode row where closing the main window
