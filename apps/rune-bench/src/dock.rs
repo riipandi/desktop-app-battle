@@ -1,6 +1,6 @@
 //! The Dock and login items: a badge with the number of open child windows
 //! (`WindowHandle::set_taskbar`, shown on the Dock icon), a Dock menu with "Open Window"
-//! (`set_jump_list`: on macOS a pick arrives as a `battle://` link, the same path as a deep link), and
+//! (`set_jump_list`: on macOS a pick arrives as a `battle-rune://` link, the same path as a deep link), and
 //! the "Launch at Login" switch in Settings (`rune::login_item`, which blocks, so it runs on a task
 //! thread). An unbundled run cannot register a login item: the status reads `NotFound` and the
 //! switch is disabled with the reason.
@@ -10,7 +10,7 @@ use rune::{JumpItem, JumpList, LoginItemStatus, Taskbar};
 use crate::app::State;
 
 /// The Dock menu entry's argument (handled in `deep_link.rs`).
-pub const OPEN_WINDOW_LINK: &str = "battle://action/open-window";
+pub const OPEN_WINDOW_LINK: &str = "battle-rune://action/open-window";
 
 /// What Settings knows about the login item.
 #[derive(Clone, Debug, PartialEq, Eq)]

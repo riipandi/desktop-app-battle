@@ -94,8 +94,8 @@ fn parse_cli() -> Result<Cli, String> {
         theme_file: None,
     };
     for arg in std::env::args().skip(1) {
-        // A link (`battle://row/42`) is for `App::on_open_url`, not a flag.
-        if arg.starts_with("battle://") {
+        // A link (`battle-rune://row/42`) is for `App::on_open_url`, not a flag.
+        if arg.starts_with(&format!("{}://", deep_link::SCHEME)) {
             continue;
         }
         let (flag, value) = match arg.split_once('=') {
@@ -301,7 +301,7 @@ fn main() -> ExitCode {
     }
     let config = Arc::new(config);
     let (exit_after, scenario) = (cli.exit_after_first_frame, cli.scenario);
-    // Only the real app is a single instance: a second launch hands its links (`battle://...`) to
+    // Only the real app is a single instance: a second launch hands its links (`battle-rune://...`) to
     // the first and exits. Scenarios and screenshot states run side by side with it.
     if scenario.is_none() && !exit_after && cli.state.is_none() {
         rune::url_schemes([deep_link::SCHEME]);
