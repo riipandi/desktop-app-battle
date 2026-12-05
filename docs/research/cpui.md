@@ -773,6 +773,21 @@ a trigger-to-frame time passed `scripts/check-schema.sh` after the change.
   Cmd+W and Cmd+Q key presses and File > Close Window, because an Accessory app never became
   frontmost under System Events (`frontmost` stayed false), so a key press could have gone to
   another app (KI-143). Dock-icon Quit also calls `terminate:`, but tray-only mode has no Dock icon.
+- **Keep Running When Closed** (`settings.rs`, `Bench::keep_running`): `should_quit` takes
+  `dock_hidden || keep_running`, so the same close path as tray-only applies in regular mode; only
+  the app-menu Quit differs (`close_all` is set only when `dock_hidden`, otherwise it quits). cpui
+  delivers the Dock click: `AppControl::reopened()` comes from an
+  `applicationShouldHandleReopen:hasVisibleWindows:` method that cpui adds to winit's delegate
+  (`crates/cpui/src/platform/apple/delegate.rs:46-70`), so no platform code was needed. The
+  setting is a tray `CheckMenuItem` plus a Settings switch, saved to `<data>/settings.json`.
+  Checked on the release binary in a hand-made bundle with a unique executable name (System Events
+  picks the first process of a given name, so a second `cpui-bench` running on the machine made
+  the first runs hit the wrong process): close button with `--keep-running` left the process and
+  Dock icon, an `AXPress` on the Dock item opened a new `WINDOW_ID`, the tray checkbox flipped
+  `settings.json` and its check mark, the saved value turned it on at the next start without the
+  flag, app-menu Quit exited, and with the setting off the close button quit. A bare binary (no
+  bundle) did not react to the Dock item, so the Dock check needs a bundle. The Settings switch
+  was built but not clicked (KI-146).
 - **Tray** (`tray-icon 0.28.0`): created inside the first `update`. Verified on macOS: the status
   item has a real screen rectangle after 5 s (`TrayIcon::rect()` gave `(2276, 0, 76, 78)`;
   right after creation it reads `(0, 2338, 76, 0)`, so poll later). Menu clicks, icon clicks and
