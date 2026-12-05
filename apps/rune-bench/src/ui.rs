@@ -1247,7 +1247,7 @@ pub fn child_view(s: &State, cx: &mut Cx<State>) -> El {
         )
 }
 
-/// One line in six scripts (AGENTS.md, phase 2 item 5): Latin, Japanese and Chinese, Arabic
+/// One line in six scripts (docs/test-app.md, phase 2 item 5): Latin, Japanese and Chinese, Arabic
 /// (right to left, inside the line), Devanagari, Thai, and an emoji ZWJ sequence (a family).
 /// The same string is in every bench app.
 pub const MIXED_SCRIPTS: &str = "Hello \u{65e5}\u{672c}\u{8a9e} \u{4e2d}\u{6587} \
