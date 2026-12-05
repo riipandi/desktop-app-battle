@@ -1655,6 +1655,19 @@ Dioxus's `subsecond` (`dx serve --hotpatch`).
   not include any of it. `dx` itself: `cargo install dioxus-cli --locked` (0.7.10), about 10 minutes
   of compile on this machine.
 
+## Keep Running When Closed
+
+Built by hand; gpui 0.2.2 has what it needs. `Application::on_reopen` (`app.rs:198`, macOS
+`applicationShouldHandleReopen:hasVisibleWindows:` at `platform/mac/platform.rs:94`) delivers the
+Dock icon click, and the process does not quit when the last window closes. The setting is
+`UiState.keep_running` (`--keep-running` or `<data>/settings.json`, see `settings.rs`), toggled from
+the tray `CheckMenuItem` and from Settings, both through `actions::set_keep_running`.
+`ui::close_effect(event, hide_from_dock, keep_running)` is the one decision for the closing table
+(unit-tested). Checked on the release binary: with the setting on, the close button closed the
+windows while the process and the Dock icon stayed; a Dock click reopened main (`reopen` log line,
+new `WINDOW_ID`); app-menu Quit exited; with it off, close quit; the tray checkbox rewrote
+`settings.json`. See KI-145 for what was not driven.
+
 ## App folders and logging
 
 Verdict: **no, not built in** (gpui 0.2.2 ships no folder API and no logger). The bench app uses
