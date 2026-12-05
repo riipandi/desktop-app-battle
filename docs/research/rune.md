@@ -1656,6 +1656,16 @@ Manager and the Secret Service are not wired).
   headless UI test that clicks Save Token and Remove Token. `State` starts with the real Keychain in
   the app and a map in tests, so no test touches the real one by accident.
 
+### Tray menu Options submenu (gap)
+
+design.md groups Hide from Dock and Keep Running When Closed in an "Options" submenu. At
+`7b09698` Rune's `TrayItem` (`crates/rune/src/tray.rs:43-53`, `#[non_exhaustive]`) has three kinds,
+`Action`, `Check` and `Separator`, and the macOS `build_menu` (`tray/macos.rs:428`) builds a flat
+`NSMenu` from them; the only "submenu" in `tray.rs` is the root of the Linux dbusmenu. So the two
+checkmarks stay in the main menu between two separators, in the same place (KI-148). The order is
+covered by a unit test (`the_two_options_sit_between_separators_before_quit`); the menu itself was
+not opened on screen, because System Events cannot read or open the status item menu.
+
 ### Menu bar while a window is open (tray-only)
 
 An Accessory app has no menu bar, so a tray-only app is Regular while a window is open and
