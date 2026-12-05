@@ -71,6 +71,18 @@ impl Default for Config {
     }
 }
 
+thread_local! {
+    /// Handles of the shared windows that opened, from `bench::announce_window` (UI thread).
+    /// A handle of a window that closed since is harmless to close again.
+    static OPEN_WINDOWS: std::cell::RefCell<Vec<WindowHandle>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn track_window(window: &WindowHandle) {
+    if window.key() != "main" {
+        OPEN_WINDOWS.with(|w| w.borrow_mut().push(window.clone()));
+    }
+}
+
 pub struct Child {
     pub key: String,
     pub handle: WindowHandle,
@@ -991,9 +1003,15 @@ impl State {
     /// kept-alive app) and stop background requests.
     pub fn close_all(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        // A tray-only app lives on and can start new requests: they get a fresh flag.
+        self.cancel = Arc::new(AtomicBool::new(false));
         self.search.cancel();
         for child in self.children.drain(..) {
             child.handle.close();
+        }
+        // The other shared windows too: Rune keeps them open when the app keeps running.
+        for window in OPEN_WINDOWS.with(|w| std::mem::take(&mut *w.borrow_mut())) {
+            window.close();
         }
     }
 }
@@ -1509,8 +1527,37 @@ pub fn on_main_placement(
     false
 }
 
-pub fn on_main_close(s: &mut State, _tx: &mut Tx) {
+/// Regular app: the main window closing ends the app. Tray-only app: the windows close and the
+/// process and tray stay, until "Quit" in the tray menu.
+pub fn quits_when_main_closes(hide_dock: bool, already_quitting: bool) -> bool {
+    !hide_dock && !already_quitting
+}
+
+/// The app is `keep_running` so the tray-only app survives its last window; a regular app quits
+/// here instead (`Tx::quit`, since Rune's default quit on the last window is off).
+pub fn on_main_close(s: &mut State, tx: &mut Tx) {
     s.close_all();
+    s.main_shown = false;
+    if quits_when_main_closes(s.hide_dock, rune::quitting()) {
+        tx.quit();
+    }
+}
+
+/// Cmd+Q and the app-menu Quit: a tray-only app closes its windows and defers the quit (a
+/// logout or shutdown still quits); a regular app quits.
+pub fn on_quit_request(
+    s: &mut State,
+    reason: rune::QuitReason,
+    _tx: &mut Tx,
+) -> rune::QuitResponse {
+    if !s.hide_dock || reason.is_session_end() {
+        return rune::QuitResponse::Quit;
+    }
+    s.close_all();
+    if let Some(handle) = &s.handle {
+        handle.close();
+    }
+    rune::QuitResponse::Defer
 }
 
 /// Called every frame of the main window.

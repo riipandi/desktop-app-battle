@@ -593,6 +593,29 @@ fn tray_only_flag_starts_hidden_from_dock() {
 }
 
 #[test]
+fn closing_main_quits_only_in_regular_mode() {
+    assert!(app::quits_when_main_closes(false, false));
+    assert!(!app::quits_when_main_closes(true, false), "tray-only stays");
+    assert!(
+        !app::quits_when_main_closes(false, true),
+        "already quitting"
+    );
+    let mut s = State::new(Arc::default(), None);
+    s.hide_dock = true;
+    let reason = rune::QuitReason::User;
+    let mut tx = Tx::default();
+    assert_eq!(
+        app::on_quit_request(&mut s, reason, &mut tx),
+        rune::QuitResponse::Defer
+    );
+    s.hide_dock = false;
+    assert_eq!(
+        app::on_quit_request(&mut s, reason, &mut tx),
+        rune::QuitResponse::Quit
+    );
+}
+
+#[test]
 fn about_version_info_names_the_framework_revision() {
     let info = crate::about::version_info();
     assert!(info.contains(env!("CARGO_PKG_VERSION")));
