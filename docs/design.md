@@ -55,9 +55,14 @@ Main window, 1024×768, minimum 800×560:
 - Toolbar: buttons grouped by task (database, network, windows), 8 px between buttons in a
   group, 16 px between groups. Destructive or long-running buttons show a disabled state while
   their work runs.
-- Data grid: column widths 80 / 240 / 140 / 110 / flexible; numbers right-aligned with tabular
-  figures; header row in the secondary text color with a sort arrow on the sorted column;
-  alternating row background (`surface` and `background`); selected row in `selection`.
+- Data grid: column widths 80 / 240 / 140 / 110 / flexible (then Trend, 120 px); numbers
+  right-aligned with tabular figures; header row in the secondary text color with a sort arrow on
+  the sorted column; alternating row background (`surface` and `background`); selected row in
+  `selection`.
+- Trend column (phase 2, item 18): the last column, header `Trend`, 120 px, after `Created`. The
+  sparkline is a 1.5 px line scaled to the min and max of its own 32 points, inset 4 px, colored
+  by series `id % 4` in the order `accent`, `success`, `warning`, `danger` (the same order as the
+  live chart's series).
 - Status bar: row count, source, and last operation time on the left; a progress bar on the right
   only while work runs.
 - Phase 2 adds a left sidebar (200 px) for routing; the layout above becomes the Home route. The
