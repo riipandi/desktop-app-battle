@@ -410,6 +410,25 @@ fn menu_reflects_state() {
     let _ = app::menu_items(false, false, false, &[], None, true);
 }
 
+#[test]
+fn children_cascade_by_24_points_and_stay_on_screen() {
+    let main = rune::windows::WindowPlacement {
+        position: (200, 100),
+        content_size: (2048, 1536),
+        scale: 2.0,
+        work_area: Some(((0, 0), (2880, 1700))),
+        ..Default::default()
+    };
+    // Centered over the main window (100,50 + (1024-400)/2, (768-300)/2).
+    let first = app::child_position(&main, None);
+    assert_eq!(first, (412.0, 284.0));
+    let second = app::child_position(&main, Some(first));
+    assert_eq!(second, (436.0, 308.0));
+    // Near the bottom-right corner of the work area the window is pulled back inside it.
+    let edge = app::child_position(&main, Some((1500.0, 800.0)));
+    assert_eq!(edge, (1040.0, 550.0));
+}
+
 // ---- themes -------------------------------------------------------------------------------
 
 /// The fill of every drawn instance, in paint order: what a theme changes.

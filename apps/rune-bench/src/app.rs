@@ -27,6 +27,9 @@ pub const MAX_CHILDREN: usize = 5;
 /// Rows of the seed `items` table, for the load progress bar.
 const LOAD_ROWS: usize = 100_000;
 pub const CHILD_BAR_H: f32 = 32.0;
+/// Child window content size and the offset of each new child from the previous one (points).
+pub const CHILD_SIZE: (f32, f32) = (400.0, 300.0);
+const CASCADE_STEP: f64 = 24.0;
 
 /// Command line configuration (see `main.rs`).
 #[derive(Clone, Debug)]
@@ -121,6 +124,10 @@ pub struct State {
     /// A database chosen with "Choose Database…" (replaces `--db`).
     pub db_override: Option<PathBuf>,
     pub children: Vec<Child>,
+    /// Where the main window is; the first child opens centered over it.
+    pub main_placement: Option<rune::windows::WindowPlacement>,
+    /// Top-left (logical points) of the child opened last; the next one cascades from it.
+    pub child_pos: Option<(f64, f64)>,
     pub fonts_open: bool,
     pub db_total: Option<u64>,
     pub loading: bool,
@@ -280,6 +287,8 @@ impl State {
             seen_dark: Cell::new(false),
             zoom: 1.0,
             recent: Vec::new(),
+            main_placement: None,
+            child_pos: None,
             chord_pending: None,
             settings_open: false,
             menu_sig: String::new(),
@@ -893,7 +902,7 @@ impl State {
         let mut spec = SharedWindowSpec::new(
             key.clone(),
             format!("Window {}", n + 1),
-            (400.0, 300.0),
+            CHILD_SIZE,
             child_view,
         )
         // Rune's default floor is 420x400, which would clamp a 400x300 window.
@@ -906,6 +915,9 @@ impl State {
         .titlebar(Titlebar::new(CHILD_BAR_H).controls(false))
         .on_key(window_on_key)
         .on_close(on_child_close);
+        if let Some((x, y)) = self.next_child_pos() {
+            spec = spec.logical_position((x, y));
+        }
         bench::child_presented_reset(&key);
         let presented_key = key.clone();
         let presented_handle = self.handle.clone();
@@ -948,6 +960,13 @@ impl State {
             open_ms: None,
         });
         true
+    }
+
+    fn next_child_pos(&mut self) -> Option<(f64, f64)> {
+        let prev = self.child_pos.filter(|_| !self.children.is_empty());
+        let pos = child_position(&self.main_placement?, prev);
+        self.child_pos = Some(pos);
+        Some(pos)
     }
 
     pub fn open_fonts(&mut self, tx: &mut Tx) {
@@ -1461,6 +1480,35 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
         && s.route() == Route::Home
     {
         tx.scroll_to_y("list", y);
+/// Where a new child opens (top-left, logical points): centered over the main window when no
+/// other child is open, otherwise 24 px right and down from `prev`, kept inside the work area.
+pub fn child_position(
+    main: &rune::windows::WindowPlacement,
+    prev: Option<(f64, f64)>,
+) -> (f64, f64) {
+    let (mx, my) = main.logical_position();
+    let (mw, mh) = main.logical_content_size();
+    let (cw, ch) = (CHILD_SIZE.0 as f64, CHILD_SIZE.1 as f64);
+    let mut pos = match prev {
+        Some((x, y)) => (x + CASCADE_STEP, y + CASCADE_STEP),
+        None => (mx + (mw as f64 - cw) / 2.0, my + (mh as f64 - ch) / 2.0),
+    };
+    if let Some(((wx, wy), (ww, wh))) = main.logical_work_area() {
+        pos.0 = pos.0.min(wx + ww as f64 - cw).max(wx);
+        pos.1 = pos.1.min(wy + wh as f64 - ch).max(wy);
+    }
+    pos
+}
+
+pub fn on_main_placement(
+    s: &mut State,
+    placement: rune::windows::WindowPlacement,
+    _tx: &mut Tx,
+) -> bool {
+    s.main_placement = Some(placement);
+    false
+}
+
     }
     let mut changed = s.take_answer();
     changed |= s.images_poll();

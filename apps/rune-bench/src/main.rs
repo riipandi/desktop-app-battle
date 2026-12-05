@@ -375,6 +375,7 @@ fn main() -> ExitCode {
             state
         })
         .on_close(app::on_main_close)
+        .on_placement(app::on_main_placement)
         .on_ime(terminal_ui::terminal_ime)
         .on_open_url(deep_link::open_url)
         .on_open_files(deep_link::open_files)
