@@ -185,6 +185,41 @@ fn ui_children_get_free_numbers_and_cascade_and_share_state(cx: &mut TestAppCont
     assert_eq!(seen, 2);
 }
 
+#[test]
+fn close_effect_depends_on_tray_only_mode() {
+    use crate::ui::{CloseEffect, close_effect};
+    assert_eq!(close_effect(false), CloseEffect::Quit);
+    assert_eq!(close_effect(true), CloseEffect::StayInTray);
+}
+
+#[gpui::test]
+fn ui_tray_only_close_main_keeps_running_and_reopens(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    visual.update(|_, cx| cx.update_global::<UiState, _>(|state, _| state.hide_from_dock = true));
+    visual.simulate_click(layout::open_child(), Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(visual.windows().len(), 2);
+    main.update(visual, |_, window, _| window.remove_window())
+        .expect("close main");
+    visual.run_until_parked();
+    assert!(visual.windows().is_empty(), "children close with main");
+    // The tray Show item and the hotkey open a fresh main window.
+    // (`visual.update` needs its window, which is gone: go through the app context.)
+    let reopened = visual
+        .cx
+        .update(crate::ui::ensure_main)
+        .expect("reopen main");
+    visual.run_until_parked();
+    assert_ne!(reopened.window_id(), main.window_id());
+    assert_eq!(visual.windows().len(), 1);
+    assert_eq!(
+        visual
+            .cx
+            .update(|cx| crate::ui::main_handle(cx).window_id()),
+        reopened.window_id()
+    );
+}
+
 #[gpui::test]
 fn ui_closing_main_closes_children(cx: &mut TestAppContext) {
     let (main, visual) = open_main(cx, None);
@@ -518,7 +553,7 @@ fn ui_load_without_a_database_shows_the_database_banner(cx: &mut TestAppContext)
 fn ui_menu_action_reaches_the_main_view_while_its_window_is_active(cx: &mut TestAppContext) {
     use crate::ui::Banner;
     let (main, visual) = open_main(cx, None);
-    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    visual.update(|_, cx| actions::register_global_handlers(cx));
     visual.dispatch_action(actions::FetchHttp);
     visual.run_until_parked();
     // The test server address refuses connections: the fetch ran and failed.
@@ -537,7 +572,7 @@ fn ui_menu_action_reaches_the_main_view_while_its_window_is_active(cx: &mut Test
 fn ui_sidebar_and_navigation_keys_walk_the_history(cx: &mut TestAppContext) {
     use crate::router::Route;
     let (main, visual) = open_main(cx, None);
-    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    visual.update(|_, cx| actions::register_global_handlers(cx));
     let route = |visual: &mut VisualTestContext| {
         visual.run_until_parked();
         main.read_with(visual, |view, _| view.route())
@@ -708,11 +743,11 @@ fn view_theme_menu_has_four_entries_and_checks_the_chosen_one() {
 #[gpui::test]
 fn ui_theme_choice_reaches_every_window(cx: &mut TestAppContext) {
     use crate::theme::{Theme, ThemeChoice};
-    let (main, visual) = open_main(cx, None);
+    let (_main, visual) = open_main(cx, None);
     visual.simulate_click(layout::open_child(), Modifiers::none());
     visual.run_until_parked();
     assert_eq!(visual.windows().len(), 2);
-    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    visual.update(|_, cx| actions::register_global_handlers(cx));
     let dark = |visual: &mut VisualTestContext| {
         visual.run_until_parked();
         visual.update(|_, cx| Theme::current(cx).is_dark_theme())
@@ -851,8 +886,8 @@ fn ui_editor_accepts_input_method_composition(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn ui_open_editor_action_opens_one_editor_window(cx: &mut TestAppContext) {
-    let (main, visual) = open_main(cx, None);
-    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    let (_main, visual) = open_main(cx, None);
+    visual.update(|_, cx| actions::register_global_handlers(cx));
     for _ in 0..3 {
         visual.dispatch_action(actions::OpenEditor);
         visual.run_until_parked();
@@ -862,8 +897,8 @@ fn ui_open_editor_action_opens_one_editor_window(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn ui_layout_demo_action_opens_one_window(cx: &mut TestAppContext) {
-    let (main, visual) = open_main(cx, None);
-    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    let (_main, visual) = open_main(cx, None);
+    visual.update(|_, cx| actions::register_global_handlers(cx));
     for _ in 0..3 {
         visual.dispatch_action(actions::ShowLayout);
         visual.run_until_parked();
@@ -897,8 +932,8 @@ fn ui_background_panic_shows_an_error_and_the_window_keeps_working(cx: &mut Test
 
 #[gpui::test]
 fn ui_images_action_opens_one_window(cx: &mut TestAppContext) {
-    let (main, visual) = open_main(cx, None);
-    visual.update(|_, cx| actions::register_global_handlers(cx, main));
+    let (_main, visual) = open_main(cx, None);
+    visual.update(|_, cx| actions::register_global_handlers(cx));
     for _ in 0..3 {
         visual.dispatch_action(actions::ShowImages);
         visual.run_until_parked();

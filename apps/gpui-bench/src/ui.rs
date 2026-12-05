@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity,
-    FocusHandle, FontWeight, MouseButton, Pixels, Point, Render, ScrollStrategy, SharedString,
-    Stateful, Subscription, Task, TitlebarOptions, UniformListScrollHandle, Window,
+    FocusHandle, FontWeight, Global, MouseButton, Pixels, Point, Render, ScrollStrategy,
+    SharedString, Stateful, Subscription, Task, TitlebarOptions, UniformListScrollHandle, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowId,
     WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px, rgb, size,
     uniform_list,
@@ -2081,8 +2081,81 @@ impl Render for FontsView {
     }
 }
 
+/// The live main window plus what is needed to open it again. In tray-only mode closing
+/// main leaves the process running, so the tray and the hotkey must reach a recreated handle.
+pub struct MainWindow {
+    handle: WindowHandle<MainView>,
+    shared: Entity<Shared>,
+    endpoints: Endpoints,
+}
+
+impl Global for MainWindow {}
+
+/// The current main window handle (it may be closed in tray-only mode: updates then fail).
+pub fn main_handle(cx: &App) -> WindowHandle<MainView> {
+    cx.global::<MainWindow>().handle
+}
+
+/// The main window, opened again if tray-only mode closed it.
+pub fn ensure_main(cx: &mut App) -> anyhow::Result<WindowHandle<MainView>> {
+    let main = main_handle(cx);
+    if cx
+        .windows()
+        .iter()
+        .any(|w| w.window_id() == main.window_id())
+    {
+        return Ok(main);
+    }
+    let window = cx.global::<MainWindow>();
+    let (shared, endpoints) = (window.shared.clone(), window.endpoints.clone());
+    let handle = open_main_window(cx, shared, endpoints)?;
+    cx.update_global::<UiState, _>(|state, _| state.hidden = false);
+    if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
+        tray.set_hidden(false);
+    }
+    Ok(handle)
+}
+
+/// What closing the main window (or choosing Quit) does: a regular app exits, a tray-only
+/// app closes its windows and keeps the tray icon.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CloseEffect {
+    Quit,
+    StayInTray,
+}
+
+pub fn close_effect(hide_from_dock: bool) -> CloseEffect {
+    if hide_from_dock {
+        CloseEffect::StayInTray
+    } else {
+        CloseEffect::Quit
+    }
+}
+
+fn close_effect_now(cx: &App) -> CloseEffect {
+    close_effect(cx.try_global::<UiState>().is_some_and(|s| s.hide_from_dock))
+}
+
+fn close_all_windows(cx: &mut App) {
+    for window in cx.windows() {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+    }
+}
+
+/// Cmd+Q and the app menu Quit: exits in regular mode; in tray-only mode only the windows
+/// close (the tray menu Quit exits).
+pub fn quit_app(cx: &mut App) {
+    match close_effect_now(cx) {
+        CloseEffect::Quit => cx.quit(),
+        CloseEffect::StayInTray => close_all_windows(cx),
+    }
+}
+
 /// Opens the main window and wires the lifecycle: closing it closes every other window and
-/// quits (child windows are not tied to the parent by GPUI, so this is done by hand).
+/// quits, or in tray-only mode keeps the tray running (child windows are not tied to the
+/// parent by GPUI, so this is done by hand).
 pub fn open_main_window(
     cx: &mut App,
     shared: Entity<Shared>,
@@ -2094,6 +2167,7 @@ pub fn open_main_window(
         cx,
     );
     let view_shared = shared.clone();
+    let window_endpoints = endpoints.clone();
     let titlebar = if endpoints.native_titlebar {
         TitlebarOptions {
             title: Some(actions::APP_NAME.into()),
@@ -2117,25 +2191,40 @@ pub fn open_main_window(
         },
         |window, cx| {
             platform::announce_window(window, "main");
-            cx.new(|cx| MainView::new(view_shared, endpoints, window, cx))
+            cx.new(|cx| MainView::new(view_shared, window_endpoints, window, cx))
         },
     )?;
-    let main_id = handle.window_id();
+    // One observer for the whole run: it reads the current main id, so a recreated main works.
+    let first = !cx.has_global::<MainWindow>();
+    cx.set_global(MainWindow {
+        handle,
+        shared: shared.clone(),
+        endpoints,
+    });
+    if !first {
+        return Ok(handle);
+    }
     // GPUI 0.2.2 reports no window id to this callback, so compare against the live windows.
     cx.on_window_closed(move |cx| {
-        let open: Vec<WindowId> = cx
+        let main_id = main_handle(cx).window_id();
+        let mut open: Vec<WindowId> = cx
             .windows()
             .iter()
             .map(|window| window.window_id())
             .collect();
         if !open.contains(&main_id) {
-            for window in cx.windows() {
-                window
-                    .update(cx, |_, window, _| window.remove_window())
-                    .ok();
+            if close_effect_now(cx) == CloseEffect::Quit {
+                close_all_windows(cx);
+                cx.quit();
+                return;
             }
-            cx.quit();
-            return;
+            close_all_windows(cx);
+            open.clear();
+            // Nothing is shown: the tray offers "Show", and the hotkey opens main again.
+            cx.update_global::<UiState, _>(|state, _| state.hidden = true);
+            if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
+                tray.set_hidden(true);
+            }
         }
         shared.update(cx, |shared, cx| {
             shared.children.retain(|child| open.contains(child));

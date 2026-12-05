@@ -6,7 +6,7 @@ use std::path::Path;
 
 use gpui::{
     App, BorrowAppContext as _, Global, KeyBinding, Menu, MenuItem, OsAction, Rgba, SystemMenuType,
-    WindowHandle, actions,
+    actions,
 };
 
 use crate::text_input;
@@ -414,8 +414,8 @@ pub fn note_recent(cx: &mut App, label: &str) {
 }
 
 /// Registers the handlers that must work whatever window has focus.
-pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
+pub fn register_global_handlers(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| crate::ui::quit_app(cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -481,7 +481,7 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
     });
 
     cx.on_action(move |_: &OpenChild, cx| {
-        on_main(cx, main, |view, _, cx| {
+        on_main(cx, |view, _, cx| {
             view.open_child(cx);
         });
         note_recent(cx, "New Window");
@@ -491,77 +491,75 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
         if crate::platform::option_key_down() {
             crate::platform::show_about_panel();
         } else {
-            on_main(cx, main, |view, _, cx| view.open_about(cx));
+            on_main(cx, |view, _, cx| view.open_about(cx));
         }
     });
     cx.on_action(move |_: &OpenEditor, cx| {
-        on_main(cx, main, |view, _, cx| view.open_editor_window(cx));
+        on_main(cx, |view, _, cx| view.open_editor_window(cx));
         note_recent(cx, "Open Editor");
     });
     cx.on_action(move |_: &ShowLayout, cx| {
-        on_main(cx, main, |view, _, cx| view.open_layout_window(cx));
+        on_main(cx, |view, _, cx| view.open_layout_window(cx));
     });
     cx.on_action(move |_: &ToggleSidebar, cx| {
-        on_main(cx, main, |view, _, cx| view.toggle_sidebar(cx));
+        on_main(cx, |view, _, cx| view.toggle_sidebar(cx));
     });
     cx.on_action(move |_: &OpenFile, cx| {
-        on_main(cx, main, |view, window, cx| view.choose_file(window, cx));
+        on_main(cx, |view, window, cx| view.choose_file(window, cx));
         note_recent(cx, "Open File");
     });
     cx.on_action(move |_: &ImportFile, cx| {
-        on_main(cx, main, |view, window, cx| view.choose_import(window, cx));
+        on_main(cx, |view, window, cx| view.choose_import(window, cx));
         note_recent(cx, "Import");
     });
     cx.on_action(move |_: &ExportFile, cx| {
-        on_main(cx, main, |view, window, cx| view.choose_export(window, cx));
+        on_main(cx, |view, window, cx| view.choose_export(window, cx));
         note_recent(cx, "Export");
     });
     cx.on_action(move |_: &ShowImages, cx| {
-        on_main(cx, main, |view, _, cx| view.open_images_window(cx));
+        on_main(cx, |view, _, cx| view.open_images_window(cx));
     });
     cx.on_action(move |_: &ShowWebView, cx| {
-        on_main(cx, main, |view, _, cx| view.open_webview_window(cx));
+        on_main(cx, |view, _, cx| view.open_webview_window(cx));
     });
     cx.on_action(move |_: &ShowTerminal, cx| {
-        on_main(cx, main, |view, _, cx| view.open_terminal_window(None, cx));
+        on_main(cx, |view, _, cx| view.open_terminal_window(None, cx));
     });
     cx.on_action(move |_: &ShowCharts, cx| {
-        on_main(cx, main, |view, _, cx| view.open_charts_window(cx));
+        on_main(cx, |view, _, cx| view.open_charts_window(cx));
     });
     cx.on_action(move |_: &ShowFonts, cx| {
-        on_main(cx, main, |view, _, cx| view.open_fonts(cx));
+        on_main(cx, |view, _, cx| view.open_fonts(cx));
     });
     cx.on_action(move |_: &LoadFromDb, cx| {
-        on_main(cx, main, |view, window, cx| view.start_load(window, cx));
+        on_main(cx, |view, window, cx| view.start_load(window, cx));
         note_recent(cx, "Load from DB");
     });
     cx.on_action(move |_: &FetchHttp, cx| {
-        on_main(cx, main, |view, window, cx| {
+        on_main(cx, |view, window, cx| {
             view.start_http_fetch(None, window, cx)
         });
         note_recent(cx, "Fetch from HTTP");
     });
     cx.on_action(move |_: &CheckUpdates, cx| {
-        on_main(cx, main, |view, window, cx| {
-            view.start_update_check(window, cx)
-        });
+        on_main(cx, |view, window, cx| view.start_update_check(window, cx));
         note_recent(cx, "Check for Updates");
     });
     cx.on_action(move |_: &Settings, cx| {
-        on_main(cx, main, |view, _, cx| {
+        on_main(cx, |view, _, cx| {
             view.status = "Settings aren\u{2019}t available yet.".into();
             cx.notify();
         });
     });
     cx.on_action(move |_: &NavBack, cx| {
-        on_main(cx, main, |view, window, cx| view.go_back(window, cx));
+        on_main(cx, |view, window, cx| view.go_back(window, cx));
     });
     cx.on_action(move |_: &NavForward, cx| {
-        on_main(cx, main, |view, window, cx| view.go_forward(window, cx));
+        on_main(cx, |view, window, cx| view.go_forward(window, cx));
     });
     cx.on_action(move |_: &Find, cx| {
         cx.activate(true);
-        on_main(cx, main, |view, window, cx| {
+        on_main(cx, |view, window, cx| {
             // The search box filters the Home list, so Find shows Home first.
             view.navigate(crate::router::Route::Home, window, cx);
             window.activate_window();
@@ -577,11 +575,10 @@ pub fn register_global_handlers(cx: &mut App, main: WindowHandle<MainView>) {
 /// would silently do nothing while the main window has focus).
 fn on_main(
     cx: &mut App,
-    main: WindowHandle<MainView>,
     f: impl FnOnce(&mut MainView, &mut gpui::Window, &mut gpui::Context<MainView>) + 'static,
 ) {
     cx.defer(move |cx| {
-        main.update(cx, f).ok();
+        crate::ui::main_handle(cx).update(cx, f).ok();
     });
 }
 

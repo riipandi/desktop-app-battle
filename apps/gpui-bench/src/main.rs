@@ -46,7 +46,7 @@ mod tests;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use gpui::{App, AppContext as _, Application, BorrowAppContext as _, WindowHandle};
+use gpui::{App, AppContext as _, Application, BorrowAppContext as _};
 
 use crate::bench::{ms, since_process_start_ms};
 use crate::fonts::Fonts;
@@ -55,7 +55,7 @@ use crate::router::Route;
 use crate::scenario::{FirstFrame, Scenario};
 use crate::theme::ThemeChoice;
 use crate::tray::TrayCommand;
-use crate::ui::{Endpoints, MainView, Shared, frame_presented, open_main_window};
+use crate::ui::{Endpoints, Shared, frame_presented, open_main_window};
 
 const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
@@ -337,12 +337,15 @@ fn launch(
     {
         eprintln!("theme file is not watched: {error}");
     }
-    actions::register_global_handlers(cx, main);
+    actions::register_global_handlers(cx);
     // A second launch or a `battle://` link: focus the window, then open what the link names.
     cx.spawn(async move |cx| {
         while let Ok(message) = messages.recv().await {
             let handled = cx.update(|cx| {
                 cx.activate(true);
+                let Ok(main) = ui::ensure_main(cx) else {
+                    return;
+                };
                 main.update(cx, |view, window, cx| {
                     window.activate_window();
                     if let Some(link) = integration::parse_deep_link(&message) {
@@ -369,15 +372,17 @@ fn launch(
     actions::apply_menus(cx);
     platform::set_help_menu();
 
-    setup_tray(cx, main, cli.tray_only);
+    setup_tray(cx, cli.tray_only);
     // Scenarios must not post a notification per run.
     if matches!(startup, Startup::Interactive) {
-        setup_notifications(cx, main);
+        setup_notifications(cx);
     }
     let reports = crash::reports();
     cx.spawn(async move |cx| {
         while let Ok(report) = reports.recv().await {
-            let shown = main.update(cx, |view, _, cx| view.show_crash(report, cx));
+            let shown = cx.update(|cx| {
+                ui::main_handle(cx).update(cx, |view, _, cx| view.show_crash(report, cx))
+            });
             if shown.is_err() {
                 break;
             }
@@ -445,15 +450,17 @@ fn first_frame_ms(at: Instant, entry: Instant) -> FirstFrame {
 }
 
 /// Notifications are on in interactive runs: the `Show` action raises the main window.
-fn setup_notifications(cx: &mut App, main: WindowHandle<MainView>) {
+fn setup_notifications(cx: &mut App) {
     let (sender, receiver) = async_channel::unbounded();
     cx.set_global(notify::Notifier::system(sender));
     cx.spawn(async move |cx| {
         while receiver.recv().await.is_ok() {
             let shown = cx.update(|cx| {
                 cx.activate(true);
-                main.update(cx, |_, window, _| window.activate_window())
-                    .ok();
+                if let Ok(main) = ui::ensure_main(cx) {
+                    main.update(cx, |_, window, _| window.activate_window())
+                        .ok();
+                }
             });
             if shown.is_err() {
                 break;
@@ -491,7 +498,7 @@ fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {
     std::mem::forget(manager);
 }
 
-fn setup_tray(cx: &mut App, main: WindowHandle<MainView>, hide_from_dock: bool) {
+fn setup_tray(cx: &mut App, hide_from_dock: bool) {
     let (sender, receiver) = async_channel::unbounded();
     setup_hotkey(sender.clone());
     match tray::create(sender, hide_from_dock) {
@@ -503,7 +510,7 @@ fn setup_tray(cx: &mut App, main: WindowHandle<MainView>, hide_from_dock: bool) 
     }
     cx.spawn(async move |cx| {
         while let Ok(command) = receiver.recv().await {
-            let handled = cx.update(|cx| handle_tray_command(cx, main, command));
+            let handled = cx.update(|cx| handle_tray_command(cx, command));
             if handled.is_err() {
                 break;
             }
@@ -512,17 +519,22 @@ fn setup_tray(cx: &mut App, main: WindowHandle<MainView>, hide_from_dock: bool) 
     .detach();
 }
 
-fn handle_tray_command(cx: &mut App, main: WindowHandle<MainView>, command: TrayCommand) {
+fn handle_tray_command(cx: &mut App, command: TrayCommand) {
+    let main = ui::main_handle(cx);
     match command {
         TrayCommand::OpenChild => {
-            main.update(cx, |view, _, cx| {
-                view.open_child(cx);
-            })
-            .ok();
+            if let Ok(main) = ui::ensure_main(cx) {
+                main.update(cx, |view, _, cx| {
+                    view.open_child(cx);
+                })
+                .ok();
+            }
         }
         TrayCommand::CheckUpdates => {
-            main.update(cx, |view, window, cx| view.start_update_check(window, cx))
-                .ok();
+            if let Ok(main) = ui::ensure_main(cx) {
+                main.update(cx, |view, window, cx| view.start_update_check(window, cx))
+                    .ok();
+            }
         }
         TrayCommand::ToggleHideFromDock => actions::toggle_hide_from_dock(cx),
         TrayCommand::Clicked => {
@@ -535,6 +547,11 @@ fn handle_tray_command(cx: &mut App, main: WindowHandle<MainView>, command: Tray
             .ok();
         }
         TrayCommand::ToggleVisibility => {
+            // Tray-only mode closed main: Show opens it again.
+            if ui::ensure_main(cx).is_ok_and(|opened| opened != main) {
+                cx.activate(true);
+                return;
+            }
             let hide = !cx.global::<actions::UiState>().hidden;
             cx.update_global::<actions::UiState, _>(|state, _| state.hidden = hide);
             if let Some(tray) = cx.try_global::<tray::Tray>() {
