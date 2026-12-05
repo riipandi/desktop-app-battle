@@ -11,7 +11,7 @@ use cpui::{
 
 use crate::about;
 use crate::alerts::Alerts;
-use crate::charts::ChartsState;
+use crate::charts::{self, ChartsState};
 use crate::charts_ui;
 use crate::cli::Config;
 use crate::cmd::{self, Cmd, Command};
@@ -2466,14 +2466,14 @@ impl Bench {
                                                                 }
                                                             })
                                                             .collect();
-                                                        columns.insert(
-                                                            grid::TREND_COLUMN,
-                                                            TableColumn::new("Trend").w(64),
+                                                        columns.push(
+                                                            TableColumn::new("Trend")
+                                                                .w(grid::TREND_WIDTH),
                                                         );
                                                         self.charts.set_waker(ui.waker());
                                                         self.charts.ensure_metrics();
                                                         let metrics = self.charts.metrics.clone();
-                                                        let accent = theme.accent;
+                                                        let palette = charts::Palette::of(&theme);
                                                         // Back on Home: while the grid is rebuilt, a stand-in selection at the last row it
                                                         // showed puts that row at the bottom edge, which restores the scroll position;
                                                         // then the real selection returns (it is inside that view, so nothing moves).
@@ -2537,13 +2537,15 @@ impl Bench {
                                                                     .as_ref()
                                                                     .and_then(|m| m.spark(row.id));
                                                                 cells.cell(|ui| {
-                                                                    charts_ui::sparkline(
-                                                                        ui, spark, accent,
-                                                                    )
-                                                                });
                                                                 cells.text(grid::format_created(
                                                                     row.created_at(),
                                                                 ));
+                                                                    charts_ui::sparkline(
+                                                                        ui, spark, color,
+                                                                    )
+                                                                let color = palette.series
+                                                                    [row.id.rem_euclid(4) as usize];
+                                                                });
                                                             });
                                                         self.table_rect =
                                                             Some(table.response().rect());

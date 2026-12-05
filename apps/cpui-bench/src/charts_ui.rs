@@ -287,16 +287,25 @@ fn handle_input(ui: &Ui<'_>, charts: &mut ChartsState) {
     };
 }
 
-/// The sparkline cell of the data grid: 32 points as a polyline, scaled to its own range.
+/// The sparkline cell of the data grid (docs/design.md): a 1.5 px polyline of 32 points scaled to
+/// their own range, inset 4 px inside the 120 px column.
 pub fn sparkline(ui: &mut Ui<'_>, points: Option<&[f32]>, color: Color) {
-    ui.canvas(48, 20).paint(|p| {
+    const INSET: f32 = 4.0;
+    const WIDTH: f32 = 120.0 - 2.0 * INSET;
+    const HEIGHT: f32 = 28.0;
+    ui.canvas(WIDTH, HEIGHT).paint(|p| {
         let Some(points) = points else { return };
         let (min, max) = points
             .iter()
             .fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
         let range = (max - min).max(f32::EPSILON);
-        let step = 48.0 / (points.len().max(2) - 1) as f32;
-        let at = |n: usize, v: f32| (n as f32 * step, 18.0 - (v - min) / range * 16.0);
+        let step = WIDTH / (points.len().max(2) - 1) as f32;
+        let at = |n: usize, v: f32| {
+            (
+                n as f32 * step,
+                HEIGHT - INSET - (v - min) / range * (HEIGHT - 2.0 * INSET),
+            )
+        };
         for (n, pair) in points.windows(2).enumerate() {
             p.line(at(n, pair[0]), at(n + 1, pair[1]), 1.5, color);
         }

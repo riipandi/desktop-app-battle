@@ -15,29 +15,20 @@ use crate::data::Row;
 pub const TITLES: [&str; 5] = ["ID", "Name", "Category", "Price", "Created"];
 /// The database column behind each grid column, as the scenarios report it.
 pub const KEYS: [&str; 5] = ["id", "name", "category", "price", "created_at"];
-/// Declared widths in logical pixels (docs/design.md); the last column takes the rest.
-pub const WIDTHS: [f32; 4] = [80.0, 240.0, 120.0, 96.0];
+/// Declared widths in logical pixels (docs/design.md); Created takes the rest and Trend is `TREND_WIDTH`.
+pub const WIDTHS: [f32; 4] = [80.0, 190.0, 120.0, 96.0];
 /// The column the `table-resize` scenario drags, and its declared width.
 pub const NAME_COLUMN: usize = 1;
 pub const NAME_WIDTH: f32 = WIDTHS[NAME_COLUMN];
 /// The column the `table-sort` scenario sorts.
 pub const PRICE_COLUMN: usize = 3;
 
-/// Position of the sparkline column between Price and Created. It has no data of its own and is
-/// not sortable; the columns after it are one further right than in `TITLES`.
-pub const TREND_COLUMN: usize = 4;
-
-/// The index in `TITLES` and `KEYS` of the table column at position `column`.
-pub fn data_column(column: usize) -> usize {
-    if column >= TREND_COLUMN {
-        column.saturating_sub(1)
-    } else {
-        column
-    }
-}
+/// The sparkline column after Created (the table's sixth): no data of its own and not sortable,
+/// so the sortable columns keep the index they have in `TITLES`.
+pub const TREND_WIDTH: f32 = 120.0;
 
 pub fn column_key(column: usize) -> &'static str {
-    KEYS.get(data_column(column)).copied().unwrap_or("?")
+    KEYS.get(column).copied().unwrap_or("?")
 }
 
 /// `2024-01-01 02:11:59` as `Jan 1, 2024, 02:11` (en-US `MMM d, yyyy, HH:mm`). Text that does not
@@ -75,8 +66,7 @@ pub fn compare(a: &Row, b: &Row, column: usize) -> Ordering {
 /// The permutation that lists `rows` in `sort` order: `order[view_row]` is the data row.
 pub fn sorted_order(rows: &[Row], sort: Sort) -> Vec<u32> {
     let mut order: Vec<u32> = (0..rows.len() as u32).collect();
-    let column = data_column(sort.column);
-    order.sort_by(|&a, &b| sort.order(compare(&rows[a as usize], &rows[b as usize], column)));
+    order.sort_by(|&a, &b| sort.order(compare(&rows[a as usize], &rows[b as usize], sort.column)));
     order
 }
 
@@ -141,7 +131,6 @@ mod tests {
         assert_eq!(sorted_order(&rows, Sort::ascending(2)), [1, 2, 0]);
         assert_eq!(sorted_order(&rows, Sort::ascending(3)), [2, 0, 1]);
         assert_eq!(sorted_order(&rows, Sort::descending(3)), [1, 0, 2]);
-        // Column 4 is the sparkline; Created is column 5 of the table.
-        assert_eq!(sorted_order(&rows, Sort::ascending(5)), [1, 2, 0]);
+        assert_eq!(sorted_order(&rows, Sort::ascending(4)), [1, 2, 0]);
     }
 }
