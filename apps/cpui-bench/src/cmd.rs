@@ -20,6 +20,8 @@ pub enum Cmd {
     /// "Install and Relaunch" after a verified update was found.
     InstallUpdate,
     Quit,
+    /// The app menu's Quit (Cmd+Q): tray-only mode closes the windows and keeps running.
+    QuitApp,
     /// A left click on the tray icon itself.
     IconClicked,
     Settings,
@@ -75,6 +77,7 @@ impl Cmd {
             "child" => Cmd::OpenChild,
             "update" => Cmd::CheckUpdate,
             "quit" => Cmd::Quit,
+            "app_quit" => Cmd::QuitApp,
             "settings" => Cmd::Settings,
             "load" => Cmd::LoadDb,
             "fetch" => Cmd::FetchHttp,

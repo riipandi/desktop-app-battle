@@ -222,17 +222,21 @@ fn insert_adds_ten_thousand_rows_and_updates_the_count() {
 }
 
 #[test]
-fn closing_main_quits_unless_the_tray_hid_it() {
+fn closing_main_quits_unless_the_tray_hid_it_or_tray_only() {
     let child = child_window(1);
     assert!(
-        should_quit(&[child], false),
+        should_quit(&[child], false, false),
         "children go with the main window"
     );
     assert!(
-        !should_quit(&[child], true),
+        !should_quit(&[child], true, false),
         "hidden from the tray: keep running"
     );
-    assert!(!should_quit(&[Window::MAIN, child], false));
+    assert!(
+        !should_quit(&[], false, true),
+        "tray-only mode: only the tray's Quit exits"
+    );
+    assert!(!should_quit(&[Window::MAIN, child], false, false));
     let mut app = bench(None);
     let waker = Waker::new(|| {});
     assert!(
@@ -243,6 +247,49 @@ fn closing_main_quits_unless_the_tray_hid_it() {
         !app.update_core(&[Window::MAIN, child_window(1)], &waker, false)
             .quit
     );
+}
+
+#[test]
+fn tray_only_keeps_running_when_the_windows_close() {
+    let waker = Waker::new(|| {});
+    let (child1, child2) = (child_window(1), child_window(2));
+    let config = Config {
+        tray: false,
+        tray_only: true,
+        placeholder: true,
+        ..Config::default()
+    };
+    let mut app = Bench::new(config, default_keymap());
+    // The user closed main: the children close with it, the app and tray stay.
+    let closed = app.update_core(&[child1, child2], &waker, false);
+    assert!(!closed.quit);
+    assert_eq!(closed.close, vec![child1, child2]);
+    assert!(app.hidden_by_tray, "the tray item reads Show");
+    // The next update (windows gone) neither quits nor closes anything again.
+    let idle = app.update_core(&[], &waker, false);
+    assert!(!idle.quit && idle.close.is_empty());
+    // Tray Show opens main again and the label state follows.
+    app.cmd_tx.send(Cmd::Show).unwrap();
+    let shown = app.update_core(&[], &waker, false);
+    assert!(shown.open.iter().any(|(window, _)| *window == Window::MAIN));
+    assert!(!shown.quit && !app.hidden_by_tray);
+    // Quit from the app menu closes the windows but keeps the process.
+    app.cmd_tx.send(Cmd::QuitApp).unwrap();
+    let quit = app.update_core(&[Window::MAIN, child1], &waker, false);
+    assert!(!quit.quit);
+    assert_eq!(quit.close, vec![Window::MAIN, child1]);
+    assert!(app.hidden_by_tray);
+    // The tray's Quit exits.
+    app.cmd_tx.send(Cmd::Quit).unwrap();
+    assert!(app.update_core(&[], &waker, false).quit);
+}
+
+#[test]
+fn app_menu_quit_exits_in_regular_mode() {
+    let mut app = bench(None);
+    let waker = Waker::new(|| {});
+    app.cmd_tx.send(Cmd::QuitApp).unwrap();
+    assert!(app.update_core(&[Window::MAIN], &waker, false).quit);
 }
 
 #[test]

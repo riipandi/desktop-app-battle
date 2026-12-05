@@ -603,6 +603,8 @@ pub struct Bench {
     child_requested: [Option<Instant>; MAX_CHILDREN as usize],
     pub scenario: Option<Run>,
     pub want_quit: bool,
+    /// The app menu's Quit in tray-only mode: close every window, keep the process.
+    close_all: bool,
     heartbeat: Instant,
 }
 
@@ -778,6 +780,7 @@ impl Bench {
             child_requested: Default::default(),
             scenario: None,
             want_quit: false,
+            close_all: false,
             heartbeat: Instant::now(),
         }
     }
@@ -875,6 +878,24 @@ impl Bench {
         if reopened && !main_open {
             self.show_main(main_open, &mut outcome);
         }
+        // `windows` is the list from before this update: count what the commands just opened or
+        // closed, or "Show" from the tray would quit the app (it sees no main window, not hidden).
+        let main_after = (main_open && !outcome.close.contains(&Window::MAIN))
+            || outcome
+                .open
+                .iter()
+                .any(|(window, _)| *window == Window::MAIN);
+        // Tray-only mode: the main window closed by the user (button, Cmd+W) or Quit from the
+        // app menu closes the other windows too, and the app stays in the tray as if hidden.
+        if self.dock_hidden && (self.close_all || (!main_after && !self.hidden_by_tray)) {
+            for window in windows {
+                if !outcome.close.contains(window) {
+                    outcome.close.push(*window);
+                }
+            }
+            self.hidden_by_tray = true;
+        }
+        self.close_all = false;
         if self.cfg.tray && self.dock_hidden != self.applied_dock_hidden {
             self.apply_dock_policy();
         }
@@ -919,15 +940,8 @@ impl Bench {
                 recent: self.recent.iter().map(|(label, _)| label.clone()).collect(),
             });
         }
-        // `windows` is the list from before this update: count what the commands just opened or
-        // closed, or "Show" from the tray would quit the app (it sees no main window, not hidden).
-        let main_after = (main_open && !outcome.close.contains(&Window::MAIN))
-            || outcome
-                .open
-                .iter()
-                .any(|(window, _)| *window == Window::MAIN);
         let after: &[Window] = if main_after { &[Window::MAIN] } else { &[] };
-        if should_quit(after, self.hidden_by_tray) || self.want_quit {
+        if should_quit(after, self.hidden_by_tray, self.dock_hidden) || self.want_quit {
             outcome.quit = true;
         }
         outcome
@@ -1363,6 +1377,8 @@ impl Bench {
             }
             Cmd::InstallUpdate => self.start_update_install(),
             Cmd::Quit => host.quit(),
+            Cmd::QuitApp if self.dock_hidden => self.close_all = true,
+            Cmd::QuitApp => host.quit(),
             Cmd::Settings => self.navigate(Route::Settings),
             Cmd::LoadDb => {
                 self.start_query(None);
@@ -3341,10 +3357,11 @@ impl Bench {
     }
 }
 
-/// The app quits when the main window is gone, unless the tray hid it: children close with
-/// their parent because quitting closes every window.
-pub fn should_quit(windows: &[Window], hidden_by_tray: bool) -> bool {
-    !windows.contains(&Window::MAIN) && !hidden_by_tray
+/// The app quits when the main window is gone, unless the tray hid it or the app runs in
+/// tray-only mode (`dock_hidden`: only the tray's Quit exits). Children close with their
+/// parent because quitting closes every window.
+pub fn should_quit(windows: &[Window], hidden_by_tray: bool, dock_hidden: bool) -> bool {
+    !windows.contains(&Window::MAIN) && !hidden_by_tray && !dock_hidden
 }
 
 impl App for Bench {

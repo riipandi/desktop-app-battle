@@ -95,7 +95,13 @@ mod mac {
                     &PredefinedMenuItem::hide_others(None),
                     &PredefinedMenuItem::show_all(None),
                     &separator(),
-                    &PredefinedMenuItem::quit(Some(&format!("Quit {name}"))),
+                    // Not the predefined item: it calls `terminate:`, which cannot be intercepted.
+                    &MenuItem::with_id(
+                        MenuId::new("app_quit"),
+                        format!("Quit {name}"),
+                        true,
+                        "cmd+q".parse::<Accelerator>().ok(),
+                    ),
                 ],
             )?;
 
