@@ -614,37 +614,6 @@ mod mac {
             let _: () = msg_send![effect, release];
             let _ = null;
             true
-    /// Top-left position (screen points, y down) for child window `n` (1-based) of size `w` x `h`:
-    /// 24 pt right and down of the previous one, starting inside the main window and kept on its
-    /// screen. `None` off the main thread or when the main window is not open.
-    pub fn cascade(main: &str, n: u32, w: f64, h: f64) -> Option<(f64, f64)> {
-        // SAFETY: documented AppKit calls; every object is null-checked, and the thread is checked.
-        unsafe {
-            let on_main: Bool = msg_send![class!(NSThread), isMainThread];
-            if !on_main.as_bool() {
-                return None;
-            }
-            let window = window_titled(main)?;
-            let screen: *mut AnyObject = msg_send![window, screen];
-            if screen.is_null() {
-                return None;
-            }
-            let frame: Rect = msg_send![window, frame];
-            let visible: Rect = msg_send![screen, visibleFrame];
-            let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
-            let primary: *mut AnyObject = msg_send![screens, objectAtIndex: 0usize];
-            let primary_frame: Rect = msg_send![primary, frame];
-            let step = 24.0 * f64::from(n.saturating_sub(1));
-            let x = (frame.origin.x + 48.0 + step)
-                .min(visible.origin.x + visible.size.w - w)
-                .max(visible.origin.x);
-            let top = (frame.origin.y + frame.size.h - 88.0 - step)
-                .min(visible.origin.y + visible.size.h)
-                .max(visible.origin.y + h);
-            Some((x, primary_frame.size.h - top))
-        }
-    }
-
         }
     }
 }
@@ -752,6 +721,17 @@ pub fn send_click(title: &str, x: f64, y: f64) -> bool {
     }
 }
 
+/// Right-clicks at `(x, y)` (as `send_click`), which opens a context menu there.
+pub fn send_right_click(title: &str, x: f64, y: f64) -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::send_right_click(title, x, y);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (title, x, y);
+        false
+    }
+}
+
 /// Brings the app to the front (macOS).
 pub fn activate() {
     #[cfg(target_os = "macos")]
@@ -796,6 +776,17 @@ pub fn content_view(title: &str) -> Option<usize> {
     }
 }
 
+/// Where child window `n` opens: cascaded from the main window, `None` for the system default.
+pub fn cascade(main: &str, n: u32, w: f64, h: f64) -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    return mac::cascade(main, n, w, h);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (main, n, w, h);
+        None
+    }
+}
+
 /// The `CGWindowID` (`NSWindow.windowNumber`) of the window with this title, for screen capture.
 pub fn window_number(title: &str) -> Option<i64> {
     #[cfg(target_os = "macos")]
@@ -825,14 +816,3 @@ pub fn open_url(url: &str) {
     };
     let _ = std::process::Command::new(program).arg(url).spawn();
 }
-/// Where child window `n` opens: cascaded from the main window, `None` for the system default.
-pub fn cascade(main: &str, n: u32, w: f64, h: f64) -> Option<(f64, f64)> {
-    #[cfg(target_os = "macos")]
-    return mac::cascade(main, n, w, h);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (main, n, w, h);
-        None
-    }
-}
-
