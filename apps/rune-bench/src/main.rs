@@ -28,6 +28,7 @@ mod motion;
 mod platform;
 mod router;
 mod secure;
+mod settings;
 mod sidebar;
 mod term_input;
 mod terminal;
@@ -145,6 +146,7 @@ fn parse_cli() -> Result<Cli, String> {
             "--dev-open-windows" => cli.dev_open_windows = true,
             "--native-titlebar" => cli.config.native_titlebar = true,
             "--tray-only" => cli.config.tray_only = true,
+            "--keep-running" => cli.config.keep_running = true,
             "--scenario" if value.as_deref() == Some("update-install") => cli.update_install = true,
             "--scenario" => {
                 let name = need(value)?;
@@ -200,6 +202,7 @@ fn report_first_frame(ms: f64) -> bool {
 pub fn show_window(handle: &rune::AppHandle<State>) {
     handle.open();
     handle.update(|s, _| {
+        s.main_shown = true;
         if s.hide_dock {
             platform::activate();
         }
@@ -290,6 +293,11 @@ fn main() -> ExitCode {
     {
         log::info!("database: {}", db.display());
         config.db = Some(db);
+    }
+    if !config.keep_running
+        && let Some(file) = settings::path()
+    {
+        config.keep_running = settings::read_keep_running(&file);
     }
     let config = Arc::new(config);
     let (exit_after, scenario) = (cli.exit_after_first_frame, cli.scenario);
@@ -394,6 +402,7 @@ fn main() -> ExitCode {
     let presented_handle = handle.clone();
     let ready_handle = handle.clone();
     let tray_only = config.tray_only;
+    let keep_running = config.keep_running;
     // Only the real app notifies: scenarios and screenshot states post nothing and ask nothing.
     let notify = scenario.is_none() && !exit_after && cli.state.is_none();
     let (startup_a, startup_b) = (startup.clone(), startup);
@@ -418,6 +427,7 @@ fn main() -> ExitCode {
         .keep_running()
         .on_quit(|_, _| log::info!("quit: {:?}", rune::quit_reason()))
         .on_close(app::on_main_close)
+        .on_reopen(app::on_reopen)
         .on_quit_request_with_reason(app::on_quit_request)
         .on_placement(app::on_main_placement)
         .on_ime(terminal_ui::terminal_ime)
@@ -477,7 +487,7 @@ fn main() -> ExitCode {
             {
                 log::error!("cannot watch {}: {e}", path.display());
             }
-            tray::create(handle, tray_only);
+            tray::create(handle, tray_only, keep_running);
         })
         .run();
     ExitCode::SUCCESS

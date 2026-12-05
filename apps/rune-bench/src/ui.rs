@@ -1042,7 +1042,23 @@ fn settings_system_rows(
         )))
         .child(notifications)
         .child(launch_at_login(s, t, accent, z))
+        .child(keep_running(s, t, accent, z))
         .child(api_token(s, t, accent, z))
+}
+
+/// "Keep Running When Closed": a switch, same as the tray menu's checkbox.
+fn keep_running(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
+    let kit = theme::kit(t, accent);
+    let switch = rune_kit::Switch::new(s.keep_running)
+        .label("Keep Running When Closed")
+        .hide_label()
+        .on_toggle(|s: &mut State| s.set_keep_running(!s.keep_running));
+    row()
+        .key("keep-running")
+        .gap(t.space_md)
+        .items_center()
+        .child(label(t, z, "Keep Running When Closed"))
+        .child(switch.build(&kit))
 }
 
 /// "API token": a dummy token kept in the Keychain, read back, shown masked.

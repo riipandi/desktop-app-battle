@@ -208,7 +208,7 @@ fn apply(effect: Effect, progress: f32) {
 }
 
 /// The tray menu (design.md "Tray menu"): one Show/Hide item whose label follows the window.
-fn menu(hide_dock: bool, shown: bool) -> Vec<TrayItem> {
+fn menu(hide_dock: bool, keep_running: bool, shown: bool) -> Vec<TrayItem> {
     let toggle = if shown {
         "Hide Battle Rune"
     } else {
@@ -222,39 +222,46 @@ fn menu(hide_dock: bool, shown: bool) -> Vec<TrayItem> {
     if cfg!(target_os = "macos") {
         items.push(TrayItem::check("hide_dock", "Hide from Dock", hide_dock));
     }
+    items.push(TrayItem::check(
+        "keep_running",
+        "Keep Running When Closed",
+        keep_running,
+    ));
     items.push(TrayItem::Separator);
     items.push(TrayItem::action("quit", "Quit Battle Rune"));
     items
 }
 
 thread_local! {
-    /// What the tray menu was last drawn with: (Hide from Dock, window shown).
-    static DRAWN: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, true)) };
+    /// What the tray menu was last drawn with: (Hide from Dock, Keep Running, window shown).
+    static DRAWN: std::cell::Cell<(bool, bool, bool)> = const { std::cell::Cell::new((false, false, true)) };
 }
 
 /// Re-draws the tray menu when the checkmark or the Show/Hide label changed. UI thread only.
-pub fn set_menu_state(hide_dock: bool, shown: bool) {
-    if DRAWN.with(|d| d.replace((hide_dock, shown))) == (hide_dock, shown) {
+pub fn set_menu_state(hide_dock: bool, keep_running: bool, shown: bool) {
+    if DRAWN.with(|d| d.replace((hide_dock, keep_running, shown)))
+        == (hide_dock, keep_running, shown)
+    {
         return;
     }
     TRAY.with(|t| {
         if let Some(tray) = t.borrow().as_ref() {
-            tray.set_menu(menu(hide_dock, shown));
+            tray.set_menu(menu(hide_dock, keep_running, shown));
         }
     });
 }
 
 /// Creates the tray (UI thread, after the first frame). A failure is logged and the app runs on
 /// without a tray.
-pub fn create(handle: AppHandle<State>, hide_dock: bool) {
+pub fn create(handle: AppHandle<State>, hide_dock: bool, keep_running: bool) {
     let icon = match icon(false) {
         Ok(icon) => icon,
         Err(e) => return log::error!("tray icon: {e}"),
     };
-    DRAWN.with(|d| d.set((hide_dock, true)));
+    DRAWN.with(|d| d.set((hide_dock, keep_running, true)));
     let spec = TraySpec::new("dev.battle.rune", "Battle Rune", icon)
         .tooltip("Battle Rune")
-        .menu(menu(hide_dock, true));
+        .menu(menu(hide_dock, keep_running, true));
     let result = Tray::new(spec, move |event| match event {
         TrayEvent::Activate { .. } => {
             crate::show_window(&handle);
@@ -277,6 +284,7 @@ pub fn create(handle: AppHandle<State>, hide_dock: bool) {
             }),
             "update" => handle.update(|s, _| s.start_update_check()),
             "hide_dock" => handle.update(|s, _| s.set_hide_dock(!s.hide_dock)),
+            "keep_running" => handle.update(|s, _| s.set_keep_running(!s.keep_running)),
             "quit" => handle.quit(),
             _ => {}
         },

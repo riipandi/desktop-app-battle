@@ -593,26 +593,64 @@ fn tray_only_flag_starts_hidden_from_dock() {
 }
 
 #[test]
-fn closing_main_quits_only_in_regular_mode() {
-    assert!(app::quits_when_main_closes(false, false));
-    assert!(!app::quits_when_main_closes(true, false), "tray-only stays");
+fn close_and_quit_follow_the_table() {
+    // (hide_dock, keep_running) -> (close main quits, Cmd+Q quits)
+    let quits = |hide, keep| app::quits_when_main_closes(hide, keep, false);
+    assert!(quits(false, false), "regular, off: close quits");
+    assert!(!quits(false, true), "regular, on: close keeps the app");
+    assert!(!quits(true, false), "tray-only: close keeps the app");
+    assert!(!quits(true, true), "tray-only, whatever the checkbox says");
     assert!(
-        !app::quits_when_main_closes(false, true),
+        !app::quits_when_main_closes(false, false, true),
         "already quitting"
     );
-    let mut s = State::new(Arc::default(), None);
-    s.hide_dock = true;
     let reason = rune::QuitReason::User;
     let mut tx = Tx::default();
+    let mut s = State::new(Arc::default(), None);
+    for (hide, keep, response) in [
+        (false, false, rune::QuitResponse::Quit),
+        (false, true, rune::QuitResponse::Quit),
+        (true, false, rune::QuitResponse::Defer),
+        (true, true, rune::QuitResponse::Defer),
+    ] {
+        s.hide_dock = hide;
+        s.keep_running = keep;
+        assert_eq!(app::on_quit_request(&mut s, reason, &mut tx), response);
+    }
+    s.hide_dock = true;
     assert_eq!(
-        app::on_quit_request(&mut s, reason, &mut tx),
-        rune::QuitResponse::Defer
+        app::on_quit_request(&mut s, rune::QuitReason::SessionEnd, &mut tx),
+        rune::QuitResponse::Quit,
+        "a logout still quits"
     );
-    s.hide_dock = false;
-    assert_eq!(
-        app::on_quit_request(&mut s, reason, &mut tx),
-        rune::QuitResponse::Quit
-    );
+}
+
+#[test]
+fn keep_running_flag_starts_on_and_settings_json_round_trips() {
+    let cfg = Config {
+        keep_running: true,
+        ..Config::default()
+    };
+    assert!(State::new(Arc::new(cfg), None).keep_running);
+    assert!(!State::new(Arc::default(), None).keep_running);
+
+    let dir = std::env::temp_dir().join(format!("rune-bench-settings-{}", std::process::id()));
+    let file = dir.join("settings.json");
+    assert!(!crate::settings::read_keep_running(&file), "missing is off");
+    crate::settings::write_keep_running(&file, true).unwrap();
+    assert!(crate::settings::read_keep_running(&file));
+    // Other keys stay.
+    std::fs::write(&file, r#"{"theme": "dark", "keep_running": false}"#).unwrap();
+    crate::settings::write_keep_running(&file, true).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved["theme"], "dark");
+    assert_eq!(saved["keep_running"], true);
+    std::fs::write(&file, "{ not json").unwrap();
+    assert!(!crate::settings::read_keep_running(&file), "broken is off");
+    crate::settings::write_keep_running(&file, false).unwrap();
+    assert!(!crate::settings::read_keep_running(&file));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

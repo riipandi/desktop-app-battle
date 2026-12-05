@@ -45,6 +45,8 @@ pub struct Config {
     pub native_titlebar: bool,
     /// `--tray-only`: start as an accessory app (no Dock icon, not in Cmd+Tab).
     pub tray_only: bool,
+    /// Keep Running When Closed: `--keep-running`, or saved in `settings.json`.
+    pub keep_running: bool,
     /// `--route=<path>`: the route the main window starts on.
     pub route: Route,
     /// `--sidebar=collapsed`: start with the sidebar collapsed.
@@ -65,6 +67,7 @@ impl Default for Config {
             duration_s: 10.0,
             native_titlebar: false,
             tray_only: false,
+            keep_running: false,
             route: Route::Home,
             sidebar_collapsed: false,
         }
@@ -189,6 +192,8 @@ pub struct State {
     pub tray_forced: bool,
     /// "Hide from Dock": the app runs with the accessory activation policy (macOS).
     pub hide_dock: bool,
+    /// "Keep Running When Closed": closing the main window of a regular app keeps the app.
+    pub keep_running: bool,
     /// Whether the main window is shown, for the tray's Show/Hide label.
     pub main_shown: bool,
     /// The open About window (one at a time) and its decoded icon.
@@ -273,6 +278,7 @@ impl State {
 
     fn blank(cfg: Arc<Config>, handle: Option<AppHandle<State>>) -> State {
         let hide_dock = cfg.tray_only;
+        let keep_running = cfg.keep_running;
         let cfg_collapsed = cfg.sidebar_collapsed;
         let router = Router::new(cfg.route);
         State {
@@ -321,6 +327,7 @@ impl State {
             progress: 0.0,
             tray_forced: false,
             hide_dock,
+            keep_running,
             main_shown: true,
             about: None,
             about_icon: None,
@@ -1158,6 +1165,7 @@ impl State {
             "show_web" => self.open_web(tx),
             "toggle_sidebar" => self.toggle_sidebar(tx),
             "hide_dock" => self.set_hide_dock(!self.hide_dock),
+            "keep_running" => self.set_keep_running(!self.keep_running),
             "zoom_in" => self.zoom = (self.zoom * 1.1).min(2.0),
             "zoom_out" => self.zoom = (self.zoom / 1.1).max(0.6),
             "zoom_reset" => self.zoom = 1.0,
@@ -1192,6 +1200,17 @@ impl State {
         }
     }
 
+    /// Keep Running When Closed (tray menu and Settings): kept in `settings.json`.
+    pub fn set_keep_running(&mut self, on: bool) {
+        self.keep_running = on;
+        log::info!("keep running when closed {}", if on { "on" } else { "off" });
+        if let Some(file) = crate::settings::path()
+            && let Err(e) = crate::settings::write_keep_running(&file, on)
+        {
+            log::error!("settings {}: {e}", file.display());
+        }
+    }
+
     pub fn open_settings(&mut self, tx: &mut Tx) {
         if self.settings_open {
             return;
@@ -1200,7 +1219,7 @@ impl State {
         self.read_notification_permission();
         self.read_login_status();
         self.read_secret();
-        let spec = SharedWindowSpec::new("settings", "Settings", (420.0, 260.0), settings_view)
+        let spec = SharedWindowSpec::new("settings", "Settings", (420.0, 440.0), settings_view)
             .min_size((300.0, 180.0))
             .chrome(rune::Chrome {
                 full_size_content: false,
@@ -1583,25 +1602,30 @@ pub fn on_main_placement(
     false
 }
 
-/// Regular app: the main window closing ends the app. Tray-only app: the windows close and the
-/// process and tray stay, until "Quit" in the tray menu.
-pub fn quits_when_main_closes(hide_dock: bool, already_quitting: bool) -> bool {
-    !hide_dock && !already_quitting
+/// Regular app, keep running off: the main window closing ends the app. Regular with keep running
+/// on, and tray-only: the windows close and the process stays (and the tray), until Quit (the
+/// tray's, or the app menu's in the regular app).
+pub fn quits_when_main_closes(hide_dock: bool, keep_running: bool, already_quitting: bool) -> bool {
+    !hide_dock && !keep_running && !already_quitting
 }
 
 /// The app is `keep_running` so the tray-only app survives its last window; a regular app quits
 /// here instead (`Tx::quit`, since Rune's default quit on the last window is off).
 pub fn on_main_close(s: &mut State, tx: &mut Tx) {
-    log::info!("window closed: main (tray-only {})", s.hide_dock);
+    log::info!(
+        "window closed: main (tray-only {}, keep running {})",
+        s.hide_dock,
+        s.keep_running
+    );
     s.close_all();
     s.main_shown = false;
-    if quits_when_main_closes(s.hide_dock, rune::quitting()) {
+    if quits_when_main_closes(s.hide_dock, s.keep_running, rune::quitting()) {
         tx.quit();
     }
 }
 
 /// Cmd+Q and the app-menu Quit: a tray-only app closes its windows and defers the quit (a
-/// logout or shutdown still quits); a regular app quits.
+/// logout or shutdown still quits); a regular app quits, whatever Keep Running says.
 pub fn on_quit_request(
     s: &mut State,
     reason: rune::QuitReason,
@@ -1625,10 +1649,20 @@ pub fn on_quit_request(
     rune::QuitResponse::Defer
 }
 
+/// A click on the Dock icon (macOS): with no window on screen the default brings the hidden main
+/// window back, so only the Show/Hide label needs to know.
+pub fn on_reopen(s: &mut State, has_visible_windows: bool, _tx: &mut Tx) -> bool {
+    log::info!("reopen: visible windows {has_visible_windows}");
+    if !has_visible_windows {
+        s.main_shown = true;
+    }
+    false
+}
+
 /// Called every frame of the main window.
 pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     s.sync_menu();
-    crate::tray::set_menu_state(s.hide_dock, s.main_shown);
+    crate::tray::set_menu_state(s.hide_dock, s.keep_running, s.main_shown);
     crate::tray::tick(s.writing || s.fetching || s.tray_forced, s.progress, tx);
     if let Some(y) = s.home_restore.take()
         && s.route() == Route::Home
