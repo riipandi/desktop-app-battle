@@ -1,4 +1,4 @@
-//! Global hotkey Ctrl+Opt+Cmd+B (works while the app is in the background) through the
+//! Global hotkey Ctrl+Opt+Cmd+; (semicolon) (works while the app is in the background) through the
 //! `global-hotkey` crate; cpui has no global shortcut API (roadmap item).
 
 use std::sync::mpsc::Sender;
@@ -19,7 +19,7 @@ impl Hotkey {
         let manager = GlobalHotKeyManager::new().map_err(|error| error.to_string())?;
         let hotkey = HotKey::new(
             Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META),
-            Code::KeyB,
+            Code::Semicolon,
         );
         let id = hotkey.id();
         manager
@@ -31,6 +31,7 @@ impl Hotkey {
                 waker.wake();
             }
         }));
+        log::info!("global hotkey registered: Ctrl+Opt+Cmd+;");
         Ok(Hotkey { _manager: manager })
     }
 }
