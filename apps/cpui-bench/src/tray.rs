@@ -7,7 +7,7 @@ use cpui::Waker;
 
 use crate::cmd::Cmd;
 use crate::tray_anim::{Image, Look};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 pub struct Tray {
@@ -101,13 +101,15 @@ impl Tray {
         );
         let update = MenuItem::with_id(MenuId::new("update"), "Check for Updates…", true, None);
         let quit = MenuItem::with_id(MenuId::new("quit"), format!("Quit {name}"), true, None);
+        let options = Submenu::with_items("Options", true, &[&hide_dock, &keep_running])
+            .map_err(|error| error.to_string())?;
         let menu = Menu::new();
         menu.append_items(&[
             &toggle,
             &open_child,
             &update,
-            &hide_dock,
-            &keep_running,
+            &PredefinedMenuItem::separator(),
+            &options,
             &PredefinedMenuItem::separator(),
             &quit,
         ])
