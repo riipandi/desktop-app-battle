@@ -268,6 +268,65 @@ mod mac {
         }
     }
 
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventCreateMouseEvent(
+            source: *const std::ffi::c_void,
+            kind: u32,
+            at: Point,
+            button: u32,
+        ) -> *mut std::ffi::c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(object: *const std::ffi::c_void);
+    }
+
+    /// A right click at `(x, y)` (as `send_click`) after moving the pointer there: cpui opens a
+    /// context menu where the last pointer motion was. `NSEvent.mouseEventWithType:` cannot set the
+    /// button number (winit reads it, so the click would arrive as a left click), so the events
+    /// come from a `CGEvent`. An event without a window carries screen coordinates, which are
+    /// aimed so that the view sees `(x, y)`.
+    pub fn send_right_click(title: &str, x: f64, y: f64) -> bool {
+        // CGEventType: mouse moved 5, right down 3, right up 4; CGMouseButton: left 0, right 1.
+        // SAFETY: documented AppKit and CoreGraphics calls on the main thread; every object is
+        // null-checked and the CGEvents are released.
+        unsafe {
+            let Some(window) = window_titled(title) else {
+                return false;
+            };
+            let view: *mut AnyObject = msg_send![window, contentView];
+            if view.is_null() {
+                return false;
+            }
+            let bounds: Rect = msg_send![view, bounds];
+            let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+            let primary: *mut AnyObject = msg_send![screens, objectAtIndex: 0usize];
+            let screen: Rect = msg_send![primary, frame];
+            let at = Point {
+                x,
+                y: screen.size.h - (bounds.size.h - y),
+            };
+            for (kind, button) in [(5u32, 0u32), (3, 1), (4, 1)] {
+                let cg = CGEventCreateMouseEvent(std::ptr::null(), kind, at, button);
+                if cg.is_null() {
+                    return false;
+                }
+                let event: *mut AnyObject = msg_send![class!(NSEvent), eventWithCGEvent: cg];
+                CFRelease(cg);
+                if event.is_null() {
+                    return false;
+                }
+                match kind {
+                    5 => msg_send![view, mouseMoved: event],
+                    3 => msg_send![view, rightMouseDown: event],
+                    _ => msg_send![view, rightMouseUp: event],
+                }
+            }
+            true
+        }
+    }
+
     extern "C-unwind" fn edit_cut(view: *mut AnyObject, _: Sel, _: *mut AnyObject) {
         send_command_key(view, c"x", 7);
     }
@@ -462,6 +521,37 @@ mod mac {
         unsafe {
             let style: isize = msg_send![class!(NSScroller), preferredScrollerStyle];
             style == 0
+        }
+    }
+
+    /// Top-left position (screen points, y down) for child window `n` (1-based) of size `w` x `h`:
+    /// 24 pt right and down of the previous one, starting inside the main window and kept on its
+    /// screen. `None` off the main thread or when the main window is not open.
+    pub fn cascade(main: &str, n: u32, w: f64, h: f64) -> Option<(f64, f64)> {
+        // SAFETY: documented AppKit calls; every object is null-checked, and the thread is checked.
+        unsafe {
+            let on_main: Bool = msg_send![class!(NSThread), isMainThread];
+            if !on_main.as_bool() {
+                return None;
+            }
+            let window = window_titled(main)?;
+            let screen: *mut AnyObject = msg_send![window, screen];
+            if screen.is_null() {
+                return None;
+            }
+            let frame: Rect = msg_send![window, frame];
+            let visible: Rect = msg_send![screen, visibleFrame];
+            let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+            let primary: *mut AnyObject = msg_send![screens, objectAtIndex: 0usize];
+            let primary_frame: Rect = msg_send![primary, frame];
+            let step = 24.0 * f64::from(n.saturating_sub(1));
+            let x = (frame.origin.x + 48.0 + step)
+                .min(visible.origin.x + visible.size.w - w)
+                .max(visible.origin.x);
+            let top = (frame.origin.y + frame.size.h - 88.0 - step)
+                .min(visible.origin.y + visible.size.h)
+                .max(visible.origin.y + h);
+            Some((x, primary_frame.size.h - top))
         }
     }
 

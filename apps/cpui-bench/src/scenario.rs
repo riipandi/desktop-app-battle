@@ -13,7 +13,7 @@ use cpui::{Sort, Ui};
 use serde_json::{Map, Value, json};
 
 use crate::app::{Bench, MAX_CHILDREN, child_options, child_window};
-use crate::app::{InputEffect, InputProbe, MAIN_TITLE};
+use crate::app::{InputEffect, InputProbe, MAIN_TITLE, ROW_HEIGHT};
 use crate::cli::{Scenario, State};
 use crate::cmd::Cmd;
 use crate::editor_ui::{self, Probe, Tab};
@@ -329,8 +329,13 @@ impl Bench {
                     }
                 }
                 Some(State::Context) => {
-                    self.selected = Some(2);
-                    goto(self, 3);
+                    // A right click on row 3 (index 2), as a person would open the menu.
+                    if let Some(rect) = self.table_rect {
+                        self.selected = Some(2);
+                        let y = f64::from(rect.y) + 28.0 + 14.0 + 2.0 * f64::from(ROW_HEIGHT);
+                        crate::platform::send_right_click(MAIN_TITLE, f64::from(rect.x) + 300.0, y);
+                        goto(self, 3);
+                    }
                 }
                 _ => goto(self, 3),
             },
