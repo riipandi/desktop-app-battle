@@ -15,6 +15,7 @@ pub struct Tray {
     toggle: MenuItem,
     open_child: MenuItem,
     hide_dock: CheckMenuItem,
+    keep_running: CheckMenuItem,
     /// The eight animation frames, decoded on first use.
     frames: std::cell::OnceCell<Vec<Icon>>,
 }
@@ -91,6 +92,13 @@ impl Tray {
             false,
             None,
         );
+        let keep_running = CheckMenuItem::with_id(
+            MenuId::new("keep_running"),
+            "Keep Running When Closed",
+            true,
+            false,
+            None,
+        );
         let update = MenuItem::with_id(MenuId::new("update"), "Check for Updates…", true, None);
         let quit = MenuItem::with_id(MenuId::new("quit"), format!("Quit {name}"), true, None);
         let menu = Menu::new();
@@ -99,6 +107,7 @@ impl Tray {
             &open_child,
             &update,
             &hide_dock,
+            &keep_running,
             &PredefinedMenuItem::separator(),
             &quit,
         ])
@@ -127,6 +136,7 @@ impl Tray {
             toggle,
             open_child,
             hide_dock,
+            keep_running,
             frames: std::cell::OnceCell::new(),
         })
     }
@@ -150,6 +160,13 @@ impl Tray {
     pub fn set_dock_hidden(&self, hidden: bool) {
         if self.hide_dock.is_checked() != hidden {
             self.hide_dock.set_checked(hidden);
+        }
+    }
+
+    /// The "Keep Running When Closed" checkmark follows the app state.
+    pub fn set_keep_running(&self, on: bool) {
+        if self.keep_running.is_checked() != on {
+            self.keep_running.set_checked(on);
         }
     }
 

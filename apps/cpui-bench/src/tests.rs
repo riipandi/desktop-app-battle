@@ -285,6 +285,63 @@ fn tray_only_keeps_running_when_the_windows_close() {
 }
 
 #[test]
+fn keep_running_in_regular_mode_closes_windows_but_cmd_q_quits() {
+    let waker = Waker::new(|| {});
+    let (child1, child2) = (child_window(1), child_window(2));
+    let config = Config {
+        tray: false,
+        keep_running: true,
+        placeholder: true,
+        ..Config::default()
+    };
+    let mut app = Bench::new(config, default_keymap());
+    assert!(!app.dock_hidden && app.keep_running);
+    // Close main: the children close, the process stays.
+    let closed = app.update_core(&[child1, child2], &waker, false);
+    assert!(!closed.quit);
+    assert_eq!(closed.close, vec![child1, child2]);
+    assert!(app.hidden_by_tray, "the tray item reads Show");
+    // A Dock click (reopen) opens main again with no window open.
+    let reopened = app.update_core(&[], &waker, true);
+    assert!(
+        reopened
+            .open
+            .iter()
+            .any(|(window, _)| *window == Window::MAIN)
+    );
+    assert!(!reopened.quit && !app.hidden_by_tray);
+    // Quit from the app menu exits, and so does the tray's Quit.
+    app.cmd_tx.send(Cmd::QuitApp).unwrap();
+    assert!(app.update_core(&[Window::MAIN], &waker, false).quit);
+    app.cmd_tx.send(Cmd::Quit).unwrap();
+    assert!(app.update_core(&[Window::MAIN], &waker, false).quit);
+}
+
+#[test]
+fn keep_running_toggles_and_saves_to_the_data_folder() {
+    let waker = Waker::new(|| {});
+    let dir = std::env::temp_dir().join(format!("cpui-keep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = Config {
+        tray: false,
+        data_dir: Some(dir.clone()),
+        placeholder: true,
+        ..Config::default()
+    };
+    let mut app = Bench::new(config, default_keymap());
+    assert!(!app.keep_running, "off by default");
+    // Off: closing main quits.
+    assert!(app.update_core(&[child_window(1)], &waker, false).quit);
+    app.cmd_tx.send(Cmd::ToggleKeepRunning).unwrap();
+    app.update_core(&[Window::MAIN], &waker, false);
+    assert!(app.keep_running && crate::settings::load_keep_running(&dir));
+    app.cmd_tx.send(Cmd::ToggleKeepRunning).unwrap();
+    app.update_core(&[Window::MAIN], &waker, false);
+    assert!(!app.keep_running && !crate::settings::load_keep_running(&dir));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn app_menu_quit_exits_in_regular_mode() {
     let mut app = bench(None);
     let waker = Waker::new(|| {});

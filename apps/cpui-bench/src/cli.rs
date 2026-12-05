@@ -237,6 +237,10 @@ pub struct Config {
     pub tray: bool,
     /// Start hidden from the Dock and the app switcher (`--tray-only`).
     pub tray_only: bool,
+    /// Closing the main window keeps the app running (`--keep-running`, or the saved setting).
+    pub keep_running: bool,
+    /// Where `settings.json` is saved (the app's data folder); none in unit tests.
+    pub data_dir: Option<PathBuf>,
     /// Show 10,000 generated rows until data is loaded: for runs without a database that still
     /// need a full list (scenarios, unit tests). Otherwise the grid starts empty.
     pub placeholder: bool,
@@ -272,6 +276,8 @@ impl Default for Config {
             duration_given: false,
             tray: true,
             tray_only: false,
+            keep_running: false,
+            data_dir: None,
             placeholder: false,
         }
     }
@@ -293,6 +299,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
             "--no-embedded-fonts" => config.no_embedded_fonts = true,
             "--native-titlebar" => config.native_titlebar = true,
             "--tray-only" => config.tray_only = true,
+            "--keep-running" => config.keep_running = true,
             "--keymap" => config.keymap = Some(PathBuf::from(need(value)?)),
             "--editor-dir" => config.editor_dir = Some(PathBuf::from(need(value)?)),
             "--images-dir" => config.images_dir = Some(PathBuf::from(need(value)?)),
@@ -409,10 +416,11 @@ mod tests {
             "--no-embedded-fonts",
             "--update-url=http://x/latest.json",
             "--tray-only",
+            "--keep-running",
             "--sidebar=collapsed",
         ]))
         .unwrap();
-        assert!(config.tray_only && config.sidebar_collapsed);
+        assert!(config.tray_only && config.sidebar_collapsed && config.keep_running);
         assert!(parse(args(&["--sidebar=sideways"])).is_err());
         assert_eq!(config.scenario, Some(Scenario::DbSearch));
         assert_eq!(config.db, Some(PathBuf::from("/tmp/x.db")));

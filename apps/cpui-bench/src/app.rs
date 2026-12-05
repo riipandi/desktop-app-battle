@@ -585,6 +585,8 @@ pub struct Bench {
     pub hidden_by_tray: bool,
     /// Hidden from the Dock and the app switcher (accessory activation policy).
     pub dock_hidden: bool,
+    /// "Keep Running When Closed": closing the main window keeps the process and tray.
+    pub keep_running: bool,
     applied_dock_hidden: bool,
 
     pub frames: FrameRecorder,
@@ -615,6 +617,7 @@ impl Bench {
         } else {
             Source::rows(Vec::new())
         };
+        let keep_running = cfg.keep_running;
         let (update_tx, update_rx) = channel();
         let (install_tx, install_rx) = channel();
         let (cmd_tx, cmd_rx) = channel();
@@ -768,6 +771,7 @@ impl Bench {
             tray_clicks: 0,
             hidden_by_tray: false,
             dock_hidden: false,
+            keep_running,
             applied_dock_hidden: false,
             frames: FrameRecorder::default(),
             frame_stamp: std::time::Duration::ZERO,
@@ -890,7 +894,8 @@ impl Bench {
                 .any(|(window, _)| *window == Window::MAIN);
         // Tray-only mode: the main window closed by the user (button, Cmd+W) or Quit from the
         // app menu closes the other windows too, and the app stays in the tray as if hidden.
-        if self.dock_hidden && (self.close_all || (!main_after && !self.hidden_by_tray)) {
+        let stay = self.dock_hidden || self.keep_running;
+        if self.close_all || (stay && !main_after && !self.hidden_by_tray) {
             for window in windows {
                 if !outcome.close.contains(window) {
                     outcome.close.push(*window);
@@ -929,6 +934,7 @@ impl Bench {
                 !self.tray_anim.active(),
             );
             tray.set_dock_hidden(self.dock_hidden);
+            tray.set_keep_running(self.keep_running);
             if let Some(ticker) = &mut self.ticker {
                 ticker.set(self.tray_anim.active());
             }
@@ -944,7 +950,12 @@ impl Bench {
             });
         }
         let after: &[Window] = if main_after { &[Window::MAIN] } else { &[] };
-        if should_quit(after, self.hidden_by_tray, self.dock_hidden) || self.want_quit {
+        if should_quit(
+            after,
+            self.hidden_by_tray,
+            self.dock_hidden || self.keep_running,
+        ) || self.want_quit
+        {
             log::info!(
                 "quit: {}",
                 if self.want_quit {
@@ -1059,6 +1070,19 @@ impl Bench {
     /// Switches to a View > Theme choice (applied at the start of the next main-window pass).
     pub fn set_theme(&mut self, choice: ThemeChoice) {
         self.pending_theme = Some(choice);
+        self.nudge();
+    }
+
+    /// Changes "Keep Running When Closed" and saves it to `settings.json` in the data folder.
+    pub fn set_keep_running(&mut self, on: bool) {
+        self.keep_running = on;
+        match &self.cfg.data_dir {
+            Some(dir) => match crate::settings::save_keep_running(dir, on) {
+                Ok(()) => log::info!("setting keep_running = {on} saved"),
+                Err(error) => log::error!("could not save settings.json: {error}"),
+            },
+            None => log::info!("setting keep_running = {on} (not saved)"),
+        }
         self.nudge();
     }
 
@@ -1468,6 +1492,7 @@ impl Bench {
             ),
             Cmd::Theme(choice) => self.set_theme(choice),
             Cmd::ToggleDock => self.dock_hidden = !self.dock_hidden,
+            Cmd::ToggleKeepRunning => self.set_keep_running(!self.keep_running),
             Cmd::ZoomIn => self.zoom = (self.zoom + 0.1).min(2.0),
             Cmd::ZoomOut => self.zoom = (self.zoom - 0.1).max(0.6),
             Cmd::ZoomReset => self.zoom = 1.0,
@@ -3284,6 +3309,11 @@ impl Bench {
                     Err(error) => page.launch_error = Some(error.to_string()),
                 }
             }
+            let mut keep = self.keep_running;
+            if ui.switch(&mut keep, "Keep running when closed").changed() {
+                self.set_keep_running(keep);
+            }
+            let page = self.settings.get_or_insert_with(Default::default);
             let danger = ui.theme().danger;
             if let Some(error) = &page.launch_error {
                 ui.text(format_args!("Could not change the login item: {error}"))
@@ -3438,11 +3468,11 @@ impl Bench {
     }
 }
 
-/// The app quits when the main window is gone, unless the tray hid it or the app runs in
-/// tray-only mode (`dock_hidden`: only the tray's Quit exits). Children close with their
-/// parent because quitting closes every window.
-pub fn should_quit(windows: &[Window], hidden_by_tray: bool, dock_hidden: bool) -> bool {
-    !windows.contains(&Window::MAIN) && !hidden_by_tray && !dock_hidden
+/// The app quits when the main window is gone, unless the tray hid it or the app stays running
+/// (`keep_running`: tray-only mode or the "Keep Running When Closed" setting). Children close
+/// with their parent because quitting closes every window.
+pub fn should_quit(windows: &[Window], hidden_by_tray: bool, keep_running: bool) -> bool {
+    !windows.contains(&Window::MAIN) && !hidden_by_tray && !keep_running
 }
 
 impl App for Bench {

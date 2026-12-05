@@ -44,6 +44,8 @@ pub enum Cmd {
     AboutPanel,
     /// "Hide from Dock": switch between a regular app and a tray-only (accessory) app.
     ToggleDock,
+    /// The "Keep Running When Closed" checkbox (tray menu).
+    ToggleKeepRunning,
     /// The n-th entry of the File > Recent submenu.
     Recent(usize),
     /// A View > Theme radio item.
@@ -94,6 +96,7 @@ impl Cmd {
             "zoom_reset" => Cmd::ZoomReset,
             "docs" => Cmd::Docs,
             "hide_dock" => Cmd::ToggleDock,
+            "keep_running" => Cmd::ToggleKeepRunning,
             "about" => Cmd::About,
             "editor" => Cmd::OpenEditor,
             "layout" => Cmd::ShowLayout,

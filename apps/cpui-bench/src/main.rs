@@ -35,6 +35,7 @@ mod platform;
 mod router;
 mod scenario;
 mod scrollbar;
+mod settings;
 mod term_input;
 mod terminal;
 mod terminal_ui;
@@ -88,6 +89,8 @@ fn main() {
     let paths = start_logging();
     // Without --db the app opens the database `make install-data` put in its data folder.
     // Scenarios keep their own rules (they run on placeholder rows without a database).
+    config.keep_running |= settings::load_keep_running(&paths.data);
+    config.data_dir = Some(paths.data.clone());
     let default_db = paths.data.join("battle.db");
     if config.db.is_none() && config.scenario.is_none() && default_db.is_file() {
         config.db = Some(default_db);
