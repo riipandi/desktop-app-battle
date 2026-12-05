@@ -68,7 +68,8 @@ impl Column {
 /// Initial widths in px (before the zoom factor), in `Column::ALL` order. The last column is
 /// flexible: it takes what the others leave and never gets narrower than `LAST_MIN_WIDTH`.
 pub const DEFAULT_WIDTHS: [f32; 5] = [80.0, 240.0, 140.0, 110.0, 160.0];
-pub(crate) const LAST_MIN_WIDTH: f32 = 140.0;
+// 80 + 240 + 140 + 110 + this + Trend (120) must fit the 1024 px window beside the 200 px sidebar.
+pub(crate) const LAST_MIN_WIDTH: f32 = 132.0;
 
 /// The values of one column, copied out of the rows so a background thread can sort them.
 pub enum SortKeys {
@@ -424,10 +425,10 @@ fn cell(column: Column, width: f32, zoom: f32) -> Div {
         .h_full()
         .flex()
         .items_center()
-        .px_2()
+        .pl_2()
         .truncate()
         .when(!column.is_last(), |cell| {
-            cell.w(px(width * zoom)).flex_none()
+            cell.pr_2().w(px(width * zoom)).flex_none()
         })
         .when(column.is_last(), |cell| {
             cell.flex_1().min_w(px(LAST_MIN_WIDTH * zoom))
