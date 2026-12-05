@@ -20,7 +20,7 @@ Pins: Rune git `7b09698`, CPUI git `f4a1586`, GPUI crates.io `0.2.2`. macOS unle
 | Feature                              | Rune                                                  | CPUI                                                 | GPUI                                                  |
 | ------------------------------------ | ----------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------- |
 | Tray icon and menu                   | built in                                              | crate (`tray-icon`, `muda`)                          | crate (`tray-icon`, `muda`)                           |
-| Tray submenu                         | no (flat items only)                                  | crate (`muda`)                                       | crate (`muda`)                                        |
+| Tray submenu                         | no (flat items only, KI-148)                          | crate (`muda`)                                       | crate (`muda`)                                        |
 | Hide from Dock at runtime            | built in (`set_dock_icon`)                            | own code (activation policy)                         | own code (activation policy)                          |
 | Native menu bar                      | built in; none on Linux (KI-019)                      | crate (`muda`); macOS only (KI-011)                  | built in, but no checkmarks or enabled state (KI-013) |
 | Context menu                         | built in                                              | crate (`muda`)                                       | own code (KI-013)                                     |
