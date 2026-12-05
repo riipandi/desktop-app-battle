@@ -46,20 +46,23 @@ runs one framework at a time, never in parallel with builds or other measurement
 
 `make help` lists every target. The ones used most:
 
-| Task                       | Command                                                                     |
-| -------------------------- | --------------------------------------------------------------------------- |
-| Install the tools          | `make prepare`                                                              |
-| Build, run, test one app   | `make build APP=gpui`, `make run APP=gpui ARGS="..."`, `make test APP=gpui` |
-| Lint and format everything | `make lint`, `make fmt`                                                     |
-| Generate inputs            | `make seed fixtures fixtures-editor fixtures-images fixtures-files`         |
-| Serve the HTTP fixtures    | `make serve` (separate terminal)                                            |
-| Full benchmark for one app | `make machine-info`, then `make bench APP=gpui`                             |
-| One scenario               | `make bench-scenario APP=gpui SCENARIO=scroll`                              |
-| Package `.app` and `.dmg`  | `make bundles` (into `dist/`)                                               |
-| Update flow end to end     | `make update-e2e APP=gpui`                                                  |
-| Data for an installed app  | `make install-data APP=gpui`                                                |
-| Check shared source copies | `make check-shared`                                                         |
-| Check Mermaid diagrams     | `make check-diagrams`                                                       |
+| Task                          | Command                                                                     |
+| ----------------------------- | --------------------------------------------------------------------------- |
+| Install the tools             | `make prepare`                                                              |
+| Build, run, test one app      | `make build APP=gpui`, `make run APP=gpui ARGS="..."`, `make test APP=gpui` |
+| Lint and format everything    | `make lint`, `make fmt`                                                     |
+| Generate inputs               | `make seed fixtures fixtures-editor fixtures-images fixtures-files`         |
+| Serve the HTTP fixtures       | `make serve` (separate terminal)                                            |
+| Full benchmark for one app    | `make machine-info`, then `make bench APP=gpui`                             |
+| One scenario                  | `make bench-scenario APP=gpui SCENARIO=scroll`                              |
+| Package `.app` and `.dmg`     | `make bundles` (into `dist/`)                                               |
+| Update flow end to end        | `make update-e2e APP=gpui`                                                  |
+| Data for an installed app     | `make install-data APP=gpui`                                                |
+| Check shared source copies    | `make check-shared`                                                         |
+| Check Mermaid diagrams        | `make check-diagrams`                                                       |
+| Parity across the apps        | `make parity`                                                               |
+| Capture tools on this machine | `make capture-tools`                                                        |
+| Summarize a results folder    | `make summary DIR=results/<date>`                                           |
 
 `APP=all` (the default) loops over every app. The [`bench` skill](../.agents/skills/bench/SKILL.md)
 walks through a full run step by step.
@@ -77,7 +80,7 @@ assets/fonts/             Embedded fonts (Allo, Obel Mono), shared by all apps
 assets/themes/            Shared theme tokens (light, dark, high-contrast)
 assets/icon/, assets/dmg/ App icon (.icns + PNG sizes) and DMG background (`make icon`)
 assets/tray/              Tray icons: macOS template images, Windows .ico, Linux PNGs (`make icon`)
-.agents/skills/           Agent skills (bench, add-framework, explain); .claude/skills links here
+.agents/skills/           Agent skills; .claude/skills is a symlink to this folder
 .claude/agents/           Claude Code subagent definitions
 vendor/                   Framework clones for source reading (gitignored)
 ```

@@ -124,8 +124,11 @@ Subagents in `.claude/agents/`:
 
 Skills in `.agents/skills/` (`.claude/skills` is a symlink to that folder):
 
-| Skill           | Use for                                                       |
-| --------------- | ------------------------------------------------------------- |
-| `explain`       | Explain the project, or one topic of it, to a person          |
-| `bench`         | Run tests and benchmarks and record the results               |
-| `add-framework` | Add another framework to the comparison                       |
+| Skill           | Use for                                                           |
+| --------------- | ----------------------------------------------------------------- |
+| `explain`       | Explain the project, or one topic of it, to a person              |
+| `bench`         | Run tests and benchmarks and record the results                   |
+| `add-framework` | Add another framework to the comparison                           |
+| `parity-check`  | Check that the apps still match: crates, flags, scenarios, labels |
+| `capture`       | Screenshots and screencasts, with the tool detected per machine   |
+| `report`        | Write a status, benchmark, or final report from the raw results   |
