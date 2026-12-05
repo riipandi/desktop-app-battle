@@ -340,6 +340,7 @@ fn search_box(s: &State, t: &Tokens, accent: Color) -> El {
     .max_w(420.0)
     .h(28.0)
     .px(t.space_sm)
+    .py(5.0)
     .radius(t.radius_md)
     .fill(t.surface)
     .border(1.0, t.border)
