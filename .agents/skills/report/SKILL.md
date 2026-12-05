@@ -62,8 +62,8 @@ Follow [references/template.md](references/template.md) for the type, and
 - `README.md` "Results so far": the measures table, the "In short" bullets, and the "Which one
   for what" table, from the new report. Keep the preliminary wording until `final`.
 - `docs/README.md` "Findings": a row for the new report.
-- `final` only: one line at the top of each earlier report, "Superseded by
-  [REPORT.md](../REPORT.md)."
+- `final` only: one line at the top of each earlier report,
+  `Superseded by [REPORT.md](../REPORT.md).`
 
 ## 5. Check and commit
 
