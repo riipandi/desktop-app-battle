@@ -29,6 +29,7 @@ mod router;
 mod routes;
 mod scenario;
 mod scrollbar;
+mod settings;
 mod sidebar;
 mod term;
 mod term_input;
@@ -62,7 +63,7 @@ const DEFAULT_HTTP_BASE: &str = "http://127.0.0.1:8787";
 const USAGE: &str = "usage: gpui-bench [--exit-after-first-frame] \
 [--scenario=<idle|scroll|multiwindow|db-load|db-search|db-write|table-sort|table-resize|http-load|http-concurrent|http-slow|update-check|update-install|tray-anim|routes|panic-bg|images|sidebar-toggle|csv-load|csv-sort|md-load|md-scroll|file-watch|chart-stream|chart-interact|term-flood|term-echo|term-resize|webview>] \
 [--duration=<seconds>] [--db=<path>] [--http-base=<url>] [--http-client=ureq|native] \
-[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--route=<path>] [--sidebar=collapsed|expanded] [--fixtures=<dir>] [--keymap=<file.json>] [--state=<editor|webview|terminal|charts|files-csv|files-md|layout|images|main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
+[--update-url=<url>] [--update-pubkey=<base64>] [--no-embedded-fonts] [--native-titlebar] [--tray-only] [--keep-running] [--route=<path>] [--sidebar=collapsed|expanded] [--fixtures=<dir>] [--keymap=<file.json>] [--state=<editor|webview|terminal|charts|files-csv|files-md|layout|images|main|main-native|children|fonts|menu-app|menu-file|tray|context|about>] [--theme=system|light|dark|high-contrast] [--theme-file=<file.json>]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClientKind {
@@ -82,6 +83,7 @@ struct Cli {
     embedded_fonts: bool,
     native_titlebar: bool,
     tray_only: bool,
+    keep_running: bool,
     keymap: Option<PathBuf>,
     route: Route,
     sidebar_collapsed: bool,
@@ -106,6 +108,7 @@ fn parse_cli() -> Result<Cli, String> {
         embedded_fonts: true,
         native_titlebar: false,
         tray_only: false,
+        keep_running: false,
         keymap: None,
         route: Route::Home,
         sidebar_collapsed: false,
@@ -121,6 +124,7 @@ fn parse_cli() -> Result<Cli, String> {
             None if argument == "--no-embedded-fonts" => cli.embedded_fonts = false,
             None if argument == "--native-titlebar" => cli.native_titlebar = true,
             None if argument == "--tray-only" => cli.tray_only = true,
+            None if argument == "--keep-running" => cli.keep_running = true,
             None if argument.starts_with("battle://") => cli.open_url = Some(argument.clone()),
             Some(("--scenario", name)) => {
                 cli.scenario = Some(
@@ -267,6 +271,18 @@ fn main() {
             url_tx.try_send(url).ok();
         }
     });
+    // A click on the Dock icon with no window open (Keep Running When Closed) opens main again.
+    app.on_reopen(|cx| {
+        log::info!("reopen (Dock icon click)");
+        if !cx.has_global::<ui::MainWindow>() {
+            return;
+        }
+        if let Ok(main) = ui::ensure_main(cx) {
+            cx.activate(true);
+            main.update(cx, |_, window, _| window.activate_window())
+                .ok();
+        }
+    });
     app.run(move |cx: &mut App| {
         #[cfg(feature = "hotpatch")]
         install_hotpatch(cx);
@@ -305,6 +321,11 @@ fn launch(
         theme: cli.theme.unwrap_or_default(),
         file_theme,
         hide_from_dock: cli.tray_only,
+        // The flag turns it on for this run; otherwise the saved setting decides.
+        keep_running: cli.keep_running
+            || settings::read_keep_running(&settings::path(
+                &cx.global::<actions::AppFolders>().0.data,
+            )),
         sidebar_collapsed: cli.sidebar_collapsed,
         ..Default::default()
     });
@@ -532,9 +553,10 @@ fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {
 }
 
 fn setup_tray(cx: &mut App, hide_from_dock: bool) {
+    let keep_running = cx.global::<actions::UiState>().keep_running;
     let (sender, receiver) = async_channel::unbounded();
     setup_hotkey(sender.clone());
-    match tray::create(sender, hide_from_dock) {
+    match tray::create(sender, hide_from_dock, keep_running) {
         Ok(tray) => cx.set_global(tray),
         Err(error) => {
             log::warn!("tray unavailable: {error}");
@@ -570,6 +592,7 @@ fn handle_tray_command(cx: &mut App, command: TrayCommand) {
             }
         }
         TrayCommand::ToggleHideFromDock => actions::toggle_hide_from_dock(cx),
+        TrayCommand::ToggleKeepRunning => actions::toggle_keep_running(cx),
         TrayCommand::Clicked => {
             main.update(cx, |view, _, cx| {
                 view.shared.update(cx, |shared, cx| {

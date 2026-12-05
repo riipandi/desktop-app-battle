@@ -17,6 +17,7 @@ pub enum TrayCommand {
     OpenChild,
     CheckUpdates,
     ToggleHideFromDock,
+    ToggleKeepRunning,
     Quit,
     Clicked,
     /// The "Hide/Show Battle GPUI" item and the global hotkey.
@@ -29,6 +30,7 @@ pub struct Tray {
     /// "Hide Battle GPUI" while the window is shown, "Show Battle GPUI" while hidden.
     toggle_item: MenuItem,
     hide_item: CheckMenuItem,
+    keep_item: CheckMenuItem,
     normal: Icon,
     busy: Icon,
     /// The "working" animation, played in order.
@@ -45,6 +47,10 @@ impl Tray {
 
     pub fn set_hide_from_dock(&self, hidden: bool) {
         self.hide_item.set_checked(hidden);
+    }
+
+    pub fn set_keep_running(&self, on: bool) {
+        self.keep_item.set_checked(on);
     }
 
     /// Swaps between the normal and the busy image (a DB write or HTTP fetch is running).
@@ -142,6 +148,7 @@ fn icon_from_png(bytes: &[u8]) -> Result<Icon, String> {
 pub fn create(
     sender: async_channel::Sender<TrayCommand>,
     hide_from_dock: bool,
+    keep_running: bool,
 ) -> Result<Tray, String> {
     let toggle = MenuItem::with_id("toggle", format!("Hide {APP_NAME}"), true, None);
     let open_child = MenuItem::with_id("open-child", "Open Window", true, None);
@@ -153,6 +160,13 @@ pub fn create(
         hide_from_dock,
         None,
     );
+    let keep_item = CheckMenuItem::with_id(
+        "keep-running",
+        "Keep Running When Closed",
+        true,
+        keep_running,
+        None,
+    );
     let quit = MenuItem::with_id("quit", format!("Quit {APP_NAME}"), true, None);
     let menu = Menu::new();
     menu.append_items(&[
@@ -160,6 +174,7 @@ pub fn create(
         &open_child,
         &updates,
         &hide_item,
+        &keep_item,
         &PredefinedMenuItem::separator(),
         &quit,
     ])
@@ -172,6 +187,7 @@ pub fn create(
             "open-child" => TrayCommand::OpenChild,
             "check-updates" => TrayCommand::CheckUpdates,
             "hide-from-dock" => TrayCommand::ToggleHideFromDock,
+            "keep-running" => TrayCommand::ToggleKeepRunning,
             "quit" => TrayCommand::Quit,
             _ => return,
         };
@@ -206,6 +222,7 @@ pub fn create(
         icon,
         toggle_item: toggle,
         hide_item,
+        keep_item,
         normal,
         busy,
         frames,

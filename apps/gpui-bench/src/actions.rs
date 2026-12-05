@@ -108,6 +108,8 @@ pub struct UiState {
     pub system_dark: bool,
     /// Tray-only mode: Accessory activation policy, no Dock icon, not in Cmd+Tab.
     pub hide_from_dock: bool,
+    /// "Keep Running When Closed": closing the main window keeps the process (regular mode).
+    pub keep_running: bool,
     /// The app was hidden from the tray or the hotkey (the tray label follows it).
     pub hidden: bool,
 }
@@ -630,6 +632,28 @@ pub fn set_hide_from_dock(cx: &mut App, hide: bool) {
         // Back to Regular: AppKit does not bring the menu bar back until the app is active.
         cx.activate(true);
     }
+}
+
+/// Switches "Keep Running When Closed" (tray menu or Settings): saves it to `settings.json`,
+/// updates the tray checkbox and redraws the windows so Settings shows the new state.
+pub fn set_keep_running(cx: &mut App, on: bool) {
+    log::info!("keep running when closed: {on}");
+    cx.update_global::<UiState, _>(|state, _| state.keep_running = on);
+    if let Some(folders) = cx.try_global::<AppFolders>() {
+        let file = crate::settings::path(&folders.0.data);
+        if let Err(error) = crate::settings::write_keep_running(&file, on) {
+            log::error!("settings {}: {error}", file.display());
+        }
+    }
+    if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
+        tray.set_keep_running(on);
+    }
+    cx.refresh_windows();
+}
+
+pub fn toggle_keep_running(cx: &mut App) {
+    let on = !cx.global::<UiState>().keep_running;
+    set_keep_running(cx, on);
 }
 
 fn change_zoom(cx: &mut App, change: impl FnOnce(i32) -> i32) {

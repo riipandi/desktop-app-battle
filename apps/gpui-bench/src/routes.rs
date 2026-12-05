@@ -541,6 +541,7 @@ impl Render for SettingsView {
         let percent = (1.1f32.powi(self.pending_zoom.clamp(-4, 8)) * 100.0).round() as i32;
         let changed = self.pending_zoom != applied;
         let export_dir = cx.global::<UiState>().export_dir.clone();
+        let keep_running = cx.global::<UiState>().keep_running;
         div()
             .flex()
             .flex_col()
@@ -728,6 +729,54 @@ impl Render for SettingsView {
                         self.launch_status
                             .clone()
                             .map(|status| div().text_color(theme.danger).child(status)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme.spacing_sm))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Keep Running When Closed"),
+                    )
+                    .child(div().text_color(theme.text_muted).child(
+                        "Closing the main window keeps the app and the tray icon running. Quit exits.",
+                    ))
+                    .child(
+                        div()
+                            .id("keep-running")
+                            .tab_index(9)
+                            .flex()
+                            .items_center()
+                            .gap(px(theme.spacing_sm))
+                            .mt(px(theme.spacing_sm))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .size(px(16.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(if keep_running {
+                                        theme.accent
+                                    } else {
+                                        theme.border
+                                    })
+                                    .bg(if keep_running {
+                                        theme.accent
+                                    } else {
+                                        theme.surface
+                                    })
+                                    .text_size(px(theme.font_sm))
+                                    .text_color(theme.background)
+                                    .child(if keep_running { "\u{2713}" } else { "" }),
+                            )
+                            .child("Keep running when closed")
+                            .on_click(|_, _, cx| crate::actions::toggle_keep_running(cx)),
                     ),
             )
     }

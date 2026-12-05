@@ -186,10 +186,20 @@ fn ui_children_get_free_numbers_and_cascade_and_share_state(cx: &mut TestAppCont
 }
 
 #[test]
-fn close_effect_depends_on_tray_only_mode() {
-    use crate::ui::{CloseEffect, close_effect};
-    assert_eq!(close_effect(false), CloseEffect::Quit);
-    assert_eq!(close_effect(true), CloseEffect::StayInTray);
+fn close_effect_follows_the_closing_table() {
+    use crate::ui::CloseEffect::{Quit, StayRunning};
+    use crate::ui::{Closing::MainWindow, Closing::QuitAction, close_effect};
+    // Regular, keep running off.
+    assert_eq!(close_effect(MainWindow, false, false), Quit);
+    assert_eq!(close_effect(QuitAction, false, false), Quit);
+    // Regular, keep running on: only closing the main window keeps the app.
+    assert_eq!(close_effect(MainWindow, false, true), StayRunning);
+    assert_eq!(close_effect(QuitAction, false, true), Quit);
+    // Tray-only keeps running whatever the checkbox says.
+    for keep in [false, true] {
+        assert_eq!(close_effect(MainWindow, true, keep), StayRunning);
+        assert_eq!(close_effect(QuitAction, true, keep), StayRunning);
+    }
 }
 
 #[gpui::test]
@@ -218,6 +228,38 @@ fn ui_tray_only_close_main_keeps_running_and_reopens(cx: &mut TestAppContext) {
             .update(|cx| crate::ui::main_handle(cx).window_id()),
         reopened.window_id()
     );
+}
+
+#[gpui::test]
+fn ui_keep_running_survives_main_close_and_is_saved(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    let dir = std::env::temp_dir().join("gpui-bench-keep-running-test");
+    std::fs::remove_dir_all(&dir).ok();
+    visual.update(|_, cx| {
+        cx.set_global(actions::AppFolders(crate::app_log::AppPaths {
+            data: dir.clone(),
+            logs: dir.clone(),
+        }));
+        actions::set_keep_running(cx, true);
+    });
+    assert!(crate::settings::read_keep_running(&crate::settings::path(
+        &dir
+    )));
+    visual.simulate_click(layout::open_child(), Modifiers::none());
+    visual.run_until_parked();
+    main.update(visual, |_, window, _| window.remove_window())
+        .expect("close main");
+    visual.run_until_parked();
+    assert!(visual.windows().is_empty(), "windows close; no quit needed");
+    visual
+        .cx
+        .update(crate::ui::ensure_main)
+        .expect("reopen main");
+    assert_eq!(visual.windows().len(), 1);
+    visual.cx.update(actions::toggle_keep_running);
+    assert!(!crate::settings::read_keep_running(&crate::settings::path(
+        &dir
+    )));
 }
 
 #[gpui::test]

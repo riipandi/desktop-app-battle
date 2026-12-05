@@ -2116,24 +2116,38 @@ pub fn ensure_main(cx: &mut App) -> anyhow::Result<WindowHandle<MainView>> {
     Ok(handle)
 }
 
-/// What closing the main window (or choosing Quit) does: a regular app exits, a tray-only
-/// app closes its windows and keeps the tray icon.
+/// What closing the main window or choosing Quit does (docs/test-app.md "Closing and quitting").
 #[derive(Debug, PartialEq, Eq)]
 pub enum CloseEffect {
     Quit,
-    StayInTray,
+    /// Close the windows; the process, the tray icon (and the Dock icon in regular mode) stay.
+    StayRunning,
 }
 
-pub fn close_effect(hide_from_dock: bool) -> CloseEffect {
-    if hide_from_dock {
-        CloseEffect::StayInTray
-    } else {
-        CloseEffect::Quit
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    /// The main window closed (button, Cmd+W, File > Close Window).
+    MainWindow,
+    /// Quit from the app menu or Cmd+Q.
+    QuitAction,
+}
+
+pub fn close_effect(event: Closing, hide_from_dock: bool, keep_running: bool) -> CloseEffect {
+    match event {
+        // Tray-only always keeps running, whatever the checkbox says.
+        _ if hide_from_dock => CloseEffect::StayRunning,
+        Closing::MainWindow if keep_running => CloseEffect::StayRunning,
+        _ => CloseEffect::Quit,
     }
 }
 
-fn close_effect_now(cx: &App) -> CloseEffect {
-    close_effect(cx.try_global::<UiState>().is_some_and(|s| s.hide_from_dock))
+fn close_effect_now(cx: &App, event: Closing) -> CloseEffect {
+    let state = cx.try_global::<UiState>();
+    close_effect(
+        event,
+        state.is_some_and(|s| s.hide_from_dock),
+        state.is_some_and(|s| s.keep_running),
+    )
 }
 
 fn close_all_windows(cx: &mut App) {
@@ -2147,12 +2161,12 @@ fn close_all_windows(cx: &mut App) {
 /// Cmd+Q and the app menu Quit: exits in regular mode; in tray-only mode only the windows
 /// close (the tray menu Quit exits).
 pub fn quit_app(cx: &mut App) {
-    match close_effect_now(cx) {
+    match close_effect_now(cx, Closing::QuitAction) {
         CloseEffect::Quit => {
             log::info!("quit: Quit action");
             cx.quit()
         }
-        CloseEffect::StayInTray => {
+        CloseEffect::StayRunning => {
             log::info!("quit action in tray-only mode: windows closed, tray stays");
             close_all_windows(cx)
         }
@@ -2160,7 +2174,7 @@ pub fn quit_app(cx: &mut App) {
 }
 
 /// Opens the main window and wires the lifecycle: closing it closes every other window and
-/// quits, or in tray-only mode keeps the tray running (child windows are not tied to the
+/// quits, or when the app keeps running (tray-only, Keep Running When Closed) stays alive (child windows are not tied to the
 /// parent by GPUI, so this is done by hand).
 pub fn open_main_window(
     cx: &mut App,
@@ -2220,13 +2234,13 @@ pub fn open_main_window(
             .map(|window| window.window_id())
             .collect();
         if !open.contains(&main_id) {
-            if close_effect_now(cx) == CloseEffect::Quit {
+            if close_effect_now(cx, Closing::MainWindow) == CloseEffect::Quit {
                 log::info!("quit: main window closed");
                 close_all_windows(cx);
                 cx.quit();
                 return;
             }
-            log::info!("main window closed in tray-only mode: tray stays");
+            log::info!("main window closed: the app keeps running");
             close_all_windows(cx);
             open.clear();
             // Nothing is shown: the tray offers "Show", and the hotkey opens main again.
