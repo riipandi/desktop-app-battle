@@ -23,6 +23,7 @@ use crate::router::{Route, Router};
 use crate::routes::ItemPage;
 use crate::text_input::{TextInput, TextInputEvent};
 
+const CASCADE: f32 = 24.0;
 pub const MAX_CHILDREN: usize = 5;
 /// Rows the grid shows at start (the first rows of `items`).
 pub const INITIAL_ROWS: usize = 10_000;
@@ -124,6 +125,9 @@ pub mod layout {
 /// State shared between the main window and the child windows.
 #[derive(Default)]
 pub struct Shared {
+    /// Not shown in the UI (docs/design.md child window content); the tests use it to check
+    /// that an update in one window reaches the other.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub counter: u32,
     pub children: Vec<WindowId>,
     pub fonts_window: Option<WindowId>,
@@ -134,7 +138,10 @@ pub struct Shared {
     pub charts_window: Option<WindowId>,
     pub terminal_window: Option<WindowId>,
     pub webview_window: Option<WindowId>,
-    pub next_child: usize,
+    /// Window number (1 to `MAX_CHILDREN`) of every open child, so a freed number is reused.
+    pub child_numbers: Vec<(WindowId, usize)>,
+    /// Where the last child window was placed; the next one cascades from it.
+    pub child_origin: Option<Point<Pixels>>,
     pub tray_clicks: u32,
 }
 
@@ -477,17 +484,30 @@ impl MainView {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<async_channel::Receiver<Instant>> {
-        let (index, count) = {
+        let (number, count, last_origin) = {
             let shared = self.shared.read(cx);
-            (shared.next_child, shared.children.len())
+            let number = (1..=MAX_CHILDREN)
+                .find(|number| shared.child_numbers.iter().all(|(_, used)| used != number))
+                .unwrap_or(MAX_CHILDREN);
+            (number, shared.children.len(), shared.child_origin)
         };
         if count >= MAX_CHILDREN {
             return None;
         }
         let shared = self.shared.clone();
         let mut bounds = Bounds::centered(None, size(px(400.), px(300.)), cx);
-        bounds.origin.x += px(30.0 * index as f32);
-        bounds.origin.y += px(30.0 * index as f32);
+        if let Some(last) = last_origin {
+            // Cascade 24 px right and down from the previous child; start over when the next
+            // one would leave the display.
+            let next = last + point(px(CASCADE), px(CASCADE));
+            let screen = cx.primary_display().map(|display| display.bounds());
+            if screen.is_none_or(|screen| {
+                screen.contains(&(next + point(bounds.size.width, bounds.size.height)))
+            }) {
+                bounds.origin = next;
+            }
+        }
+        let index = number - 1;
         let mut first_frame = None;
         let requested = Instant::now();
         let handle = cx.open_window(
@@ -511,7 +531,8 @@ impl MainView {
             Ok(handle) => {
                 self.shared.update(cx, |shared, cx| {
                     shared.children.push(handle.window_id());
-                    shared.next_child += 1;
+                    shared.child_numbers.push((handle.window_id(), number));
+                    shared.child_origin = Some(bounds.origin);
                     cx.notify();
                 });
                 // The child shows how long it took to get its first frame on screen.
@@ -1841,7 +1862,8 @@ pub struct ChildView {
     opened_ms: Option<f64>,
     detail: Option<String>,
     focus: FocusHandle,
-    shared: Entity<Shared>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) shared: Entity<Shared>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1900,7 +1922,6 @@ impl Render for ChildView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let fonts = cx.global::<Fonts>().clone();
-        let counter = self.shared.read(cx).counter;
         div()
             .id("child-root")
             .track_focus(&self.focus)
@@ -1974,27 +1995,6 @@ impl Render for ChildView {
                             self.detail
                                 .clone()
                                 .map(|detail| div().truncate().child(detail)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(theme.spacing_sm))
-                                .child(
-                                    button("increment", "Add to Counter", 130.0, 1, theme)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.shared.update(cx, |shared, cx| {
-                                                shared.counter += 1;
-                                                cx.notify();
-                                            });
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(theme.text_muted)
-                                        .text_size(px(theme.font_sm))
-                                        .child(format!("Shared counter: {counter}")),
-                                ),
                         )
                         .child(
                             button("close-window", "Close", 80.0, 2, theme)
@@ -2139,6 +2139,12 @@ pub fn open_main_window(
         }
         shared.update(cx, |shared, cx| {
             shared.children.retain(|child| open.contains(child));
+            shared
+                .child_numbers
+                .retain(|(child, _)| open.contains(child));
+            if shared.children.is_empty() {
+                shared.child_origin = None;
+            }
             if shared.fonts_window.is_some_and(|id| !open.contains(&id)) {
                 shared.fonts_window = None;
             }

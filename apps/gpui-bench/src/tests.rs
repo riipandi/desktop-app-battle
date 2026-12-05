@@ -136,6 +136,56 @@ fn ui_click_open_child_opens_a_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn ui_children_get_free_numbers_and_cascade_and_share_state(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    for _ in 0..3 {
+        visual.simulate_click(layout::open_child(), Modifiers::none());
+        visual.run_until_parked();
+    }
+    let shared = main
+        .read_with(visual, |view, _| view.shared.clone())
+        .expect("read");
+    let (numbers, origin) = visual.read_entity(&shared, |shared, _| {
+        (shared.child_numbers.clone(), shared.child_origin)
+    });
+    assert_eq!(
+        numbers.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert!(origin.is_some());
+    // Close window 2: the next child takes its number back.
+    let second = numbers[1].0;
+    let handle = visual
+        .windows()
+        .into_iter()
+        .find(|window| window.window_id() == second)
+        .expect("child 2");
+    handle
+        .update(visual, |_, window, _| window.remove_window())
+        .expect("close");
+    visual.run_until_parked();
+    visual.simulate_click(layout::open_child(), Modifiers::none());
+    visual.run_until_parked();
+    let numbers = visual.read_entity(&shared, |shared, _| shared.child_numbers.clone());
+    assert_eq!(
+        numbers.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+        [1, 3, 2]
+    );
+    // State passes between windows: a child sees what another window wrote.
+    let child = visual
+        .windows()
+        .into_iter()
+        .find(|window| window.window_id() == numbers[0].0)
+        .and_then(|window| window.downcast::<crate::ui::ChildView>())
+        .expect("child 1");
+    shared.update(visual, |shared, _| shared.counter += 2);
+    let seen = child
+        .read_with(visual, |view, cx| view.shared.read(cx).counter)
+        .expect("read child");
+    assert_eq!(seen, 2);
+}
+
+#[gpui::test]
 fn ui_closing_main_closes_children(cx: &mut TestAppContext) {
     let (main, visual) = open_main(cx, None);
     for _ in 0..3 {
