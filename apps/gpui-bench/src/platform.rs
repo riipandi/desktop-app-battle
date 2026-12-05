@@ -505,7 +505,7 @@ pub fn set_hide_from_dock(hide: bool) -> bool {
 }
 
 /// True when the app currently runs with the Accessory activation policy.
-fn is_hidden_from_dock() -> bool {
+pub fn is_hidden_from_dock() -> bool {
     #[cfg(all(target_os = "macos", not(test)))]
     {
         mac::activation_policy() == Some(1)
@@ -585,7 +585,9 @@ pub fn display_refresh_hz(window: &Window) -> Option<f64> {
 }
 
 /// Prints `WINDOW_ID=<id> NAME=<name>` so scripts can capture the window.
-pub fn announce_window(window: &Window, name: &str) {
+pub fn announce_window(window: &Window, cx: &mut gpui::App, name: &str) {
+    // Tray-only mode: an open window needs the menu bar, so the app turns Regular.
+    crate::actions::sync_activation_policy(cx, 1, &format!("window opened: {name}"));
     if let Some(id) = window_number(window) {
         println!("WINDOW_ID={id} NAME={name}");
         log::info!("window opened: {name} (id {id})");

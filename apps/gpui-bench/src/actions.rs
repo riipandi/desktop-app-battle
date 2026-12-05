@@ -616,21 +616,46 @@ pub fn toggle_hide_from_dock(cx: &mut App) {
     set_hide_from_dock(cx, hide);
 }
 
-pub fn set_hide_from_dock(cx: &mut App, hide: bool) {
-    if !crate::platform::set_hide_from_dock(hide) && cfg!(target_os = "macos") && !cfg!(test) {
+/// Tray-only means "no Dock icon and no menu bar while no window is open": the policy is
+/// Accessory only when Hide from Dock is on and no window is open.
+pub fn wants_accessory(hide_from_dock: bool, open_windows: usize) -> bool {
+    hide_from_dock && open_windows == 0
+}
+
+/// Applies `wants_accessory` to AppKit and logs a switch with its reason. `open_windows` is the
+/// number of windows that are open once the event that called this is done.
+pub fn sync_activation_policy(cx: &mut App, open_windows: usize, reason: &str) {
+    let hide = cx
+        .try_global::<UiState>()
+        .is_some_and(|state| state.hide_from_dock);
+    let accessory = wants_accessory(hide, open_windows);
+    if crate::platform::is_hidden_from_dock() == accessory {
+        return;
+    }
+    if !crate::platform::set_hide_from_dock(accessory) && cfg!(target_os = "macos") && !cfg!(test) {
         log::warn!("setActivationPolicy was refused");
     }
+    log::info!(
+        "activation policy: {} ({reason})",
+        if accessory { "accessory" } else { "regular" }
+    );
     // Read back from AppKit so scripts can see what the system accepted.
     crate::platform::announce_activation_policy();
+    if !accessory {
+        // AppKit shows the menu bar of the active app only.
+        cx.activate(true);
+    }
+}
+
+pub fn set_hide_from_dock(cx: &mut App, hide: bool) {
     log::info!("hide from dock: {hide}");
     cx.update_global::<UiState, _>(|state, _| state.hide_from_dock = hide);
+    // Switching on with a window open stays Regular until the last window closes.
+    let open = cx.windows().len();
+    sync_activation_policy(cx, open, "hide from dock changed");
     apply_menus(cx);
     if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
         tray.set_hide_from_dock(hide);
-    }
-    if !hide {
-        // Back to Regular: AppKit does not bring the menu bar back until the app is active.
-        cx.activate(true);
     }
 }
 

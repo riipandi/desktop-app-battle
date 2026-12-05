@@ -523,7 +523,7 @@ impl MainView {
             |window, cx| {
                 first_frame = Some(frame_presented(window));
                 platform::hide_traffic_lights(window);
-                platform::announce_window(window, &format!("child-{}", index + 1));
+                platform::announce_window(window, cx, &format!("child-{}", index + 1));
                 cx.new(|cx| ChildView::new(index, detail, shared.clone(), window, cx))
             },
         );
@@ -598,7 +598,7 @@ impl MainView {
                 ..Default::default()
             },
             |window, cx| {
-                platform::announce_window(window, "fonts");
+                platform::announce_window(window, cx, "fonts");
                 cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
@@ -635,7 +635,7 @@ impl MainView {
                 ..Default::default()
             },
             |window, cx| {
-                platform::announce_window(window, "layout");
+                platform::announce_window(window, cx, "layout");
                 cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
@@ -674,7 +674,7 @@ impl MainView {
                 ..Default::default()
             },
             |window, cx| {
-                platform::announce_window(window, "charts");
+                platform::announce_window(window, cx, "charts");
                 cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
@@ -715,7 +715,7 @@ impl MainView {
                 ..Default::default()
             },
             |window, cx| {
-                platform::announce_window(window, "webview");
+                platform::announce_window(window, cx, "webview");
                 cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
@@ -760,7 +760,7 @@ impl MainView {
                 ..Default::default()
             },
             |window, cx| {
-                platform::announce_window(window, "terminal");
+                platform::announce_window(window, cx, "terminal");
                 cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
@@ -817,7 +817,7 @@ impl MainView {
                 ..Default::default()
             },
             |window, cx| {
-                platform::announce_window(window, "images");
+                platform::announce_window(window, cx, "images");
                 cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
@@ -858,7 +858,7 @@ impl MainView {
                 ..Default::default()
             },
             |window, cx| {
-                platform::announce_window(window, "editor");
+                platform::announce_window(window, cx, "editor");
                 let panel = cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
@@ -906,7 +906,7 @@ impl MainView {
                 ..Default::default()
             },
             |window, cx| {
-                platform::announce_window(window, "about");
+                platform::announce_window(window, cx, "about");
                 cx.new(|cx| crate::about::AboutView::new(window, cx, false))
             },
         );
@@ -2174,8 +2174,8 @@ pub fn quit_app(cx: &mut App) {
 }
 
 /// Opens the main window and wires the lifecycle: closing it closes every other window and
-/// quits, or when the app keeps running (tray-only, Keep Running When Closed) stays alive (child windows are not tied to the
-/// parent by GPUI, so this is done by hand).
+/// quits, or when the app keeps running (tray-only, Keep Running When Closed) stays alive.
+/// Child windows are not tied to the parent by GPUI, so this is done by hand.
 pub fn open_main_window(
     cx: &mut App,
     shared: Entity<Shared>,
@@ -2210,7 +2210,7 @@ pub fn open_main_window(
             ..Default::default()
         },
         |window, cx| {
-            platform::announce_window(window, "main");
+            platform::announce_window(window, cx, "main");
             cx.new(|cx| MainView::new(view_shared, window_endpoints, window, cx))
         },
     )?;
@@ -2249,6 +2249,8 @@ pub fn open_main_window(
                 tray.set_hidden(true);
             }
         }
+        // Tray-only: with the last window gone the app turns Accessory (no menu bar, no Dock).
+        crate::actions::sync_activation_policy(cx, open.len(), "last window closed");
         shared.update(cx, |shared, cx| {
             shared.children.retain(|child| open.contains(child));
             shared

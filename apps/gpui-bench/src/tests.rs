@@ -262,6 +262,18 @@ fn ui_keep_running_survives_main_close_and_is_saved(cx: &mut TestAppContext) {
     )));
 }
 
+#[test]
+fn accessory_only_when_hidden_from_dock_with_no_window() {
+    use crate::actions::wants_accessory;
+    assert!(wants_accessory(true, 0));
+    // A window needs the menu bar: Regular while any window is open.
+    assert!(!wants_accessory(true, 1));
+    assert!(!wants_accessory(true, 6));
+    // Hide from Dock off: always Regular.
+    assert!(!wants_accessory(false, 0));
+    assert!(!wants_accessory(false, 2));
+}
+
 #[gpui::test]
 fn ui_closing_main_closes_children(cx: &mut TestAppContext) {
     let (main, visual) = open_main(cx, None);

@@ -329,10 +329,6 @@ fn launch(
         sidebar_collapsed: cli.sidebar_collapsed,
         ..Default::default()
     });
-    if cli.tray_only {
-        platform::set_hide_from_dock(true);
-        platform::announce_activation_policy();
-    }
     if let Some(dir) = cli.fixtures.clone() {
         editor::set_fixtures_dir(dir);
     }
@@ -375,6 +371,10 @@ fn launch(
         }
     };
     cx.activate(true);
+    if cli.tray_only {
+        // Started tray-only with the main window shown: Regular until it closes.
+        platform::announce_activation_policy();
+    }
 
     let dark = main
         .update(cx, |_, window, _| {
