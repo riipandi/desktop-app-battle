@@ -2537,18 +2537,18 @@ impl Bench {
                                                                     "{:.2}",
                                                                     row.price
                                                                 ));
-                                                                let spark = metrics
-                                                                    .as_ref()
-                                                                    .and_then(|m| m.spark(row.id));
-                                                                cells.cell(|ui| {
                                                                 cells.text(grid::format_created(
                                                                     row.created_at(),
                                                                 ));
+                                                                let spark = metrics
+                                                                    .as_ref()
+                                                                    .and_then(|m| m.spark(row.id));
+                                                                let color = palette.series
+                                                                    [row.id.rem_euclid(4) as usize];
+                                                                cells.cell(|ui| {
                                                                     charts_ui::sparkline(
                                                                         ui, spark, color,
                                                                     )
-                                                                let color = palette.series
-                                                                    [row.id.rem_euclid(4) as usize];
                                                                 });
                                                             });
                                                         self.table_rect =
