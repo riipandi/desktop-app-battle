@@ -207,10 +207,14 @@ pub fn main_options(config: &Config, keymap: &Keymap) -> Options {
 
 /// Children are frameless and transparent: custom buttons, rounded corners, translucent fill.
 pub fn child_options(n: u32) -> Options {
-    Options::new(child_title(n))
+    let options = Options::new(child_title(n))
         .size(400, 300)
         .decorations(false)
-        .transparent(true)
+        .transparent(true);
+    match platform::cascade(MAIN_TITLE, n, 400.0, 300.0) {
+        Some((x, y)) => options.position(x as f32, y as f32),
+        None => options,
+    }
 }
 
 pub fn fonts_options() -> Options {
