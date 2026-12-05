@@ -1934,7 +1934,7 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
             let csv = name == "files-csv";
             let file = if csv { "data.csv" } else { "doc.md" };
             let dir = crate::editor::fixture_dir(s.cfg.fixtures.as_deref(), "files", file);
-            s.files.then_sort = csv.then_some("score");
+            s.files.then_sort = csv.then_some("name");
             if let Some(path) = dir.map(|d| d.join(file)) {
                 s.open_path(path, tx);
             }
