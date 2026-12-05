@@ -206,6 +206,9 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
   scheme, file associations, opening files dropped on the Dock icon.
 - **Autostart, Dock, and taskbar**: login item, Dock badge, taskbar progress, Dock menu.
 - **Secure storage**: Keychain / Credential Manager / Secret Service.
+- **App folders and logging**: an API for the per-user data, config, cache, and log folders
+  (`~/Library/Application Support`, `~/Library/Logs` on macOS), and a built-in logger or log file
+  with levels and rotation. Record what is built in and what the app had to write.
 - **Animation and micro-interactions**: animation/transition API, springs, interruptible
   animations, Reduce Motion, and how much code the micro-animations in `docs/design.md` "Motion"
   need (hover, press, focus, toggles, row selection, tooltips, banners, progress).
@@ -387,7 +390,8 @@ layout, labels, formatting, styling, and every state (empty, loading, error, dis
      Cmd+-, Cmd+0, scales UI text), Enter Full Screen (Ctrl+Cmd+F on macOS, F11 elsewhere).
    - **Window**: Minimize (Cmd+M), Zoom, Bring All to Front, and the list of open windows
      (macOS adds this automatically when the menu is registered as the Windows menu).
-   - **Help**: Documentation (opens a URL), and on macOS the system Help search field.
+   - **Help**: Documentation (opens a URL), Show Log Folder (opens the log folder in Finder), and
+     on macOS the system Help search field.
    - Dynamic state: "Insert 10k" is disabled while a DB write runs; the dark-mode checkmark
      follows the current appearance.
    - Context menu (right-click) on a list row: Copy Name, Copy as JSON, Delete Row.
@@ -521,7 +525,24 @@ app, gaps recorded instead of faked.
     login shell through the engine above, Obel Mono at 13 px, 10,000 lines of scrollback, selection
     with copy, and resize reflow. The `term-*` scenarios run fixed commands (`cat` of
     `results/tmp/files/term-10mb.txt`, an echo loop) instead of an interactive shell.
-20. **New scenarios**: `input-latency`, `textarea-type`, `editor-open`, `editor-type`,
+20. **App data and logs**: the installed app keeps its files where macOS expects them. Data folder:
+    `APP_DATA_DIR`, else the framework's own app-folder API if it has one, else
+    `~/Library/Application Support/dev.battle.<key>`. Log folder: `APP_LOG_DIR`, else the
+    framework's API, else `~/Library/Logs/dev.battle.<key>` (Console.app lists it). Use
+    `shared/app_log.rs` (copied unchanged) for the lookup and the log file `<key>-bench.log`.
+    - The data folder holds `battle.db` and the fixture folders `editor/`, `images/`, `files/`
+      (`make install-data APP=<key>` copies them from `results/tmp`). Lookup order for each: the
+      CLI flag (`--db`, `--fixtures`, and the rest), then the data folder, then `results/tmp`
+      found above the working directory or the executable. Without `battle.db`, the grid shows
+      its empty state.
+    - Log, at `info`: one startup line (version, framework and pinned revision, PID, arguments,
+      both folders), window open and close, each DB, HTTP, file, and update operation with its
+      duration and any error, deep links and opened files, tray-only switches, the quit reason,
+      and panics (through the shared panic hook). No per-frame or per-row records; `RUST_LOG`
+      raises the app's level for debugging.
+    - Scenarios and benchmarks keep passing explicit flags, so their numbers do not depend on the
+      folders.
+21. **New scenarios**: `input-latency`, `textarea-type`, `editor-open`, `editor-type`,
     `editor-scroll`, `layout-stress`, `resize`, `images`, `panic-bg`, `csv-load`, `csv-sort`,
     `md-load`, `md-scroll`, `file-watch`, `routes`, `webview`, `theme-switch`, `chart-stream`,
     `chart-interact`, `term-flood`, `term-echo`, `term-resize`, with the same JSON output and

@@ -32,7 +32,7 @@ endef
 cargo_tool = if command -v cargo-binstall >/dev/null 2>&1; then $(CARGO) binstall --no-confirm $(1); else $(CARGO) install $(1) --locked; fi
 
 .PHONY: check-diagrams check-shared help prepare build run test check lint fmt fmt-md lint-md lint-sh
-.PHONY: bundles update-e2e icon seed fixtures fixtures-editor fixtures-images fixtures-files serve machine-info bench
+.PHONY: bundles update-e2e icon seed install-data fixtures fixtures-editor fixtures-images fixtures-files serve machine-info bench
 .PHONY: bench-startup bench-scenario bench-size bench-build bench-test bench-iterate
 .PHONY: bench-audit bench-soak health stats clean clean-results
 
@@ -77,13 +77,24 @@ lint-sh: ## Syntax-check scripts (bash -n, shellcheck if installed)
 	@if command -v shellcheck >/dev/null 2>&1; then shellcheck -x scripts/*.sh; \
 	 else echo "shellcheck not installed; ran bash -n only (make prepare)"; fi
 
-check-shared: ## Verify apps/*/src/term_input.rs match shared/term_input.rs (SHA-256)
+check-shared: ## Verify the copies in apps/*/src match shared/ (term_input.rs, app_log.rs; SHA-256)
 	@scripts/check-shared.sh
 
 # ─── Fixtures ───────────────────────────────────────────────────────────────
 
 seed: ## Generate the deterministic SQLite seed DB (SEED_DB=results/tmp/seed.db)
 	@scripts/seed-db.sh $(SEED_DB)
+
+install-data: ## Copy the seed DB (as battle.db, replaced) and the editor, image, and file fixtures into each app's data folder (APP_DATA_DIR, default ~/Library/Application Support/dev.battle.<key>)
+	@$(_check_app)set -eu; for f in $(SEED_DB) $(EDITOR_DIR) $(IMAGES_DIR) $(FILES_DIR); do \
+	  [ -e "$$f" ] || { echo "missing $$f: run make seed fixtures-editor fixtures-images fixtures-files" >&2; exit 1; }; \
+	done; \
+	for k in $(APPS); do \
+	  d="$${APP_DATA_DIR:-$$HOME/Library/Application Support/dev.battle.$$k}"; \
+	  mkdir -p "$$d"; cp "$(SEED_DB)" "$$d/battle.db"; \
+	  mkdir -p "$$d/editor" "$$d/images" "$$d/files"; cp -R "$(EDITOR_DIR)/." "$$d/editor/"; cp -R "$(IMAGES_DIR)/." "$$d/images/"; cp -R "$(FILES_DIR)/." "$$d/files/"; \
+	  printf '%s -> %s\n' "$$k" "$$d"; \
+	done
 
 fixtures: ## Generate HTTP JSON fixtures from the seed DB
 	@scripts/http-fixtures.sh $(HTTP_DIR)
