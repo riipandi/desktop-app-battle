@@ -429,6 +429,18 @@ fn children_cascade_by_24_points_and_stay_on_screen() {
     assert_eq!(edge, (1040.0, 550.0));
 }
 
+#[test]
+fn every_recent_label_maps_back_to_its_action() {
+    for (label, action) in [
+        ("Check for Updates", "check_updates"),
+        ("New Window", "open_child"),
+        ("Load from DB", "load"),
+        ("Fetch from HTTP", "fetch"),
+    ] {
+        assert_eq!(app::recent_action(label), action);
+    }
+}
+
 // ---- themes -------------------------------------------------------------------------------
 
 /// The fill of every drawn instance, in paint order: what a theme changes.

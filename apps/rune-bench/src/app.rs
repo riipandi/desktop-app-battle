@@ -1305,6 +1305,16 @@ fn about_item() -> MenuItem<State> {
     }
 }
 
+/// The action a File > Recent entry (the label `note_recent` stored) runs again.
+pub fn recent_action(label: &str) -> &'static str {
+    match label {
+        "Check for Updates" => "check_updates",
+        "New Window" => "open_child",
+        "Fetch from HTTP" => "fetch",
+        _ => "load",
+    }
+}
+
 fn menu_action(title: &str, action: &'static str) -> MenuItem<State> {
     let mut item = MenuItem::with_action(title, move |s: &mut State, tx: &mut Tx| {
         s.run_action(action, tx)
@@ -1361,9 +1371,12 @@ pub fn menu_items(
             .iter()
             .enumerate()
             .map(|(i, label)| {
-                MenuItem::with_action(label.clone(), |_: &mut State, _: &mut Tx| {})
-                    .id(format!("recent-{i}"))
-                    .enabled(false)
+                // Choosing an entry runs the action again.
+                let action = recent_action(label);
+                MenuItem::with_action(label.clone(), move |s: &mut State, tx: &mut Tx| {
+                    s.run_action(action, tx)
+                })
+                .id(format!("recent-{i}"))
             })
             .collect()
     };
@@ -1467,19 +1480,6 @@ fn on_fonts_close(s: &mut State, _tx: &mut Tx) {
     s.fonts_open = false;
 }
 
-pub fn on_main_close(s: &mut State, _tx: &mut Tx) {
-    s.close_all();
-}
-
-/// Called every frame of the main window.
-pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
-    s.sync_menu();
-    crate::tray::set_menu_state(s.hide_dock, s.main_shown);
-    crate::tray::tick(s.writing || s.fetching || s.tray_forced, s.progress, tx);
-    if let Some(y) = s.home_restore.take()
-        && s.route() == Route::Home
-    {
-        tx.scroll_to_y("list", y);
 /// Where a new child opens (top-left, logical points): centered over the main window when no
 /// other child is open, otherwise 24 px right and down from `prev`, kept inside the work area.
 pub fn child_position(
@@ -1509,6 +1509,19 @@ pub fn on_main_placement(
     false
 }
 
+pub fn on_main_close(s: &mut State, _tx: &mut Tx) {
+    s.close_all();
+}
+
+/// Called every frame of the main window.
+pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
+    s.sync_menu();
+    crate::tray::set_menu_state(s.hide_dock, s.main_shown);
+    crate::tray::tick(s.writing || s.fetching || s.tray_forced, s.progress, tx);
+    if let Some(y) = s.home_restore.take()
+        && s.route() == Route::Home
+    {
+        tx.scroll_to_y("list", y);
     }
     let mut changed = s.take_answer();
     changed |= s.images_poll();
