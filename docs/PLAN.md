@@ -36,7 +36,7 @@ flowchart LR
 
 ## Phase 1: finish batch B
 
-| Item (AGENTS.md "Test app, phase 2")            | Scenarios                                                                       |
+| Item (docs/test-app.md "Phase 2")               | Scenarios                                                                       |
 | ----------------------------------------------- | ------------------------------------------------------------------------------- |
 | 15 Routing                                      | `routes`                                                                        |
 | 17 Themes                                       | `theme-switch`                                                                  |
@@ -82,8 +82,8 @@ Done when the same condition as phase 1 holds for these items.
   verify, replace, relaunch, plus a tampered-manifest check. The script never touches
   `/Applications`.
 - DMG: the volume icon is set (`.VolumeIcon.icns` and the custom-icon flag, checked on all three
-  DMGs). KI-031 (license page) stays a gap by decision; no custom `hdiutil` step. Still to do:
-  check the layout with a screenshot of the mounted volume.
+  DMGs). KI-031 (license page) stays a gap by decision; no custom `hdiutil` step. The layout is
+  checked by screenshot (`docs/screenshots/<key>/dmg-*.png`).
 - Measure `.app` and `.dmg` size and packaging time (already in `dist/bundles.json`).
 
 ## Phase 4: verification and screenshots
@@ -95,7 +95,7 @@ The hands-on checks are listed per app in [`VERIFY.md`](VERIFY.md).
 - Real-input checks that scripts could not do: KI-040 to KI-046 (tray menu clicks, menu bar,
   global hotkey, Show from tray in tray-only mode, About Opt+click, light/dark switch while
   running). Free Ctrl+Opt+Cmd+B first (another process holds it on the test machine).
-- Static screenshots of every state in AGENTS.md "Screenshots", light and dark, with
+- Static screenshots of every state in docs/test-app.md "Screenshots", light and dark, with
   `screencapture`, into `docs/screenshots/<key>/`.
 - Interaction demos recorded by the user with Screendrop (tray animation, live resize, scrolling,
   theme switch); agents cut clips through the Screendrop MCP server.
@@ -113,7 +113,7 @@ Needs AC power, other apps closed, display awake, and no builds running.
 4. Soak: `scripts/bench-all.sh --with-soak` per app (about 1 hour each).
 5. Commit raw results per framework (`results/<date>/`).
 
-Done when every metric in AGENTS.md criteria A and B has a raw file for each framework, or a
+Done when every metric in docs/criteria.md sections A and B has a raw file for each framework, or a
 recorded reason it cannot be measured.
 
 ## Phase 6: final report

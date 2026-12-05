@@ -343,8 +343,8 @@ empty state, a child window, the Fonts window and the About window (captured wit
   (request to first presented frame) and `Close`; the counter button is gone. Fonts has one row per
   font and weight (`Allo Regular` and so on); About has `Copy Version Info`; the tray menu is
   `Hide Battle CPUI` (the label follows the window state), `Open Window`, `Check for Updates…`,
-  `Hide from Dock`, a separator and `Quit Battle CPUI`. Menu bar labels follow AGENTS.md item 3
-  (`New Window`, `Load from DB`, `Insert 10k`, `Toggle Dark Mode`, `Reset Zoom`).
+  `Hide from Dock`, a separator and `Quit Battle CPUI`. Menu bar labels follow docs/test-app.md item
+  3 (`New Window`, `Load from DB`, `Insert 10k`, `Toggle Dark Mode`, `Reset Zoom`).
 - **Deviations** (KNOWN_ISSUES): no alternating row background (KI-050), focus ring 3 px (KI-051),
   search field in the interface font (KI-010); the toolbar now wraps (KI-052, fixed). Not framework
   caused: Allo ships Regular, Medium and Bold only, so the "semibold" title uses Bold; the bold
@@ -1163,7 +1163,7 @@ Verdict: **no router in cpui; hand-built** (`apps/cpui-bench/src/router.rs`, 150
 - Lazy loading: nothing to do, a route's widgets exist only while it is drawn. The Files and Editor
   routes show an empty state until those windows are built (ledger items 16 and 1).
 - Detail route from the list: double click opens `/item/<id>`; Enter still opens a child window
-  (AGENTS.md, test app item 3), because `Table::activated` reports both the same way and the app
+  (docs/test-app.md, item 3), because `Table::activated` reports both the same way and the app
   tells them apart by looking at the Enter key in the frame's input.
 - Deep link `battle://route/<path>` is out of scope here (verified at packaging, phase 2 item 9).
 - Nested routes inside a child window: not built.

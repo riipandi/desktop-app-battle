@@ -10,7 +10,7 @@ usage() {
 Usage: $SCRIPT_NAME [--skip-build] [--out=DIR] [--version=X.Y.Z] [--app-only] [key...]
 
 Packages apps/<key>-bench (default: every app that exists) with cargo-packager,
-using the shared branding from AGENTS.md "Packaging stage":
+using the shared branding from docs/test-app.md "Packaging stage":
 
   product name  Battle <Framework>      bundle id  dev.battle.<key>
   icon          assets/icon/AppIcon.icns

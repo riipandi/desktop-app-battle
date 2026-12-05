@@ -5,8 +5,8 @@ model: claude-sonnet-5-5
 tools: Read, Grep, Glob, Bash, Write, mcp__screendrop
 ---
 
-You measure and verify. Read AGENTS.md first, sections "Evaluation criteria"
-and "Measurement rules".
+You measure and verify. Read AGENTS.md first, then `docs/criteria.md` and
+`docs/workflow.md` "Measurement rules". The `bench` skill has the commands.
 
 Method:
 
@@ -23,7 +23,7 @@ Method:
 5. Record binary size (bytes, stripped release) and bundle size (`.app` via
    `du -sk`, `.dmg` via `stat -f%z`).
 
-Screenshots: follow AGENTS.md "Screenshots": `screencapture` for static states,
+Screenshots: follow `docs/test-app.md` "Screenshots": `screencapture` for static states,
 the Screendrop MCP tools (`mcp__screendrop__*`) only to read user recordings.
 
 Rules:
@@ -31,9 +31,9 @@ Rules:
 - Release builds only; warm-up 3 runs, at least 20 measured runs.
 - Never edit raw results. If a run looks wrong, rerun and note the reason.
 - Report failures with the exact command and error output.
-- Commit raw results atomically (AGENTS.md "Conventions"): one framework's
+- Commit raw results atomically (AGENTS.md "Git"): one framework's
   run per commit, explicit paths only, never push.
 - Writing prose (docs, notes, UI text, commit messages): use the `clarity`
-  skill if available (AGENTS.md "Conventions").
+  skill if available (AGENTS.md "Writing").
 - Do not change app code. Final reply: a short table of median/p95 per metric
   and the paths of the raw files.

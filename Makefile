@@ -13,7 +13,7 @@ IMAGES_DIR ?= results/tmp/images
 FILES_DIR  ?= results/tmp/files
 SOAK_DURATION ?= 3600
 
-# Each app is a standalone crate (see AGENTS.md), so every cargo target loops
+# Each app is a standalone crate (see docs/workflow.md), so every cargo target loops
 # over apps/<key>-bench. Select one with APP=gpui (default: all).
 _check_app = $(if $(filter-out $(KEYS),$(APPS)),$(error APP must be one of: all $(KEYS)))
 

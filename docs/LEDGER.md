@@ -15,7 +15,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 
 ### Phase 1
 
-| #   | Item (AGENTS.md "Test app")                     | rune           | cpui                  | gpui           |
+| #   | Item (docs/test-app.md)                         | rune           | cpui                  | gpui           |
 | --- | ----------------------------------------------- | -------------- | --------------------- | -------------- |
 | 1   | Main window, custom titlebar, 10,000-row list   | done           | done                  | done           |
 | 1b  | Data grid (sortable, resizable columns)         | done           | done                  | done           |
@@ -38,7 +38,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 
 ### Phase 2
 
-| #   | Item (AGENTS.md "Test app, phase 2")  | rune           | cpui           | gpui           |
+| #   | Item (docs/test-app.md "Phase 2")     | rune           | cpui           | gpui           |
 | --- | ------------------------------------- | -------------- | -------------- | -------------- |
 | 1   | Editor window (textarea, code editor) | partial KI-083 | partial KI-010 | partial KI-066 |
 | 2   | Layout window                         | partial KI-090 | partial KI-067 | partial KI-068 |

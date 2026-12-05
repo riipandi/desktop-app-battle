@@ -1,7 +1,7 @@
 # Screenshots
 
 The same screens for the three apps, light then dark, from
-[`AGENTS.md`](../../AGENTS.md) "Screenshots". Each table has the light shot in the first row and
+[`test-app.md`](../test-app.md#screenshots). Each table has the light shot in the first row and
 the dark shot in the second. Images are 2x PNGs.
 
 How they were taken:

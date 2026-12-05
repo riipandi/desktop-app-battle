@@ -1,8 +1,7 @@
 # Desktop App Battle
 
-This project builds the same test app in three Rust desktop UI frameworks and compares them on
-measured performance, size, features, and developer experience, to decide which one to build a
-real app with.
+The same desktop app, built three times in three Rust UI frameworks, measured the same way, to
+decide which framework to build a real app with.
 
 | Key    | Framework                                                           | Version used       | Rendering          |
 | ------ | ------------------------------------------------------------------- | ------------------ | ------------------ |
@@ -10,45 +9,63 @@ real app with.
 | `cpui` | [CPUI](https://github.com/DEEIX-AI/cpui)                            | git `f4a1586`      | CPU (softbuffer)   |
 | `gpui` | [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) | crates.io `=0.2.2` | GPU (Metal)        |
 
+## Where it stands
+
+All three apps implement the full test app (phase 1 and phase 2) and package into a signed `.app`
+and `.dmg` with a working auto-update. What is left: hands-on checks at the machine, the full
+benchmark, and the final report.
+
+| Stage                                 | State                                                                                |
+| ------------------------------------- | ------------------------------------------------------------------------------------ |
+| Research per framework                | Done ([research notes](docs/research/))                                              |
+| Test app, phase 1 and phase 2         | Done ([ledger](docs/LEDGER.md))                                                      |
+| Packaging and update                  | Done ([phase 3 report](docs/reports/2026-12-05-phase3.md))                           |
+| Hands-on verification and screenshots | In progress ([VERIFY.md](docs/VERIFY.md), [screenshots](docs/screenshots/README.md)) |
+| Full benchmark                        | Not started ([plan](docs/PLAN.md), phase 5)                                          |
+| Final report (`docs/REPORT.md`)       | Not started                                                                          |
+
+Results so far, none of them final:
+
+- [Initial report](docs/reports/2026-12-04-initial.md): first numbers after phase 1.
+- [Phase 3 report](docs/reports/2026-12-05-phase3.md): feature counts, sizes, packaging, update.
+- [Quick benchmark](docs/reports/2026-12-05-quick-bench.md): a short run, with corrections.
+- [DX scores](docs/dx-scores.md): developer experience, scored from the friction logs.
+
 ## What is compared
 
 - **Performance**: cold start, memory, idle CPU, GPU and energy use, frame times while scrolling
-  and resizing, input latency (textarea, code editor), layout cost, SQLite, HTTP, file
-  loading (CSV, Markdown), route switching, web view load, soak test for leaks.
-- **Size and time**: binary and `.dmg` size, dependency count, clean/incremental build, test
-  build and run, edit-to-screen loop with and without hot reload.
-- **Features**: multi-window, tray, application menu (including the macOS app menu), keyboard
-  shortcuts, custom titlebar and window styling, fonts (system and embedded), text editing, layout
-  system, themes, screen routing, web view (WebGL test page), accessibility, IME and i18n, clipboard
-  and drag and drop, dialogs, packaging with custom icon and DMG, auto-update, testing support.
-- **Developer experience**: API ergonomics, docs, compiler and runtime errors, debugging, how
-  often an AI agent guessed the API wrong; scored 1 to 5 from a friction log kept while building.
-- **Quality and project health**: `cargo audit`/`deny`, unsafe code, notarization, bus factor,
-  release cadence, issue response time.
+  and resizing, input latency, layout cost, SQLite, HTTP, CSV and Markdown loading, route
+  switching, web view load, and a soak test for leaks.
+- **Size and time**: binary and `.dmg` size, dependency count, build and test times, and the
+  edit-to-screen loop with and without hot reload.
+- **Features**: windows, tray, menus, shortcuts, custom titlebar, fonts, text editing, layout,
+  themes, routing, web view, charts, terminal, accessibility, IME, drag and drop, dialogs,
+  packaging, auto-update, app data and logs, and testing support.
+- **Developer experience**: API, docs, errors, debugging, and how often an AI agent guessed the
+  API wrong, scored 1 to 5 from a friction log kept while building.
+- **Quality and project health**: `cargo audit` and `deny`, unsafe code, notarization, bus
+  factor, release cadence, issue response time.
 
-The full list with how each item is measured is in [AGENTS.md](AGENTS.md#evaluation-criteria).
+Each item and how it is measured: [docs/criteria.md](docs/criteria.md). The app it runs on:
+[docs/test-app.md](docs/test-app.md).
 
-## Methodology
+## How it is kept fair
 
-- One spec, three apps: `apps/<key>-bench` implement the same windows, menus, data panels, and
-  CLI scenarios. A missing feature is recorded as a gap, never faked.
-- Each app is a standalone crate (no shared workspace) with the same release profile. The
-  framework is pinned exactly (`gpui =0.2.2`, `rune` and `cpui` by git commit) and every app
-  commits its `Cargo.lock`.
-- Shared, deterministic inputs: one SQLite seed DB, local HTTP fixture server, generated CSV,
-  Markdown, editor, and image fixtures, the same embedded fonts ([Allo], [Obel Mono]).
-- Apps report their own metrics (first frame, frame times, latency) as JSON; scripts add
-  external ones (`hyperfine`, RSS, `powermetrics`, `footprint`).
-- macOS arm64, release builds, on AC power; 3 warm-up and ≥ 20 measured runs; median and p95.
-- Raw results are kept in `results/<date>/` and every number in the report links to them.
-- Every feature claim cites a source line, a doc link, or a working example.
-
-How the pieces fit:
+- One spec, three apps. A feature a framework lacks is recorded as a gap, never faked.
+- Each app is its own crate with the same release profile. The framework is pinned exactly, and
+  every supporting crate (SQLite, HTTP, CSV, Markdown, terminal) resolves to the same version in
+  every app.
+- The same inputs for all: one SQLite seed database, a local HTTP fixture server, generated files,
+  and the same embedded fonts ([Allo], [Obel Mono]).
+- Apps report their own timings (first frame, frame times, latency) as one JSON line; scripts add
+  outside measurements (`hyperfine`, RSS, `powermetrics`, `footprint`).
+- macOS arm64, release builds, on AC power, 3 warm-up and at least 20 measured runs, median and
+  p95. Raw results stay in `results/<date>/` and every reported number links to them.
 
 ```mermaid
 flowchart LR
-  spec["Spec<br/>AGENTS.md, docs/design.md,<br/>docs/scenario-schema.md"] --> apps
-  fixtures["Deterministic inputs<br/>SQLite seed, HTTP fixtures,<br/>files, fonts, icons"] --> apps
+  spec["Spec<br/>docs/test-app.md, docs/design.md,<br/>docs/scenario-schema.md"] --> apps
+  fixtures["Same inputs<br/>SQLite seed, HTTP fixtures,<br/>files, fonts, icons"] --> apps
   subgraph apps["Same test app in three frameworks"]
     rune["apps/rune-bench"]
     cpui["apps/cpui-bench"]
@@ -61,53 +78,32 @@ flowchart LR
   notes --> report
 ```
 
-## Status
+## Try it
 
-| Stage                               | State       |
-| ----------------------------------- | ----------- |
-| Research (`docs/research/<key>.md`) | Done        |
-| Measurement scripts and fixtures    | Done        |
-| Bench apps, phase 1                 | Done        |
-| Bench apps, phase 2 and packaging   | Planned     |
-| Benchmarks and report               | Planned     |
-
-Early findings from the research, before any measurement:
-
-- **GPUI** is the most mature, but the last crates.io release is from October 2025 and newer
-  work lives only in the Zed repo. Tray and global hotkeys need external crates.
-- **Rune** is the only one with a built-in tray; it is pre-release and git-only.
-- **CPUI** renders on the CPU, is immediate-mode, and its repository was created on
-  2026-11-28. It has no tray or built-in executor, and its docs point to `cargo-packager` for
-  bundling.
-
-Remaining work: [plan](docs/PLAN.md); status per item: [ledger](docs/LEDGER.md). Preliminary numbers
-and findings: [initial report](docs/reports/2026-12-04-initial.md); status after packaging:
-[phase 3 report](docs/reports/2026-12-05-phase3.md);
-[quick benchmark](docs/reports/2026-12-05-quick-bench.md). Final results will be published in
-`docs/REPORT.md`.
-
-## Running it
+Needs macOS on Apple silicon (macOS 26 or later for packaging), Rust, and Xcode.
 
 ```sh
-make prepare            # install hyperfine, rumdl, cargo-packager, audit tools
-make build APP=gpui     # or APP=all
-make seed fixtures      # SQLite seed DB and HTTP fixtures
-make serve              # local fixture server (separate terminal)
-make bench APP=gpui     # all benchmarks for one app; results/<date>/
-make help               # everything else
+make prepare                     # install hyperfine, rumdl, cargo-packager, audit tools
+make seed fixtures               # SQLite seed DB and HTTP fixtures
+make serve                       # local fixture server (separate terminal)
+make run APP=gpui                # open one app with the seed data
+make bench APP=gpui              # every benchmark for one app, into results/<date>/
+make bundles                     # .app and .dmg for every app, into dist/
+make help                        # everything else
 ```
 
-## Layout
+To try an installed app: `make bundles`, copy the `.app` from `dist/` where you like, run
+`make install-data` to give it the seed data, and open it. It logs to
+`~/Library/Logs/dev.battle.<key>/`.
 
-```text
-apps/<key>-bench/   bench app per framework
-scripts/            measurement, fixture, and asset scripts
-assets/             embedded fonts, themes, app icon, DMG background
-docs/research/      per-framework research and DX notes
-results/            raw benchmark output
-```
+More commands and the measurement rules: [docs/workflow.md](docs/workflow.md).
 
-Contributors and AI agents: read [AGENTS.md](AGENTS.md) first.
+## Where to read next
+
+- [docs/README.md](docs/README.md): every document, by the question it answers.
+- [AGENTS.md](AGENTS.md): rules for contributors and AI agents.
+- If you use Claude Code or another agent, the `explain` skill answers questions about the project
+  (`/explain`, or `/explain benchmark` for one topic).
 
 [Allo]: https://allo.joshpuckett.me/
 [Obel Mono]: https://typographic.systems/obel-mono

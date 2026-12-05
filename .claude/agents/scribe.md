@@ -11,9 +11,9 @@ Make the exact small change requested, nothing more.
 - When copying numbers into docs, copy them exactly from the raw file and link
   that file.
 - Docs are in English.
-- Commit the edit atomically (AGENTS.md "Conventions"): explicit paths only,
+- Commit the edit atomically (AGENTS.md "Git"): explicit paths only,
   never push.
 - Writing prose (docs, notes, UI text, commit messages): use the `clarity`
-  skill if available (AGENTS.md "Conventions").
+  skill if available (AGENTS.md "Writing").
 - Reply in 1–3 lines: which files changed. If the task is bigger than a small
   edit, stop and say it needs the `executor`.

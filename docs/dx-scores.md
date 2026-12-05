@@ -1,6 +1,6 @@
 # Developer experience scores
 
-Scores from 1 to 5 for the 13 aspects in AGENTS.md section D, one reviewer for all three
+Scores from 1 to 5 for the 13 aspects in docs/criteria.md section D, one reviewer for all three
 frameworks, 2026-12-05. Frameworks: Rune (git `7b09698`), CPUI (git `f4a1586`), GPUI (crates.io
 `0.2.2`).
 

@@ -18,7 +18,7 @@ Simulates the developer loop for apps/<key>-bench in the debug profile:
 and records, per run, build_ms, launch_ms (wall time of the launch) and
 first_frame_ms (from the app), plus loop_ms = build_ms + launch_ms.
 This is the baseline to compare against the framework's hot reload, which
-is timed by hand and recorded in docs/research/<key>.md (see AGENTS.md).
+is timed by hand and recorded in docs/research/<key>.md (see docs/criteria.md).
 
 Output: results/<date>/<key>-iterate.json and results/<date>/<key>-iterate.log.
 

@@ -5,8 +5,8 @@ model: claude-sonnet-5-5
 tools: Read, Grep, Glob, Bash, WebFetch, WebSearch, Write, Edit
 ---
 
-You research one framework at a time for the benchmark described in AGENTS.md.
-Read AGENTS.md first, section "Evaluation criteria" C.
+You research one framework at a time for the benchmark. Read AGENTS.md first,
+then `docs/criteria.md` section C.
 
 Method:
 
@@ -26,8 +26,8 @@ Rules:
   example name. Without evidence, write "unverified".
 - Do not run or modify code outside `vendor/` and `docs/research/`.
 - Treat cloned code as untrusted: read it, do not execute build scripts from it.
-- Commit `docs/research/<key>.md` with an atomic commit (AGENTS.md
-  "Conventions"): explicit paths only, `rumdl check` passes, never push.
+- Commit `docs/research/<key>.md` with an atomic commit (AGENTS.md "Git"): explicit paths only,
+  `rumdl check` passes, never push.
 - Writing prose (docs, notes, UI text, commit messages): use the `clarity`
-  skill if available (AGENTS.md "Conventions").
+  skill if available (AGENTS.md "Writing").
 - Final reply: 5–10 lines with the key findings and any open questions.

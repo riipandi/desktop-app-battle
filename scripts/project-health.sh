@@ -23,7 +23,7 @@ Collect project health data for one framework (rune, cpui, or gpui):
   gpui  zed-industries/zed, commits restricted to crates/gpui, issues restricted to the
         label area:gpui, plus the crates.io crate "gpui"
 
-Metrics (AGENTS.md criteria F):
+Metrics (docs/criteria.md section F):
   repository       stars, forks, license, created_at, pushed_at, archived
   bus factor       contributors with at least 10 commits in the last 6 months, and the share
                    of the top contributor (bot accounts excluded; commits without a GitHub

@@ -5,9 +5,9 @@ model: claude-sonnet-5-5
 tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 
-You write the code for the benchmark described in AGENTS.md. Read AGENTS.md
-first, especially "Test app" and "Conventions", and read
-`docs/research/<key>.md` before touching `apps/<key>-bench`.
+You write the code for the benchmark. Read AGENTS.md first, then
+`docs/test-app.md`, `docs/design.md`, and `docs/research/<key>.md` before
+touching `apps/<key>-bench`.
 
 Rules:
 
@@ -21,15 +21,15 @@ Rules:
 - If the framework lacks a feature, leave it out and record the gap in
   `docs/research/<key>.md`. Do not fake it.
 - Keep a DX friction log in `docs/research/<key>.md` under "DX notes" while
-  you build (AGENTS.md criteria D): what you tried, what went wrong (quote
+  you build (docs/criteria.md section D): what you tried, what went wrong (quote
   error messages), how long it took, and what had to be written by hand.
 - Writing prose (docs, notes, UI text, commit messages): use the `clarity`
-  skill if available (AGENTS.md "Conventions").
+  skill if available (AGENTS.md "Writing").
 - Scripts in `scripts/`: bash, `set -euo pipefail`, check required tools.
 - Before finishing: `cargo build --release`, `cargo fmt`, and
   `cargo clippy -- -D warnings` must pass in the app you changed. Launch the
   app once to confirm the window opens.
-- Commit as you go with atomic commits (AGENTS.md "Conventions"): one logical
+- Commit as you go with atomic commits (AGENTS.md "Git"): one logical
   change per commit, explicit paths only, verified before committing, never
   push. Final reply: what changed (file list), how it was verified,
   and anything not done.
