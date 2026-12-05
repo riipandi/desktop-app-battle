@@ -90,6 +90,8 @@ Done when the same condition as phase 1 holds for these items.
 
 Needs the user at the machine for part of it.
 
+The hands-on checks are listed per app in [`VERIFY.md`](VERIFY.md).
+
 - Real-input checks that scripts could not do: KI-040 to KI-046 (tray menu clicks, menu bar,
   global hotkey, Show from tray in tray-only mode, About Opt+click, light/dark switch while
   running). Free Ctrl+Opt+Cmd+B first (another process holds it on the test machine).
