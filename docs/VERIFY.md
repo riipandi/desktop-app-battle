@@ -16,17 +16,18 @@ entry and the ledger cell.
 
 ## Tray, Dock, and menus
 
-| Check                                                                                         | Rune | CPUI | GPUI | KI                     |
-| --------------------------------------------------------------------------------------------- | ---- | ---- | ---- | ---------------------- |
-| Tray menu: Show, Hide, Open Window, Check for Updates…, Hide from Dock                        |      |      |      | KI-040, KI-045         |
-| Tray icon readable on a light and a dark menu bar                                             |      |      |      | KI-041                 |
-| Tray-only mode: Show from the tray brings the window to the front                             |      |      |      | KI-044, KI-045         |
-| Dock: right-click → Open Window; badge counts child windows                                   |      |      |      | KI-115, KI-117, KI-131 |
-| Settings → Launch at Login, then log out and in                                               |      |      |      | KI-117, KI-131         |
-| App menu → About with Option held opens the standard About panel                              |      |      |      | KI-046                 |
-| Services submenu filled; Help search finds menu items                                         |      |      |      | KI-040                 |
-| Titlebar drag moves the window; double-click zooms                                            |      |      |      | KI-040                 |
-| Tray-only: close button, Cmd+W, Cmd+Q keep the app in the tray; Show reopens; tray Quit exits |      |      |      | KI-143, KI-144         |
+| Check                                                                                                      | Rune | CPUI | GPUI | KI                     |
+| ---------------------------------------------------------------------------------------------------------- | ---- | ---- | ---- | ---------------------- |
+| Tray menu: Show, Hide, Open Window, Check for Updates…, Hide from Dock                                     |      |      |      | KI-040, KI-045         |
+| Tray icon readable on a light and a dark menu bar                                                          |      |      |      | KI-041                 |
+| Tray-only mode: Show from the tray brings the window to the front                                          |      |      |      | KI-044, KI-045         |
+| Dock: right-click → Open Window; badge counts child windows                                                |      |      |      | KI-115, KI-117, KI-131 |
+| Settings → Launch at Login, then log out and in                                                            |      |      |      | KI-117, KI-131         |
+| App menu → About with Option held opens the standard About panel                                           |      |      |      | KI-046                 |
+| Services submenu filled; Help search finds menu items                                                      |      |      |      | KI-040                 |
+| Titlebar drag moves the window; double-click zooms                                                         |      |      |      | KI-040                 |
+| Tray-only: close button, Cmd+W, Cmd+Q keep the app in the tray; Show reopens; tray Quit exits              |      |      |      | KI-143, KI-144         |
+| Keep Running When Closed on, regular mode: close main keeps Dock and tray; Dock click reopens; Cmd+Q quits |      |      |      |                        |
 
 ## Keyboard
 

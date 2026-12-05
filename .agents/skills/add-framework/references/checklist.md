@@ -42,7 +42,8 @@ Flags, same names and meaning as the other apps:
 - [ ] `--duration=<seconds>` for `idle`, `scroll`, `tray-anim`, `chart-stream`
 - [ ] `--db=<path>`, `--http-base=<url>`, `--update-url=<url>`, `--update-pubkey=<key>`
 - [ ] `--state=<name>` and `--theme=light|dark` (screenshot states, then `STATE_READY`)
-- [ ] `--native-titlebar`, `--no-embedded-fonts`, `--tray-only`, `--keymap=<file.json>`
+- [ ] `--native-titlebar`, `--no-embedded-fonts`, `--tray-only`, `--keep-running`,
+      `--keymap=<file.json>`
 - [ ] `--route=<path>`, `--sidebar=collapsed`, `--theme-file=<file.json>`
 - [ ] Fixture folder flag: `--fixtures=<dir>` (as Rune and GPUI; CPUI splits it into
       `--editor-dir`, `--images-dir`, `--files-dir`)
@@ -76,8 +77,11 @@ Environment and folders (phase 2 item 21):
 - [ ] 3 Tray: template icons from `assets/tray/`, menu (Show/Hide, Open Window, Check for
       Updates…, Hide from Dock, Quit) with design.md labels; busy icon; 10 fps animation with
       progress title and tooltip; ends on busy badge for 2 s
-- [ ] 3 Tray-only mode at runtime and with `--tray-only`; closing main or app-menu Quit keeps the
-      process and tray; only tray Quit exits; Show reopens main
+- [ ] 3 Tray-only mode at runtime and with `--tray-only`
+- [ ] 3 Closing and quitting per the table in item 3: "Keep Running When Closed" (tray menu and
+      Settings, `--keep-running`, saved as `keep_running` in `<data>/settings.json`); tray-only
+      always keeps running; only tray Quit exits in tray-only mode; tray Show, the hotkey, a Dock
+      icon click, and a deep link reopen main
 - [ ] 3 Application menu exactly as listed (App, File with Recent, Edit, View, Window, Help with
       Documentation and Show Log Folder); dynamic state (Insert 10k disabled while writing,
       dark-mode checkmark)

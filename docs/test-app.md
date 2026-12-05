@@ -39,10 +39,7 @@ layout, labels, formatting, styling, and every state (empty, loading, error, dis
    tray. The icon switches to the `busy` variant while a DB write or HTTP fetch runs. A "Hide from
    Dock" checkbox (tray menu and View menu) switches the app between a regular app and a tray-only
    app at runtime (no Dock icon, not in Cmd+Tab); `--tray-only` starts in that mode, and windows
-   stay reachable from the tray and the global hotkey. In tray-only mode, closing the main window
-   (close button, Cmd+W) or quitting from the app menu (Cmd+Q) closes the windows but keeps the
-   process and the tray icon running; only "Quit" in the tray menu exits. In regular mode, closing
-   the main window quits the app as before. While a DB write, HTTP fetch, or file load
+   stay reachable from the tray and the global hotkey. While a DB write, HTTP fetch, or file load
    runs, the tray plays the animation from `assets/tray/*/anim/` at 10 fps and shows the progress as
    tray title text on macOS (e.g. `42%`) and in the tooltip; it ends on the busy badge for 2 s, then
    idle. Application menu bar, same structure everywhere (shortcuts shown for macOS; use Ctrl
@@ -52,20 +49,42 @@ layout, labels, formatting, styling, and every state (empty, loading, error, dis
      Services submenu (system-provided), Hide <App> (Cmd+H), Hide Others (Opt+Cmd+H), Show All, Quit
      <App> (Cmd+Q). On Windows/Linux, About and Check for Updates move to Help, Settings to File (or
      Edit → Preferences on Linux), and Quit/Exit to File.
+
    - **File**: New Window / Open child (Cmd+N), Load from DB (Cmd+O), Fetch from HTTP
      (Shift+Cmd+O), Recent submenu (last 3 actions, updated at runtime), Close Window (Cmd+W).
+
    - **Edit**: Undo, Redo, Cut, Copy, Paste, Select All, Find (Cmd+F, focuses search). On macOS
      these must work in the search box through the standard responder actions, including
      system-added items (AutoFill, Emoji & Symbols, Start Dictation) when the system adds them.
+
    - **View**: Toggle Dark Mode (checkmark item), Show Fonts Window, Zoom In/Out/Reset (Cmd+=,
      Cmd+-, Cmd+0, scales UI text), Enter Full Screen (Ctrl+Cmd+F on macOS, F11 elsewhere).
+
    - **Window**: Minimize (Cmd+M), Zoom, Bring All to Front, and the list of open windows
      (macOS adds this automatically when the menu is registered as the Windows menu).
+
    - **Help**: Documentation (opens a URL), Show Log Folder (opens the log folder in Finder), and
      on macOS the system Help search field.
+
    - Dynamic state: "Insert 10k" is disabled while a DB write runs; the dark-mode checkmark
      follows the current appearance.
+
    - Context menu (right-click) on a list row: Copy Name, Copy as JSON, Delete Row.
+
+   - **Closing and quitting.** A "Keep Running When Closed" checkbox (tray menu and Settings, off by
+     default, `--keep-running` turns it on at start, saved as `keep_running` in
+     `<data>/settings.json`) decides what closing the main window does:
+
+     | Mode                          | Close main (button, Cmd+W)         | Quit from the app menu (Cmd+Q) | Tray Quit |
+     | ----------------------------- | ---------------------------------- | ------------------------------ | --------- |
+     | Regular, keep running off     | Quits                              | Quits                          | Quits     |
+     | Regular, keep running on      | Closes windows; Dock and tray stay | Quits                          | Quits     |
+     | Tray-only (Hide from Dock on) | Closes windows; tray stays         | Closes windows; tray stays     | Quits     |
+
+     Tray-only always keeps running, whatever the checkbox says. Children close with the main
+     window. With no window open, tray Show, the global hotkey, a click on the Dock icon (regular
+     mode), and a deep link open the main window again.
+
    - **Keyboard shortcuts** (in addition to the menu accelerators above):
      - List: Up/Down, PageUp/PageDown, Home/End move the selection; Enter opens the row in a
        child window; Cmd+C copies the selected row.

@@ -170,12 +170,12 @@ Tray menu:
 | `Open Window`                                                               |
 | `Check for Updates…`                                                        |
 | `Hide from Dock` (checkmark)                                                |
+| `Keep Running When Closed` (checkmark)                                      |
 | separator                                                                   |
 | `Quit Battle <Name>`                                                        |
 
-With `Hide from Dock` on, closing the main window or choosing Quit from the app menu leaves the app
-running in the tray; `Quit Battle <Name>` in the tray menu is the only way out. `Show Battle <Name>`
-then opens the main window again.
+What closing and quitting do in each mode is in [test-app.md](test-app.md) phase 1 item 3,
+"Closing and quitting". Settings has the same `Keep Running When Closed` toggle, next to Launch at Login.
 
 Menu bar labels are in docs/test-app.md item 3; use them exactly, with `<App>` replaced by
 the product name.
