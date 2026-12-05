@@ -203,11 +203,14 @@ pub fn sort_order(rows: &[Row], column: &str, dir: SortDir) -> Vec<u32> {
 }
 
 /// The data grid: Rune-kit's `Table` (sticky header, sort, resizable columns, virtualized rows,
-/// keyboard navigation, selection) over the loaded rows; 80 / 240 / 140 / 110 / flexible columns.
+/// keyboard navigation, selection) over the loaded rows; 80 / 240 / 140 / 110 / flexible columns, then Trend (120).
 /// The narrowest the grid lays out: 80 + 240 + 140 + 110 and the date column's minimum.
 const GRID_MIN_CREATED: f32 = 150.0;
-const GRID_TREND: f32 = 100.0;
-const GRID_MIN_WIDTH: f32 = 80.0 + 240.0 + 140.0 + 110.0 + GRID_TREND + GRID_MIN_CREATED;
+const GRID_TREND: f32 = 120.0;
+// Name is 220 pt, not the spec's 240: with Rune's cell padding the date needs 150 pt, and 1024 pt
+// minus the sidebar leaves 823 pt for the six columns.
+const GRID_NAME: f32 = 220.0;
+const GRID_MIN_WIDTH: f32 = 80.0 + GRID_NAME + 140.0 + 110.0 + GRID_TREND + GRID_MIN_CREATED;
 
 fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     let body = TextStyle::new(t.font_md * z, 400.0);
@@ -227,6 +230,8 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     };
     let kit = theme::kit(t, accent);
     let spark = crate::charts::series_colors(t, accent);
+    // The cell content: the 120 px column minus the cell padding, one row high.
+    let spark_size = [GRID_TREND - 2.0 * t.space_md, t.row_height * z];
     Table::new(
         |s: &State| &s.table,
         |s: &mut State| &mut s.table,
@@ -242,7 +247,7 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     )
     .column(
         TableColumn::new("name", "Name")
-            .width(240.0)
+            .width(GRID_NAME)
             .min(80.0)
             .sortable(),
     )
@@ -260,15 +265,15 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
             .sortable(),
     )
     .column(
-        TableColumn::new("trend", "Trend")
-            .width(GRID_TREND)
-            .min(GRID_TREND),
-    )
-    .column(
         TableColumn::new("created", "Created")
             .flex(1.0)
             .min(GRID_MIN_CREATED)
             .sortable(),
+    )
+    .column(
+        TableColumn::new("trend", "Trend")
+            .width(GRID_TREND)
+            .min(GRID_TREND),
     )
     .cell(move |s: &State, i, column| {
         let r = s.row(i);
@@ -277,7 +282,7 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
             "name" => GridCell::text(&r.name),
             "category" => GridCell::text(&r.category),
             "price" => GridCell::text(r.price_text()),
-            "trend" => GridCell::el(crate::charts::sparkline(s, spark, r.id)),
+            "trend" => GridCell::el(crate::charts::sparkline(s, spark, r.id, spark_size)),
             _ => GridCell::text(r.created_text()),
         }
     })

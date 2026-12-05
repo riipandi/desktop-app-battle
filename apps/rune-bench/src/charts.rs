@@ -749,10 +749,13 @@ fn scatter_chart(s: &State, t: &Tokens, accent: Color, width: f32) -> El {
     )
 }
 
-/// The Trend cell of the data grid: 32 points of series `id % 4` starting at `t = id % 19968`.
-pub fn sparkline(s: &State, colors: [Color; SERIES], id: i64) -> El {
+/// The Trend cell of the data grid: 32 points of series `id % 4` starting at `t = id % 19968`,
+/// a 1.5 px line scaled to its own min and max, inset 4 px inside `size`.
+pub fn sparkline(s: &State, colors: [Color; SERIES], id: i64, size: [f32; 2]) -> El {
+    const INSET: f32 = 4.0;
+    let [cw, ch] = size;
     let Some(metrics) = s.charts.metrics.clone() else {
-        return el().w(76.0).h(16.0);
+        return el().w(cw).h(ch);
     };
     let (series, start) = (id.rem_euclid(4) as usize, id.rem_euclid(19_968) as usize);
     let color = colors[series];
@@ -762,20 +765,21 @@ pub fn sparkline(s: &State, colors: [Color; SERIES], id: i64) -> El {
             .iter()
             .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
         let span = (hi - lo).max(1e-3);
+        let (iw, ih) = (w - 2.0 * INSET, h - 2.0 * INSET);
         let line: Vec<[f32; 2]> = values
             .iter()
             .enumerate()
             .map(|(i, v)| {
                 [
-                    i as f32 * w / 31.0,
-                    1.0 + (h - 2.0) * (1.0 - (v - lo) / span),
+                    INSET + i as f32 * iw / 31.0,
+                    INSET + ih * (1.0 - (v - lo) / span),
                 ]
             })
             .collect();
-        Shape::new().stroke(line, 1.25, color)
+        Shape::new().stroke(line, 1.5, color)
     })
-    .w(76.0)
-    .h(16.0)
+    .w(cw)
+    .h(ch)
 }
 
 #[cfg(test)]
