@@ -71,7 +71,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | Update flow end to end                     | done       | done       | done       | `scripts/update-e2e.sh`, scenario `update-install`               |
 | DMG volume icon                            | done       | done       | done       | `scripts/package-macos.sh` (`--volicon`)                         |
 | DMG background and icon positions          | done       | done       | done       | custom step in `scripts/package-macos.sh` (KI-138)               |
-| Screenshots                                | todo       | todo       | todo       | `docs/screenshots/<key>/`                                        |
+| Screenshots                                | partial    | partial    | partial    | `docs/screenshots/<key>/`; gaps in `docs/screenshots/README.md`  |
 | Preliminary benchmark                      | done       | done       | done       | `results/2026-12-04-prelim/`                                     |
 | Full benchmark (AC power, 20 runs)         | todo       | todo       | todo       | `results/<date>/`                                                |
 | Audit and project health                   | done       | done       | done       | `results/2026-12-04/`                                            |
