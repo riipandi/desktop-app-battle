@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::{App, Global};
 
 use crate::actions::APP_NAME;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,12 +169,15 @@ pub fn create(
     );
     let quit = MenuItem::with_id("quit", format!("Quit {APP_NAME}"), true, None);
     let menu = Menu::new();
+    // The two checkmarks live in an "Options" submenu (docs/design.md "Tray menu").
+    let options = Submenu::with_items("Options", true, &[&hide_item, &keep_item])
+        .map_err(|error| error.to_string())?;
     menu.append_items(&[
         &toggle,
         &open_child,
         &updates,
-        &hide_item,
-        &keep_item,
+        &PredefinedMenuItem::separator(),
+        &options,
         &PredefinedMenuItem::separator(),
         &quit,
     ])
