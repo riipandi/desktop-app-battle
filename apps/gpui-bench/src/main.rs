@@ -3,6 +3,7 @@
 
 mod about;
 mod actions;
+mod app_log;
 mod bench;
 mod buffer;
 mod charts;
@@ -190,6 +191,32 @@ fn main() {
     };
     println!("PID={}", std::process::id());
     crash::install_hook();
+    // GPUI 0.2.2 has no folder API and installs no logger: both come from app_log.
+    let folders = app_log::resolve("dev.battle.gpui", None);
+    match app_log::init(&folders, "gpui-bench", "gpui_bench") {
+        Ok(path) => log::info!(
+            "gpui-bench {} (gpui =0.2.2) pid={} args={:?} data={} logs={} file={}",
+            env!("CARGO_PKG_VERSION"),
+            std::process::id(),
+            std::env::args().skip(1).collect::<Vec<_>>(),
+            folders.data.display(),
+            folders.logs.display(),
+            path.display()
+        ),
+        Err(error) => eprintln!("gpui-bench: logging is off: {error}"),
+    }
+    editor::set_data_dir(folders.data.clone());
+    let mut cli = cli;
+    // Without --db, an interactive run or a screenshot state opens the installed database.
+    // Scenarios and the first-frame run keep exactly the paths they were given.
+    let installed = folders.data.join("battle.db");
+    if cli.db.is_none()
+        && cli.scenario.is_none()
+        && !cli.exit_after_first_frame
+        && installed.is_file()
+    {
+        cli.db = Some(installed);
+    }
 
     if cli.scenario == Some(Scenario::UpdateInstall) {
         // No window: the flow replaces this bundle and relaunches it (net::run_update_install).
@@ -229,7 +256,7 @@ fn main() {
                     message_tx.try_send(url).ok();
                 }
             }
-            Err(error) => eprintln!("single instance is off: {error}"),
+            Err(error) => log::warn!("single instance is off: {error}"),
         }
     }
     let app = Application::new();
@@ -243,7 +270,7 @@ fn main() {
     app.run(move |cx: &mut App| {
         #[cfg(feature = "hotpatch")]
         install_hotpatch(cx);
-        launch(cx, cli, startup, entry, message_rx)
+        launch(cx, cli, startup, entry, message_rx, folders)
     });
 }
 
@@ -253,12 +280,13 @@ fn launch(
     startup: Startup,
     entry: Instant,
     messages: async_channel::Receiver<String>,
+    folders: app_log::AppPaths,
 ) {
     let fonts = if cli.embedded_fonts {
         match fonts::load_embedded(cx) {
             Ok(_) => Fonts::embedded(),
             Err(error) => {
-                eprintln!("embedded fonts failed to load: {error:#}; using system fonts");
+                log::error!("embedded fonts failed to load: {error:#}; using system fonts");
                 Fonts::system()
             }
         }
@@ -266,6 +294,7 @@ fn launch(
         Fonts::system()
     };
     cx.set_global(fonts);
+    cx.set_global(actions::AppFolders(folders));
     let file_theme = cli.theme_file.as_ref().map(|path| {
         theme_file::load_file(path).unwrap_or_else(|error| {
             eprintln!("gpui-bench: theme file {}: {error}", path.display());
@@ -288,7 +317,7 @@ fn launch(
     }
     let overrides = match &cli.keymap {
         Some(path) => actions::load_keymap(path).unwrap_or_else(|error| {
-            eprintln!("keymap {}: {error}", path.display());
+            log::warn!("keymap {}: {error}", path.display());
             Default::default()
         }),
         None => Default::default(),
@@ -319,6 +348,7 @@ fn launch(
     let main = match open_main_window(cx, shared.clone(), endpoints) {
         Ok(handle) => handle,
         Err(error) => {
+            log::error!("failed to open the main window: {error:#}");
             eprintln!("failed to open the main window: {error:#}");
             std::process::exit(1);
         }
@@ -335,12 +365,13 @@ fn launch(
     if let Some(path) = cli.theme_file.clone()
         && let Err(error) = theme_file::watch(cx, path, None)
     {
-        eprintln!("theme file is not watched: {error}");
+        log::warn!("theme file is not watched: {error}");
     }
     actions::register_global_handlers(cx);
     // A second launch or a `battle://` link: focus the window, then open what the link names.
     cx.spawn(async move |cx| {
         while let Ok(message) = messages.recv().await {
+            log::info!("link or second launch: {message}");
             let handled = cx.update(|cx| {
                 cx.activate(true);
                 let Ok(main) = ui::ensure_main(cx) else {
@@ -404,6 +435,7 @@ fn launch(
                 }
                 Startup::ExitAfterFirstFrame => {
                     println!("FIRST_FRAME_MS={:.2}", first_frame.ms);
+                    log::info!("first frame in {:.2} ms; exiting", first_frame.ms);
                     cx.update(|_, cx| cx.quit()).ok();
                 }
                 Startup::State(name) => {
@@ -419,6 +451,7 @@ fn launch(
                     match scenario::run(scenario, duration, first_frame, this, cx).await {
                         Ok(json) => {
                             println!("{json}");
+                            log::info!("scenario {} finished; exiting", scenario.name());
                             cx.update(|_, cx| cx.quit()).ok();
                         }
                         Err(error) => {
@@ -477,7 +510,7 @@ fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {
     let manager = match GlobalHotKeyManager::new() {
         Ok(manager) => manager,
         Err(error) => {
-            eprintln!("global hotkey unavailable: {error}");
+            log::warn!("global hotkey unavailable: {error}");
             return;
         }
     };
@@ -486,7 +519,7 @@ fn setup_hotkey(sender: async_channel::Sender<TrayCommand>) {
         Code::KeyB,
     );
     if let Err(error) = manager.register(hotkey) {
-        eprintln!("global hotkey Ctrl+Opt+Cmd+B not registered: {error}");
+        log::warn!("global hotkey Ctrl+Opt+Cmd+B not registered: {error}");
         return;
     }
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
@@ -504,7 +537,7 @@ fn setup_tray(cx: &mut App, hide_from_dock: bool) {
     match tray::create(sender, hide_from_dock) {
         Ok(tray) => cx.set_global(tray),
         Err(error) => {
-            eprintln!("tray unavailable: {error}");
+            log::warn!("tray unavailable: {error}");
             return;
         }
     }
@@ -571,7 +604,10 @@ fn handle_tray_command(cx: &mut App, command: TrayCommand) {
                     .ok();
             }
         }
-        TrayCommand::Quit => cx.quit(),
+        TrayCommand::Quit => {
+            log::info!("quit: tray menu");
+            cx.quit()
+        }
     }
 }
 

@@ -66,7 +66,7 @@ pub fn watch(
                         applied.try_send(()).ok();
                     }
                 }
-                Err(error) => eprintln!("theme file {}: {error}", path.display()),
+                Err(error) => log::warn!("theme file {}: {error}", path.display()),
             }
         }
     })

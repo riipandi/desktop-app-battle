@@ -211,7 +211,7 @@ impl ImagesView {
                         match result {
                             Ok(image) => view.images[index] = Some(image),
                             Err(error) => {
-                                eprintln!("images: {error:#}");
+                                log::warn!("images: {error:#}");
                                 view.failed += 1;
                             }
                         }

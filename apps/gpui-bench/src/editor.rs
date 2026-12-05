@@ -104,9 +104,15 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
     ]
 }
 
-/// Folder with the fixtures of `scripts/editor-fixtures.sh` (`--fixtures=<dir>`; by default
-/// `results/tmp` found above the working directory or the executable).
+/// Folder with the fixtures of `scripts/editor-fixtures.sh`: `--fixtures=<dir>`, else the app
+/// data folder when it holds an `editor/` folder (`make install-data`), else `results/tmp`
+/// found above the working directory or the executable.
 static FIXTURES: OnceLock<PathBuf> = OnceLock::new();
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_data_dir(dir: PathBuf) {
+    DATA_DIR.set(dir).ok();
+}
 
 pub fn set_fixtures_dir(dir: PathBuf) {
     FIXTURES.set(dir).ok();
@@ -114,6 +120,9 @@ pub fn set_fixtures_dir(dir: PathBuf) {
 
 pub fn fixture_path(name: &str) -> PathBuf {
     let base = FIXTURES.get_or_init(|| {
+        if let Some(data) = DATA_DIR.get().filter(|dir| dir.join("editor").is_dir()) {
+            return data.clone();
+        }
         let starts = [
             std::env::current_dir().ok(),
             std::env::current_exe()

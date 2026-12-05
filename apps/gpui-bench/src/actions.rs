@@ -15,6 +15,11 @@ use crate::ui::MainView;
 
 pub const APP_NAME: &str = "Battle GPUI";
 pub const DOCUMENTATION_URL: &str = "https://github.com/zed-industries/zed/tree/main/crates/gpui";
+/// The data and log folders of this run (`app_log::resolve`).
+pub struct AppFolders(pub crate::app_log::AppPaths);
+
+impl Global for AppFolders {}
+
 pub const LIST_CONTEXT: &str = "RowList";
 pub const CHILD_CONTEXT: &str = "Child";
 
@@ -40,6 +45,7 @@ actions!(
         CheckUpdates,
         Settings,
         OpenDocumentation,
+        ShowLogFolder,
         HideApp,
         ToggleHideFromDock,
         HideOthers,
@@ -217,7 +223,7 @@ pub fn bind_keys(cx: &mut App, overrides: &HashMap<String, String>) {
     let known: Vec<&str> = table().iter().map(|entry| entry.0).collect();
     for name in overrides.keys() {
         if !known.contains(&name.as_str()) {
-            eprintln!("keymap: unknown action '{name}'");
+            log::warn!("keymap: unknown action '{name}'");
         }
     }
     cx.clear_key_bindings();
@@ -282,7 +288,10 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         MenuItem::separator(),
         menu_item("Close Window", CloseWindow),
     ];
-    let mut help = vec![menu_item("Documentation", OpenDocumentation)];
+    let mut help = vec![
+        menu_item("Documentation", OpenDocumentation),
+        menu_item("Show Log Folder", ShowLogFolder),
+    ];
     if !cfg!(target_os = "macos") {
         file.push(MenuItem::separator());
         file.push(menu_item("Settings\u{2026}", Settings));
@@ -420,6 +429,22 @@ pub fn register_global_handlers(cx: &mut App) {
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &OpenDocumentation, cx| cx.open_url(DOCUMENTATION_URL));
+    cx.on_action(|_: &ShowLogFolder, cx| {
+        if let Some(folders) = cx.try_global::<AppFolders>() {
+            // `open <dir>` shows the folder in Finder (xdg-open elsewhere).
+            let opener = if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            };
+            if let Err(error) = std::process::Command::new(opener)
+                .arg(&folders.0.logs)
+                .spawn()
+            {
+                log::error!("cannot open the log folder: {error}");
+            }
+        }
+    });
     cx.on_action(|_: &BringAllToFront, _| crate::platform::bring_all_to_front());
     cx.on_action(|_: &Noop, _| {});
 
@@ -591,10 +616,11 @@ pub fn toggle_hide_from_dock(cx: &mut App) {
 
 pub fn set_hide_from_dock(cx: &mut App, hide: bool) {
     if !crate::platform::set_hide_from_dock(hide) && cfg!(target_os = "macos") && !cfg!(test) {
-        eprintln!("setActivationPolicy was refused");
+        log::warn!("setActivationPolicy was refused");
     }
     // Read back from AppKit so scripts can see what the system accepted.
     crate::platform::announce_activation_policy();
+    log::info!("hide from dock: {hide}");
     cx.update_global::<UiState, _>(|state, _| state.hide_from_dock = hide);
     apply_menus(cx);
     if let Some(tray) = cx.try_global::<crate::tray::Tray>() {

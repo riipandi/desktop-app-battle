@@ -588,6 +588,9 @@ pub fn display_refresh_hz(window: &Window) -> Option<f64> {
 pub fn announce_window(window: &Window, name: &str) {
     if let Some(id) = window_number(window) {
         println!("WINDOW_ID={id} NAME={name}");
+        log::info!("window opened: {name} (id {id})");
+    } else {
+        log::info!("window opened: {name}");
     }
 }
 

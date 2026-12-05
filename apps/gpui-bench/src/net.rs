@@ -398,7 +398,7 @@ pub fn run_update_install(url: &str, pubkey: &str) -> i32 {
         let launched =
             exe.and_then(|exe| relaunch(&exe, &["--exit-after-first-frame"], log.as_deref()));
         if let Err(error) = launched {
-            eprintln!("relaunch failed: {error}");
+            log::error!("relaunch failed: {error}");
         }
     }
     i32::from(error.is_some())

@@ -87,7 +87,7 @@ fn deliver(body: &str, show: &async_channel::Sender<()>) {
     static IDENTITY: std::sync::Once = std::sync::Once::new();
     IDENTITY.call_once(|| {
         if let Err(error) = notify_rust::set_application(sender_identity()) {
-            eprintln!("notification identity: {error}");
+            log::warn!("notification identity: {error}");
         }
     });
     let shown = notify_rust::Notification::new()
@@ -104,10 +104,10 @@ fn deliver(body: &str, show: &async_channel::Sender<()>) {
                     }
                 });
             if let Err(error) = result {
-                eprintln!("notification: {error}");
+                log::warn!("notification: {error}");
             }
         }
-        Err(error) => eprintln!("notification not shown: {error}"),
+        Err(error) => log::warn!("notification not shown: {error}"),
     }
 }
 

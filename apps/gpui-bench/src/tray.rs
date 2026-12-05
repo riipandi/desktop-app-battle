@@ -63,7 +63,7 @@ impl Tray {
         #[cfg(not(target_os = "macos"))]
         let result = self.icon.set_icon(Some(icon.clone()));
         if let Err(error) = result {
-            eprintln!("tray icon update failed: {error}");
+            log::warn!("tray icon update failed: {error}");
         }
     }
 
@@ -74,7 +74,7 @@ impl Tray {
         #[cfg(not(target_os = "macos"))]
         let _ = title;
         if let Err(error) = self.icon.set_tooltip(Some(tooltip)) {
-            eprintln!("tray tooltip update failed: {error}");
+            log::warn!("tray tooltip update failed: {error}");
         }
     }
 

@@ -2148,8 +2148,14 @@ fn close_all_windows(cx: &mut App) {
 /// close (the tray menu Quit exits).
 pub fn quit_app(cx: &mut App) {
     match close_effect_now(cx) {
-        CloseEffect::Quit => cx.quit(),
-        CloseEffect::StayInTray => close_all_windows(cx),
+        CloseEffect::Quit => {
+            log::info!("quit: Quit action");
+            cx.quit()
+        }
+        CloseEffect::StayInTray => {
+            log::info!("quit action in tray-only mode: windows closed, tray stays");
+            close_all_windows(cx)
+        }
     }
 }
 
@@ -2207,6 +2213,7 @@ pub fn open_main_window(
     // GPUI 0.2.2 reports no window id to this callback, so compare against the live windows.
     cx.on_window_closed(move |cx| {
         let main_id = main_handle(cx).window_id();
+        log::info!("window closed");
         let mut open: Vec<WindowId> = cx
             .windows()
             .iter()
@@ -2214,10 +2221,12 @@ pub fn open_main_window(
             .collect();
         if !open.contains(&main_id) {
             if close_effect_now(cx) == CloseEffect::Quit {
+                log::info!("quit: main window closed");
                 close_all_windows(cx);
                 cx.quit();
                 return;
             }
+            log::info!("main window closed in tray-only mode: tray stays");
             close_all_windows(cx);
             open.clear();
             // Nothing is shown: the tray offers "Show", and the hotkey opens main again.

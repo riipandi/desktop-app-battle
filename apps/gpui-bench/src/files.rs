@@ -345,6 +345,8 @@ impl FilesView {
             self.start_watching(window, cx);
         }
         let (sender, receiver) = async_channel::unbounded::<Event>();
+        let label = path.display().to_string();
+        log::info!("files: opening {label}");
         cx.background_executor()
             .spawn(async move { read_file(&path, kind, &cancel, &sender) })
             .detach();
@@ -367,8 +369,19 @@ impl FilesView {
                             Event::Done(at) => {
                                 parsed_at = *at;
                                 finished = true;
+                                log::info!(
+                                    "files: {label} parsed in {:.0} ms",
+                                    at.duration_since(started).as_secs_f64() * 1000.0
+                                );
                             }
-                            Event::Cancelled | Event::Failed(_) => finished = true,
+                            Event::Cancelled => {
+                                finished = true;
+                                log::info!("files: {label} cancelled");
+                            }
+                            Event::Failed(error) => {
+                                finished = true;
+                                log::error!("files: {label} failed: {error}");
+                            }
                             Event::Rows(..) | Event::Blocks(..) => gained_data = true,
                             _ => {}
                         }
@@ -598,7 +611,7 @@ impl FilesView {
         match watcher {
             Ok(watcher) => self.watcher = Some(watcher),
             Err(error) => {
-                eprintln!("files: {} is not watched: {error}", path.display());
+                log::warn!("files: {} is not watched: {error}", path.display());
                 self.watcher = None;
                 self.watch_task = None;
                 return;

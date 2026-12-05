@@ -2880,6 +2880,7 @@ dependencies = [
  "global-hotkey",
  "gpui",
  "libc",
+ "log",
  "notify",
  "notify-rust",
  "objc2",

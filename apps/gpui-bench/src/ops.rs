@@ -85,6 +85,15 @@ async fn finish(
     cx: &mut AsyncWindowContext,
     finished: Finished,
 ) -> Option<()> {
+    let elapsed = ms(finished.started.elapsed());
+    match &finished.error {
+        Some(error) => log::error!("{:?} failed after {elapsed:.0} ms: {error}", finished.kind),
+        None => log::info!(
+            "{:?} done in {elapsed:.0} ms ({} rows)",
+            finished.kind,
+            finished.rows
+        ),
+    }
     let presented = this
         .update_in(cx, |this, window, cx| {
             this.status = finished.status.clone().into();
