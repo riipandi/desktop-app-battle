@@ -294,6 +294,6 @@ Both need Screen Recording permission for the app that captures (granted by the 
 | `terminal`       | Terminal window after `ls -la` with colored output (phase 2)         |
 | `dmg`            | Mounted DMG window (packaging stage)                                 |
 
-Output: `docs/screenshots/<key>/<state>-<light|dark>.png`, committed (PNG, lossless). States a
+Output: `docs/screenshots/<key>/<light|dark>/<state>.png`, committed (PNG, lossless). States a
 framework cannot show get a placeholder entry in the report, not a fake image. The report places the
 three apps side by side per state.

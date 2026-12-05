@@ -11,7 +11,7 @@ Prints a Markdown report to stdout. Hard checks (exit 1 on a difference):
   scenarios       every scenario in docs/scenario-schema.md appears in the app's source
 Soft checks (reported; with --strict they fail too):
   labels          backticked labels from docs/design.md "Labels" found verbatim in the source
-  screenshots     docs/screenshots/<key>/<state>-<light|dark>.png for every state
+  screenshots     docs/screenshots/<key>/<light|dark>/<state>.png for every state
   ledger          ledger cells still `todo` or `wip`
 
 The source checks are text searches: a hit means the string exists, not that the behavior is
@@ -183,7 +183,7 @@ def main() -> int:
         cells = []
         for k in keys:
             have = [t for t in ("light", "dark")
-                    if (ROOT / f"docs/screenshots/{k}/{state}-{t}.png").exists()]
+                    if (ROOT / f"docs/screenshots/{k}/{t}/{state}.png").exists()]
             cells.append("both" if len(have) == 2 else (have[0] if have else "**none**"))
         if any(c != "both" for c in cells):
             rows.append([f"`{state}`"] + cells)

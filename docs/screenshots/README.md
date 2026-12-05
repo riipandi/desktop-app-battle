@@ -1,8 +1,9 @@
 # Screenshots
 
 The same screens for the three apps, light then dark, from
-[`test-app.md`](../test-app.md#screenshots). Each table has the light shot in the first row and
-the dark shot in the second. Images are 2x PNGs.
+[`test-app.md`](../test-app.md#screenshots). Each table has the light shot in the first row and the
+dark shot in the second. Images are 2x PNGs. Files are `<key>/light/<state>.png` and
+`<key>/dark/<state>.png`.
 
 How they were taken:
 
@@ -22,8 +23,8 @@ Main window with the custom titlebar and the list loaded from SQLite.
 
 | Rune                                    | CPUI                                    | GPUI                                    |
 | --------------------------------------- | --------------------------------------- | --------------------------------------- |
-| ![rune main light](rune/main-light.png) | ![cpui main light](cpui/main-light.png) | ![gpui main light](gpui/main-light.png) |
-| ![rune main dark](rune/main-dark.png)   | ![cpui main dark](cpui/main-dark.png)   | ![gpui main dark](gpui/main-dark.png)   |
+| ![rune main light](rune/light/main.png) | ![cpui main light](cpui/light/main.png) | ![gpui main light](gpui/light/main.png) |
+| ![rune main dark](rune/dark/main.png)   | ![cpui main dark](cpui/dark/main.png)   | ![gpui main dark](gpui/dark/main.png)   |
 
 ## main-native
 
@@ -31,8 +32,8 @@ Main window with `--native-titlebar`.
 
 | Rune                                                  | CPUI                                                  | GPUI                                                  |
 | ----------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------- |
-| ![rune main-native light](rune/main-native-light.png) | ![cpui main-native light](cpui/main-native-light.png) | ![gpui main-native light](gpui/main-native-light.png) |
-| ![rune main-native dark](rune/main-native-dark.png)   | ![cpui main-native dark](cpui/main-native-dark.png)   | ![gpui main-native dark](gpui/main-native-dark.png)   |
+| ![rune main-native light](rune/light/main-native.png) | ![cpui main-native light](cpui/light/main-native.png) | ![gpui main-native light](gpui/light/main-native.png) |
+| ![rune main-native dark](rune/dark/main-native.png)   | ![cpui main-native dark](cpui/dark/main-native.png)   | ![gpui main-native dark](gpui/dark/main-native.png)   |
 
 ## children
 
@@ -40,8 +41,8 @@ Main window and three child windows (frameless, translucent), captured as a scre
 
 | Rune                                            | CPUI                                            | GPUI                                            |
 | ----------------------------------------------- | ----------------------------------------------- | ----------------------------------------------- |
-| ![rune children light](rune/children-light.png) | ![cpui children light](cpui/children-light.png) | ![gpui children light](gpui/children-light.png) |
-| ![rune children dark](rune/children-dark.png)   | ![cpui children dark](cpui/children-dark.png)   | ![gpui children dark](gpui/children-dark.png)   |
+| ![rune children light](rune/light/children.png) | ![cpui children light](cpui/light/children.png) | ![gpui children light](gpui/light/children.png) |
+| ![rune children dark](rune/dark/children.png)   | ![cpui children dark](cpui/dark/children.png)   | ![gpui children dark](gpui/dark/children.png)   |
 
 ## fonts
 
@@ -49,8 +50,8 @@ Fonts window.
 
 | Rune                                      | CPUI                                      | GPUI                                      |
 | ----------------------------------------- | ----------------------------------------- | ----------------------------------------- |
-| ![rune fonts light](rune/fonts-light.png) | ![cpui fonts light](cpui/fonts-light.png) | ![gpui fonts light](gpui/fonts-light.png) |
-| ![rune fonts dark](rune/fonts-dark.png)   | ![cpui fonts dark](cpui/fonts-dark.png)   | ![gpui fonts dark](gpui/fonts-dark.png)   |
+| ![rune fonts light](rune/light/fonts.png) | ![cpui fonts light](cpui/light/fonts.png) | ![gpui fonts light](gpui/light/fonts.png) |
+| ![rune fonts dark](rune/dark/fonts.png)   | ![cpui fonts dark](cpui/dark/fonts.png)   | ![gpui fonts dark](gpui/dark/fonts.png)   |
 
 ## menu-app
 
@@ -58,8 +59,8 @@ macOS app-name menu open.
 
 | Rune                                            | CPUI                                            | GPUI                                            |
 | ----------------------------------------------- | ----------------------------------------------- | ----------------------------------------------- |
-| ![rune menu-app light](rune/menu-app-light.png) | ![cpui menu-app light](cpui/menu-app-light.png) | ![gpui menu-app light](gpui/menu-app-light.png) |
-| ![rune menu-app dark](rune/menu-app-dark.png)   | ![cpui menu-app dark](cpui/menu-app-dark.png)   | ![gpui menu-app dark](gpui/menu-app-dark.png)   |
+| ![rune menu-app light](rune/light/menu-app.png) | ![cpui menu-app light](cpui/light/menu-app.png) | ![gpui menu-app light](gpui/light/menu-app.png) |
+| ![rune menu-app dark](rune/dark/menu-app.png)   | ![cpui menu-app dark](cpui/dark/menu-app.png)   | ![gpui menu-app dark](gpui/dark/menu-app.png)   |
 
 ## menu-file
 
@@ -67,8 +68,8 @@ File menu open with the Recent submenu expanded.
 
 | Rune                                              | CPUI                                              | GPUI                                              |
 | ------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------- |
-| ![rune menu-file light](rune/menu-file-light.png) | ![cpui menu-file light](cpui/menu-file-light.png) | ![gpui menu-file light](gpui/menu-file-light.png) |
-| ![rune menu-file dark](rune/menu-file-dark.png)   | ![cpui menu-file dark](cpui/menu-file-dark.png)   | ![gpui menu-file dark](gpui/menu-file-dark.png)   |
+| ![rune menu-file light](rune/light/menu-file.png) | ![cpui menu-file light](cpui/light/menu-file.png) | ![gpui menu-file light](gpui/light/menu-file.png) |
+| ![rune menu-file dark](rune/dark/menu-file.png)   | ![cpui menu-file dark](cpui/dark/menu-file.png)   | ![gpui menu-file dark](gpui/dark/menu-file.png)   |
 
 ## tray
 
@@ -76,8 +77,8 @@ Tray menu open.
 
 | Rune                                                                                                                                                                                               | CPUI                                    | GPUI                                    |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------------- |
-| not available: Rune opens the tray menu only on a secondary click; System Events exposes only a primary press on the item (show or hide), so a script cannot open the menu. Manual capture needed. | ![cpui tray light](cpui/tray-light.png) | ![gpui tray light](gpui/tray-light.png) |
-| not available: Rune opens the tray menu only on a secondary click; System Events exposes only a primary press on the item (show or hide), so a script cannot open the menu. Manual capture needed. | ![cpui tray dark](cpui/tray-dark.png)   | ![gpui tray dark](gpui/tray-dark.png)   |
+| not available: Rune opens the tray menu only on a secondary click; System Events exposes only a primary press on the item (show or hide), so a script cannot open the menu. Manual capture needed. | ![cpui tray light](cpui/light/tray.png) | ![gpui tray light](gpui/light/tray.png) |
+| not available: Rune opens the tray menu only on a secondary click; System Events exposes only a primary press on the item (show or hide), so a script cannot open the menu. Manual capture needed. | ![cpui tray dark](cpui/dark/tray.png)   | ![gpui tray dark](gpui/dark/tray.png)   |
 
 ## tray-only
 
@@ -94,8 +95,8 @@ Context menu on a list row.
 
 | Rune                                          | CPUI                                          | GPUI                                          |
 | --------------------------------------------- | --------------------------------------------- | --------------------------------------------- |
-| ![rune context light](rune/context-light.png) | ![cpui context light](cpui/context-light.png) | ![gpui context light](gpui/context-light.png) |
-| ![rune context dark](rune/context-dark.png)   | ![cpui context dark](cpui/context-dark.png)   | ![gpui context dark](gpui/context-dark.png)   |
+| ![rune context light](rune/light/context.png) | ![cpui context light](cpui/light/context.png) | ![gpui context light](gpui/light/context.png) |
+| ![rune context dark](rune/dark/context.png)   | ![cpui context dark](cpui/dark/context.png)   | ![gpui context dark](gpui/dark/context.png)   |
 
 ## about
 
@@ -103,8 +104,8 @@ Custom About window.
 
 | Rune                                      | CPUI                                      | GPUI                                      |
 | ----------------------------------------- | ----------------------------------------- | ----------------------------------------- |
-| ![rune about light](rune/about-light.png) | ![cpui about light](cpui/about-light.png) | ![gpui about light](gpui/about-light.png) |
-| ![rune about dark](rune/about-dark.png)   | ![cpui about dark](cpui/about-dark.png)   | ![gpui about dark](gpui/about-dark.png)   |
+| ![rune about light](rune/light/about.png) | ![cpui about light](cpui/light/about.png) | ![gpui about light](gpui/light/about.png) |
+| ![rune about dark](rune/dark/about.png)   | ![cpui about dark](cpui/dark/about.png)   | ![gpui about dark](gpui/dark/about.png)   |
 
 ## editor
 
@@ -112,8 +113,8 @@ Code editor with `sample.rs`.
 
 | Rune                                        | CPUI                                        | GPUI                                        |
 | ------------------------------------------- | ------------------------------------------- | ------------------------------------------- |
-| ![rune editor light](rune/editor-light.png) | ![cpui editor light](cpui/editor-light.png) | ![gpui editor light](gpui/editor-light.png) |
-| ![rune editor dark](rune/editor-dark.png)   | ![cpui editor dark](cpui/editor-dark.png)   | ![gpui editor dark](gpui/editor-dark.png)   |
+| ![rune editor light](rune/light/editor.png) | ![cpui editor light](cpui/light/editor.png) | ![gpui editor light](gpui/light/editor.png) |
+| ![rune editor dark](rune/dark/editor.png)   | ![cpui editor dark](cpui/dark/editor.png)   | ![gpui editor dark](gpui/dark/editor.png)   |
 
 ## layout
 
@@ -121,8 +122,8 @@ Layout demo, left to right.
 
 | Rune                                        | CPUI                                        | GPUI                                        |
 | ------------------------------------------- | ------------------------------------------- | ------------------------------------------- |
-| ![rune layout light](rune/layout-light.png) | ![cpui layout light](cpui/layout-light.png) | ![gpui layout light](gpui/layout-light.png) |
-| ![rune layout dark](rune/layout-dark.png)   | ![cpui layout dark](cpui/layout-dark.png)   | ![gpui layout dark](gpui/layout-dark.png)   |
+| ![rune layout light](rune/light/layout.png) | ![cpui layout light](cpui/light/layout.png) | ![gpui layout light](gpui/light/layout.png) |
+| ![rune layout dark](rune/dark/layout.png)   | ![cpui layout dark](cpui/dark/layout.png)   | ![gpui layout dark](gpui/dark/layout.png)   |
 
 ## layout-rtl
 
@@ -130,8 +131,8 @@ Layout demo with the right-to-left toggle on.
 
 | Rune                                                | CPUI                                                | GPUI                                                                                |
 | --------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| ![rune layout-rtl light](rune/layout-rtl-light.png) | ![cpui layout-rtl light](cpui/layout-rtl-light.png) | not available: The app has no `layout-rtl` state; the toggle is only in the window. |
-| ![rune layout-rtl dark](rune/layout-rtl-dark.png)   | ![cpui layout-rtl dark](cpui/layout-rtl-dark.png)   | not available: The app has no `layout-rtl` state; the toggle is only in the window. |
+| ![rune layout-rtl light](rune/light/layout-rtl.png) | ![cpui layout-rtl light](cpui/light/layout-rtl.png) | not available: The app has no `layout-rtl` state; the toggle is only in the window. |
+| ![rune layout-rtl dark](rune/dark/layout-rtl.png)   | ![cpui layout-rtl dark](cpui/dark/layout-rtl.png)   | not available: The app has no `layout-rtl` state; the toggle is only in the window. |
 
 ## files-csv
 
@@ -139,8 +140,8 @@ CSV file in the sortable table.
 
 | Rune                                              | CPUI                                              | GPUI                                              |
 | ------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------- |
-| ![rune files-csv light](rune/files-csv-light.png) | ![cpui files-csv light](cpui/files-csv-light.png) | ![gpui files-csv light](gpui/files-csv-light.png) |
-| ![rune files-csv dark](rune/files-csv-dark.png)   | ![cpui files-csv dark](cpui/files-csv-dark.png)   | ![gpui files-csv dark](gpui/files-csv-dark.png)   |
+| ![rune files-csv light](rune/light/files-csv.png) | ![cpui files-csv light](cpui/light/files-csv.png) | ![gpui files-csv light](gpui/light/files-csv.png) |
+| ![rune files-csv dark](rune/dark/files-csv.png)   | ![cpui files-csv dark](cpui/dark/files-csv.png)   | ![gpui files-csv dark](gpui/dark/files-csv.png)   |
 
 ## files-md
 
@@ -148,8 +149,8 @@ Markdown document rendered.
 
 | Rune                                            | CPUI                                            | GPUI                                            |
 | ----------------------------------------------- | ----------------------------------------------- | ----------------------------------------------- |
-| ![rune files-md light](rune/files-md-light.png) | ![cpui files-md light](cpui/files-md-light.png) | ![gpui files-md light](gpui/files-md-light.png) |
-| ![rune files-md dark](rune/files-md-dark.png)   | ![cpui files-md dark](cpui/files-md-dark.png)   | ![gpui files-md dark](gpui/files-md-dark.png)   |
+| ![rune files-md light](rune/light/files-md.png) | ![cpui files-md light](cpui/light/files-md.png) | ![gpui files-md light](gpui/light/files-md.png) |
+| ![rune files-md dark](rune/dark/files-md.png)   | ![cpui files-md dark](cpui/dark/files-md.png)   | ![gpui files-md dark](gpui/dark/files-md.png)   |
 
 ## webview
 
@@ -157,8 +158,8 @@ Web view on `https://browserleaks.com/webgl`.
 
 | Rune                                          | CPUI                                          | GPUI                                          |
 | --------------------------------------------- | --------------------------------------------- | --------------------------------------------- |
-| ![rune webview light](rune/webview-light.png) | ![cpui webview light](cpui/webview-light.png) | ![gpui webview light](gpui/webview-light.png) |
-| ![rune webview dark](rune/webview-dark.png)   | ![cpui webview dark](cpui/webview-dark.png)   | ![gpui webview dark](gpui/webview-dark.png)   |
+| ![rune webview light](rune/light/webview.png) | ![cpui webview light](cpui/light/webview.png) | ![gpui webview light](gpui/light/webview.png) |
+| ![rune webview dark](rune/dark/webview.png)   | ![cpui webview dark](cpui/dark/webview.png)   | ![gpui webview dark](gpui/dark/webview.png)   |
 
 ## charts
 
@@ -166,8 +167,8 @@ Charts window with the live chart running.
 
 | Rune                                        | CPUI                                        | GPUI                                        |
 | ------------------------------------------- | ------------------------------------------- | ------------------------------------------- |
-| ![rune charts light](rune/charts-light.png) | ![cpui charts light](cpui/charts-light.png) | ![gpui charts light](gpui/charts-light.png) |
-| ![rune charts dark](rune/charts-dark.png)   | ![cpui charts dark](cpui/charts-dark.png)   | ![gpui charts dark](gpui/charts-dark.png)   |
+| ![rune charts light](rune/light/charts.png) | ![cpui charts light](cpui/light/charts.png) | ![gpui charts light](gpui/light/charts.png) |
+| ![rune charts dark](rune/dark/charts.png)   | ![cpui charts dark](cpui/dark/charts.png)   | ![gpui charts dark](gpui/dark/charts.png)   |
 
 ## terminal
 
@@ -175,8 +176,8 @@ Terminal window after `ls -la` with colored output.
 
 | Rune                                            | CPUI                                            | GPUI                                            |
 | ----------------------------------------------- | ----------------------------------------------- | ----------------------------------------------- |
-| ![rune terminal light](rune/terminal-light.png) | ![cpui terminal light](cpui/terminal-light.png) | ![gpui terminal light](gpui/terminal-light.png) |
-| ![rune terminal dark](rune/terminal-dark.png)   | ![cpui terminal dark](cpui/terminal-dark.png)   | ![gpui terminal dark](gpui/terminal-dark.png)   |
+| ![rune terminal light](rune/light/terminal.png) | ![cpui terminal light](cpui/light/terminal.png) | ![gpui terminal light](gpui/light/terminal.png) |
+| ![rune terminal dark](rune/dark/terminal.png)   | ![cpui terminal dark](cpui/dark/terminal.png)   | ![gpui terminal dark](gpui/dark/terminal.png)   |
 
 ## dmg
 
@@ -184,5 +185,5 @@ Mounted DMG window.
 
 | Rune                                  | CPUI                                  | GPUI                                  |
 | ------------------------------------- | ------------------------------------- | ------------------------------------- |
-| ![rune dmg light](rune/dmg-light.png) | ![cpui dmg light](cpui/dmg-light.png) | ![gpui dmg light](gpui/dmg-light.png) |
-| ![rune dmg dark](rune/dmg-dark.png)   | ![cpui dmg dark](cpui/dmg-dark.png)   | ![gpui dmg dark](gpui/dmg-dark.png)   |
+| ![rune dmg light](rune/light/dmg.png) | ![cpui dmg light](cpui/light/dmg.png) | ![gpui dmg light](gpui/light/dmg.png) |
+| ![rune dmg dark](rune/dark/dmg.png)   | ![cpui dmg dark](cpui/dark/dmg.png)   | ![gpui dmg dark](gpui/dark/dmg.png)   |

@@ -83,7 +83,7 @@ Done when the same condition as phase 1 holds for these items.
   `/Applications`.
 - DMG: the volume icon is set (`.VolumeIcon.icns` and the custom-icon flag, checked on all three
   DMGs). KI-031 (license page) stays a gap by decision; no custom `hdiutil` step. The layout is
-  checked by screenshot (`docs/screenshots/<key>/dmg-*.png`).
+  checked by screenshot (`docs/screenshots/<key>/*/dmg.png`).
 - Measure `.app` and `.dmg` size and packaging time (already in `dist/bundles.json`).
 
 ## Phase 4: verification and screenshots
