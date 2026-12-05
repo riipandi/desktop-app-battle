@@ -1,4 +1,4 @@
-//! Command line flags shared by every bench app (see AGENTS.md, "Test app").
+//! Command line flags shared by every bench app (see docs/test-app.md).
 
 use std::path::PathBuf;
 

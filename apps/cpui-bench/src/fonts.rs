@@ -14,7 +14,7 @@ pub const HELVETICA_NEUE: FontKind = FontKind::Custom(0);
 /// `FontKind` of the Menlo stack (`Custom(1)`).
 pub const MENLO: FontKind = FontKind::Custom(1);
 
-/// One line in six scripts (AGENTS.md, phase 2 item 5): Latin, Japanese and Chinese, Arabic
+/// One line in six scripts (docs/test-app.md, phase 2 item 5): Latin, Japanese and Chinese, Arabic
 /// (right to left, inside the line), Devanagari, Thai, and an emoji ZWJ sequence (a family).
 pub const MIXED_SCRIPTS: &str = "Hello \u{65e5}\u{672c}\u{8a9e} \u{4e2d}\u{6587} \
 \u{645}\u{631}\u{62d}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645} \
