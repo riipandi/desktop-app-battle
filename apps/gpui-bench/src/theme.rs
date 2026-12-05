@@ -143,7 +143,7 @@ pub fn parse(json: &str) -> Result<Theme, String> {
         success: color("success"),
         warning: color("warning"),
         translucent_background: Rgba {
-            a: 0.94,
+            a: 0.995,
             ..background
         },
         font_sm: number("font_size", "sm"),

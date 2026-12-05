@@ -2060,9 +2060,13 @@ pub async fn prepare_state(
                     .filter_map(|_| view.open_child(cx))
                     .collect::<Vec<_>>()
             })?;
-            for receiver in receivers {
-                receiver.recv().await.context("child never drew")?;
+            if receivers.len() != 3 {
+                return Err(anyhow!("opened {} of 3 child windows", receivers.len()));
             }
+            // Do not take the frame messages: the same channel feeds each child's "Opened in
+            // <n> ms" line, and whoever receives first consumes it. Wait for the frames instead.
+            sleep(cx, 1.0).await;
+            drop(receivers);
         }
         "editor" => {
             // The code editor tab of the Editor route, at the top of the file (line 1).
