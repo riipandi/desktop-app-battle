@@ -1646,6 +1646,35 @@ Manager and the Secret Service are not wired).
   headless UI test that clicks Save Token and Remove Token. `State` starts with the real Keychain in
   the app and a map in tests, so no test touches the real one by accident.
 
+## App folders and logging
+
+Built in: `rune::dirs::AppDirs` (re-exported at `vendor/rune/crates/rune/src/lib.rs:474`, defined
+in `rune-core/src/dirs.rs`). `AppDirs::new("dev.battle.rune")` returns `config()`, `data()`,
+`cache()`, `state()` and `logs()`, plus `home()` and `downloads()`. On macOS data is
+`~/Library/Application Support/<id>` and logs are `~/Library/Logs/<id>` (`dirs.rs:11-15`), with
+Windows and XDG paths in the same table. `RUNE_DIRS_ROOT` moves every folder under one root
+(`dirs.rs:35`), which is what the tests of an app would use; `rune::prefs::Prefs` honours it too.
+Nothing is created: the writer makes the folder.
+
+Not built in: a logger. Rune has no log file, level, or rotation, and its own crates do not emit
+records through the `log` facade (no `log::` call in `crates/rune/src` outside a test file), so the
+log only holds what the app writes. The bench app uses `shared/app_log.rs` (file logger for the
+`log` crate, 5 MB rotation, `RUST_LOG`) and `AppDirs` as the `builtin` folders; `APP_DATA_DIR` and
+`APP_LOG_DIR` still win. Rune's panic hook is the app's own (`crash.rs`); the shared hook chains
+to it.
+
+What the app wrote: `init_logging` in `main.rs` (about 25 lines), one `log_op` helper in `app.rs`,
+and about 25 `log::` calls at the operation sites. Default folders: `battle.db` and
+`editor/`, `images/`, `files/` come from the data folder when no flag is given (`main.rs`,
+`editor::fixture_dir`). Help > "Show Log Folder" runs `open <dir>`; Rune has no reveal-in-Finder
+call.
+
+Verified on the release binary with `APP_DATA_DIR` and `APP_LOG_DIR` pointing at temp folders
+(`make install-data APP=rune` first) and no `--db`: the grid showed 10,000 rows from `battle.db`,
+`rune-bench.log` held the start line, `database:`, `db initial load: 10000 rows in 7.8 ms`,
+window open, the quit request and the close, and Help > Show Log Folder opened Finder on the log
+folder.
+
 ## Animation and micro-interactions
 
 Rune's motion is declarative: an element property (`opacity`, `scale`, `rotate`, a layout size,
@@ -2043,6 +2072,16 @@ history; the other agents were compiling at the same time on this machine.
     the action id its label maps to. The entries were disabled only because I wrote them that way.
   - Search field text sat on the top edge of the 28 px field: `text_input` is the text element
     itself, so it needs vertical padding (`.py(5.0)`) instead of centering.
+  - AI-assistant fit: 0 invented APIs.
+- **App folders and logging (about 50 min).**
+  - Checking Rune first (5 min): `rune::dirs::AppDirs` matched the spec table exactly and needed no
+    glue beyond mapping `data()` and `logs()` into the shared `AppPaths`. Found by grepping
+    `vendor/rune` for `Application Support`.
+  - Window closes: Rune keeps no list of its shared windows and `WindowHandle::new` is private, so
+    "log every close" meant hooking each `on_close` (10 of them); only the main window and the
+    children log their close (and the quit); every window logs its open from `announce_window`.
+  - Build: no friction in the logger itself. Several `Err(_)` arms dropped the error text, so
+    the result is logged before it is mapped to the error banner.
   - AI-assistant fit: 0 invented APIs.
 
 ## Quick benchmark follow-up
