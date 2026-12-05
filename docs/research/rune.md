@@ -879,6 +879,29 @@ Rune's `AppHandle::open` shows the window but did not make the app active in acc
 hotkey in that mode (it is held by another process on the test machine) (KI-045). Windows and
 Linux: `set_dock_icon` does nothing there; the menu item is macOS-only.
 
+Closing the main window or quitting in tray-only mode (spec: windows close, process and tray
+stay, only the tray Quit exits). Rune has the pieces, the bench app combines them:
+
+- `App::keep_running()` (`app/run.rs:30`) is a build-time switch, so the app always uses it and a
+  regular app quits from `on_close` with `Tx::quit()` (`el/tx/window.rs:82`) unless
+  `rune::quitting()` (`quit.rs:454`) says the app is already ending. Tray-only skips that call.
+- `App::on_quit_request_with_reason` (`app/quit_request.rs`) intercepts Cmd+Q and the app-menu
+  Quit on macOS: tray-only closes the windows and returns `QuitResponse::Defer`; a logout or
+  shutdown (`reason.is_session_end()`) still quits. `Tx::quit` and `AppHandle::quit` (the tray
+  Quit) bypass the hook, as wanted.
+- With `keep_running`, closing the main window only hides that host (`AppHandle::open` shows it
+  again, so the window is reused, not recreated, and no new `WINDOW_ID` line prints). Shared
+  windows (Settings, Fonts, ...) are not closed with it, unlike a quitting app, so the app keeps
+  the handles from `on_ready` and closes them (`WindowHandle::new` is crate-private, so handles
+  cannot be rebuilt from a key).
+
+Verified with System Events on the release binary: `--tray-only` with a child, Settings and Fonts
+open, File > Close Window and the app-menu Quit both leave the process running with no
+window on screen, and clicking the tray item (`AXPress`) shows the main window again. A regular
+run exits on File > Close Window and on the app-menu Quit. Not verified: the tray menu's own
+Show/Hide/Quit items (the status item menu is not exposed to System Events) and the global hotkey
+(held by another process on the test machine).
+
 ## About window
 
 Hand-built (`about.rs`, 179 lines). `MenuItem::about(title, fn)` replaces the standard About item
