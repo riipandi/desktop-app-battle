@@ -1646,6 +1646,28 @@ Manager and the Secret Service are not wired).
   headless UI test that clicks Save Token and Remove Token. `State` starts with the real Keychain in
   the app and a map in tests, so no test touches the real one by accident.
 
+### Keep Running When Closed
+
+The spec table (docs/test-app.md item 3) adds a regular-mode row where closing the main window
+keeps the app. It reuses the tray-only wiring: the app is always `keep_running()`, and
+`quits_when_main_closes(hide_dock, keep_running, already_quitting)` in `app.rs` decides whether
+`on_close` calls `Tx::quit`. Cmd+Q and the app-menu Quit stay quits in regular mode
+(`on_quit_request_with_reason` defers only for tray-only); the tray Quit is `AppHandle::quit` and
+bypasses both. The setting lives in `settings.rs` (`<data>/settings.json`, other keys kept, a
+broken file reads as off and logs a warning) and is toggled from a tray check item and a Settings
+switch. A click on the Dock icon goes through `App::on_reopen` (`app/hooks.rs`, macOS): Rune's
+default already shows the window it hid last, so the hook only sets the Show/Hide label state.
+
+Verified with System Events on the release binary (temp data and log folders): with `--keep-running`
+and with the setting saved on, File > Close Window leaves the process alive and the tray item
+brings the main window back, and the app-menu Quit exits; with no setting, or a broken
+`settings.json` (warning in the log), Close Window exits. Ticking the Settings switch wrote
+`{"keep_running": true}` and unticking wrote `false`. Not verified: a click on the Dock icon (the
+automation permission for the Dock process was denied in this session, so `on_reopen` ran only
+through Rune's documented path), and the tray menu's own check item (the status item menu is not
+exposed to System Events). The Settings window grew from 420x260 to 420x440: the old height
+already hid the API token row, and the new switch needed room.
+
 ## App folders and logging
 
 Built in: `rune::dirs::AppDirs` (re-exported at `vendor/rune/crates/rune/src/lib.rs:474`, defined
