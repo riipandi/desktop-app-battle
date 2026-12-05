@@ -91,7 +91,7 @@ struct Cli {
     state: Option<String>,
     theme: Option<ThemeChoice>,
     theme_file: Option<PathBuf>,
-    /// A `battle://` link given on the command line (what the system passes a second launch).
+    /// A `battle-gpui://` link given on the command line (what the system passes a second launch).
     open_url: Option<String>,
 }
 
@@ -125,7 +125,7 @@ fn parse_cli() -> Result<Cli, String> {
             None if argument == "--native-titlebar" => cli.native_titlebar = true,
             None if argument == "--tray-only" => cli.tray_only = true,
             None if argument == "--keep-running" => cli.keep_running = true,
-            None if argument.starts_with("battle://") => cli.open_url = Some(argument.clone()),
+            None if argument.starts_with("battle-gpui://") => cli.open_url = Some(argument.clone()),
             Some(("--scenario", name)) => {
                 cli.scenario = Some(
                     Scenario::parse(name).ok_or_else(|| format!("unknown scenario '{name}'"))?,
@@ -389,7 +389,7 @@ fn launch(
         log::warn!("theme file is not watched: {error}");
     }
     actions::register_global_handlers(cx);
-    // A second launch or a `battle://` link: focus the window, then open what the link names.
+    // A second launch or a `battle-gpui://` link: focus the window, then open what the link names.
     cx.spawn(async move |cx| {
         while let Ok(message) = messages.recv().await {
             log::info!("link or second launch: {message}");

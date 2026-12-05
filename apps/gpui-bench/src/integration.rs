@@ -9,7 +9,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 /// URL scheme of the deep links.
-pub const SCHEME: &str = "battle";
+pub const SCHEME: &str = "battle-gpui";
 /// Label of the launch-at-login item and the name of its LaunchAgent file.
 pub const AGENT_LABEL: &str = "dev.battle.gpui";
 /// Keychain service and account of the dummy API token (Settings).
@@ -19,13 +19,13 @@ pub const KEYCHAIN_ACCOUNT: &str = "api-token";
 /// Where a deep link goes.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeepLink {
-    /// `battle://row/<id>`: the detail page of that row.
+    /// `battle-gpui://row/<id>`: the detail page of that row.
     Row(i64),
-    /// `battle://route/<path>`: any route (`/data`, `/item/7`).
+    /// `battle-gpui://route/<path>`: any route (`/data`, `/item/7`).
     Route(String),
 }
 
-/// Reads a `battle://` URL; anything else (another scheme, a missing or bad id) is `None`.
+/// Reads a `battle-gpui://` URL; anything else (another scheme, a missing or bad id) is `None`.
 pub fn parse_deep_link(url: &str) -> Option<DeepLink> {
     let rest = url.strip_prefix(SCHEME)?.strip_prefix("://")?;
     let rest = rest.trim_end_matches('/');
@@ -83,7 +83,7 @@ pub enum Instance {
 }
 
 /// Becomes the first instance, or tells the running one (`message`, one line: `focus` or a
-/// `battle://` URL) and reports `Secondary`. A socket file left by a crashed instance is
+/// `battle-gpui://` URL) and reports `Secondary`. A socket file left by a crashed instance is
 /// replaced.
 pub fn claim_instance(path: &Path, message: &str) -> std::io::Result<Instance> {
     if let Ok(mut stream) = UnixStream::connect(path) {
@@ -214,23 +214,31 @@ mod tests {
 
     #[test]
     fn deep_links_name_a_row_or_a_route() {
-        assert_eq!(parse_deep_link("battle://row/42"), Some(DeepLink::Row(42)));
-        assert_eq!(parse_deep_link("battle://row/42/"), Some(DeepLink::Row(42)));
         assert_eq!(
-            parse_deep_link("battle://route/item/7"),
+            parse_deep_link("battle-gpui://row/42"),
+            Some(DeepLink::Row(42))
+        );
+        assert_eq!(
+            parse_deep_link("battle-gpui://row/42/"),
+            Some(DeepLink::Row(42))
+        );
+        assert_eq!(
+            parse_deep_link("battle-gpui://route/item/7"),
             Some(DeepLink::Route("/item/7".into()))
         );
         assert_eq!(
-            parse_deep_link("battle://route"),
+            parse_deep_link("battle-gpui://route"),
             Some(DeepLink::Route("/".into()))
         );
         for bad in [
-            "battle://row/",
-            "battle://row/abc",
-            "battle://row/0",
-            "battle://row/-3",
-            "battle://routes/data",
-            "battle:row/1",
+            "battle-gpui://row/",
+            "battle-gpui://row/abc",
+            "battle-gpui://row/0",
+            "battle-gpui://row/-3",
+            "battle-gpui://routes/data",
+            // The plain scheme is no longer handled: each app has its own.
+            "battle://row/1",
+            "battle-gpui:row/1",
             "https://row/1",
             "",
         ] {
@@ -248,7 +256,12 @@ mod tests {
             file_from_url("file://localhost/tmp/doc.md"),
             Some(PathBuf::from("/tmp/doc.md"))
         );
-        for bad in ["battle://row/1", "file://relative", "file:///tmp/%zz", ""] {
+        for bad in [
+            "battle-gpui://row/1",
+            "file://relative",
+            "file:///tmp/%zz",
+            "",
+        ] {
             assert_eq!(file_from_url(bad), None, "{bad}");
         }
     }
@@ -263,10 +276,13 @@ mod tests {
         let (sender, receiver) = async_channel::unbounded();
         listen(listener, sender);
         assert!(matches!(
-            claim_instance(&path, "battle://row/9").expect("claim"),
+            claim_instance(&path, "battle-gpui://row/9").expect("claim"),
             Instance::Secondary
         ));
-        assert_eq!(receiver.recv_blocking().expect("message"), "battle://row/9");
+        assert_eq!(
+            receiver.recv_blocking().expect("message"),
+            "battle-gpui://row/9"
+        );
 
         // A socket file that nothing listens on (the instance crashed) does not block a start.
         let stale = dir.join("b.sock");

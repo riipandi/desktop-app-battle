@@ -1022,15 +1022,18 @@ fn ui_a_file_opens_on_the_files_page(cx: &mut TestAppContext) {
     assert_eq!((route, rows), (crate::router::Route::Files, 3));
 }
 
-/// `battle://row/<id>` and `battle://route/<path>` navigate; a link to nothing says so. (The URL
+/// `battle-gpui://row/<id>` and `battle-gpui://route/<path>` navigate; a link to nothing says so. (The URL
 /// scheme itself is registered by the bundle, which a test cannot have.)
 #[gpui::test]
 fn ui_deep_links_open_a_row_or_a_route(cx: &mut TestAppContext) {
     use crate::integration::{DeepLink, parse_deep_link};
     let (main, visual) = open_main_with_rows(cx, "deeplink", 20);
     for (url, expected) in [
-        ("battle://row/5", crate::router::Route::Item(5)),
-        ("battle://route/settings", crate::router::Route::Settings),
+        ("battle-gpui://row/5", crate::router::Route::Item(5)),
+        (
+            "battle-gpui://route/settings",
+            crate::router::Route::Settings,
+        ),
     ] {
         let link = parse_deep_link(url).expect("a link");
         main.update(visual, |view, window, cx| {

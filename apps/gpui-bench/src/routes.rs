@@ -281,7 +281,7 @@ impl MainView {
             .into_any_element()
     }
 
-    /// A `battle://` link (or a message from a second instance): `row/<id>` opens that row's
+    /// A `battle-gpui://` link (or a message from a second instance): `row/<id>` opens that row's
     /// page, `route/<path>` any route.
     pub fn open_deep_link(
         &mut self,
