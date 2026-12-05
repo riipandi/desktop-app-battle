@@ -28,6 +28,7 @@ impl State {
             .on_close(|s: &mut State, _| {
                 s.web.window_open = false;
                 s.web.close();
+                s.sync_policy();
             });
         self.web.host = Some(tx.open_shared_window(spec));
     }

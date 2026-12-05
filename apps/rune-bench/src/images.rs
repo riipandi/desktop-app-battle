@@ -154,7 +154,10 @@ impl State {
             })
             .on_key(window_on_key)
             .on_ready(bench::announce_window)
-            .on_close(|s: &mut State, _| s.images.window_open = false);
+            .on_close(|s: &mut State, _| {
+                s.images.window_open = false;
+                s.sync_policy();
+            });
         tx.open_shared_window(spec);
     }
 }

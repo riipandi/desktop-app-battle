@@ -202,7 +202,7 @@ fn report_first_frame(ms: f64) -> bool {
 pub fn show_window(handle: &rune::AppHandle<State>) {
     handle.open();
     handle.update(|s, _| {
-        s.main_shown = true;
+        s.set_main_shown(true);
         if s.hide_dock {
             platform::activate();
         }
@@ -226,7 +226,7 @@ fn register_global_hotkey(handle: &rune::AppHandle<State>) {
         } else {
             show_window(&toggle);
         }
-        toggle.update(move |s, _| s.main_shown = !hide);
+        toggle.update(move |s, _| s.set_main_shown(!hide));
     }) {
         log::error!("global hotkey unavailable: {e}");
     }

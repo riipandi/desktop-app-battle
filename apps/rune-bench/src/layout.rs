@@ -37,6 +37,7 @@ impl State {
             .on_close(|s: &mut State, _| {
                 s.layout_open = false;
                 s.layout_window = None;
+                s.sync_policy();
             });
         self.layout_window = Some(tx.open_shared_window(spec));
     }

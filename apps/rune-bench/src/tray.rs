@@ -265,7 +265,7 @@ pub fn create(handle: AppHandle<State>, hide_dock: bool, keep_running: bool) {
     let result = Tray::new(spec, move |event| match event {
         TrayEvent::Activate { .. } => {
             crate::show_window(&handle);
-            handle.update(|s, _| s.main_shown = true);
+            handle.update(|s, _| s.set_main_shown(true));
         }
         TrayEvent::Menu(id) => match id.as_str() {
             "toggle" => {
@@ -276,7 +276,7 @@ pub fn create(handle: AppHandle<State>, hide_dock: bool, keep_running: bool) {
                     } else {
                         crate::show_window(&h);
                     }
-                    s.main_shown = !s.main_shown;
+                    s.set_main_shown(!s.main_shown);
                 });
             }
             "child" => handle.update(|s, tx| {

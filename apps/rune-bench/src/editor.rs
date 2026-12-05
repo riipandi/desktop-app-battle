@@ -193,6 +193,7 @@ impl State {
             .on_close(|s: &mut State, _| {
                 s.editor.window_open = false;
                 s.editor_window = None;
+                s.sync_policy();
             });
         self.editor_window = Some(tx.open_shared_window(spec));
     }

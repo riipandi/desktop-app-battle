@@ -196,6 +196,8 @@ pub struct State {
     pub keep_running: bool,
     /// Whether the main window is shown, for the tray's Show/Hide label.
     pub main_shown: bool,
+    /// The activation policy last applied: true is Regular (Dock icon and menu bar).
+    pub policy_regular: bool,
     /// The open About window (one at a time) and its decoded icon.
     pub about: Option<WindowHandle>,
     pub about_icon: Option<rune::Pixels>,
@@ -329,6 +331,7 @@ impl State {
             hide_dock,
             keep_running,
             main_shown: true,
+            policy_regular: !hide_dock,
             about: None,
             about_icon: None,
             about_copied: false,
@@ -1195,8 +1198,54 @@ impl State {
             "tray-only mode {}",
             if hide { "on (Hide from Dock)" } else { "off" }
         );
+        self.sync_policy();
+    }
+
+    /// The main window shown or hidden: its Show/Hide label, and the activation policy with it.
+    pub fn set_main_shown(&mut self, shown: bool) {
+        self.main_shown = shown;
+        self.sync_policy();
+    }
+
+    /// Windows on screen: the main window and every other window the app keeps a flag for.
+    pub fn open_window_count(&self) -> usize {
+        [
+            self.main_shown,
+            self.fonts_open,
+            self.settings_open,
+            self.about.is_some(),
+            self.layout_open,
+            self.editor.window_open,
+            self.charts.window_open,
+            self.images.window_open,
+            self.terminal.window_open,
+            self.web.window_open,
+        ]
+        .into_iter()
+        .filter(|open| *open)
+        .count()
+            + self.children.len()
+    }
+
+    /// An Accessory app has no menu bar, so a tray-only app is Regular while a window is open and
+    /// goes back to Accessory when the last one closes (macOS). Cheap: acts only on a change.
+    pub fn sync_policy(&mut self) {
+        let windows = self.open_window_count();
+        let regular = dock_visible(self.hide_dock, windows);
+        if regular == self.policy_regular {
+            return;
+        }
+        self.policy_regular = regular;
+        log::info!(
+            "activation policy {} (hide from dock {}, {windows} open window(s))",
+            if regular { "regular" } else { "accessory" },
+            self.hide_dock
+        );
         if let Some(handle) = &self.handle {
-            handle.set_dock_icon(!hide);
+            handle.set_dock_icon(regular);
+        }
+        if regular && self.hide_dock {
+            crate::platform::activate();
         }
     }
 
@@ -1227,7 +1276,10 @@ impl State {
             })
             .on_key(window_on_key)
             .on_ready(bench::announce_window)
-            .on_close(|s: &mut State, _| s.settings_open = false);
+            .on_close(|s: &mut State, _| {
+                s.settings_open = false;
+                s.sync_policy();
+            });
         tx.open_shared_window(spec);
     }
 
@@ -1566,11 +1618,13 @@ fn on_child_close(s: &mut State, tx: &mut Tx) {
     if let Some(key) = tx.window_key().map(str::to_owned) {
         log::info!("window closed: {key}");
         s.children.retain(|c| c.key != key);
+        s.sync_policy();
     }
 }
 
 fn on_fonts_close(s: &mut State, _tx: &mut Tx) {
     s.fonts_open = false;
+    s.sync_policy();
 }
 
 /// Where a new child opens (top-left, logical points): centered over the main window when no
@@ -1602,6 +1656,11 @@ pub fn on_main_placement(
     false
 }
 
+/// Whether the app shows its Dock icon and menu bar: always, unless it is tray-only with no window.
+pub fn dock_visible(hide_dock: bool, open_windows: usize) -> bool {
+    !hide_dock || open_windows > 0
+}
+
 /// Regular app, keep running off: the main window closing ends the app. Regular with keep running
 /// on, and tray-only: the windows close and the process stays (and the tray), until Quit (the
 /// tray's, or the app menu's in the regular app).
@@ -1618,7 +1677,7 @@ pub fn on_main_close(s: &mut State, tx: &mut Tx) {
         s.keep_running
     );
     s.close_all();
-    s.main_shown = false;
+    s.set_main_shown(false);
     if quits_when_main_closes(s.hide_dock, s.keep_running, rune::quitting()) {
         tx.quit();
     }
@@ -1654,7 +1713,7 @@ pub fn on_quit_request(
 pub fn on_reopen(s: &mut State, has_visible_windows: bool, _tx: &mut Tx) -> bool {
     log::info!("reopen: visible windows {has_visible_windows}");
     if !has_visible_windows {
-        s.main_shown = true;
+        s.set_main_shown(true);
     }
     false
 }
@@ -1662,6 +1721,7 @@ pub fn on_reopen(s: &mut State, has_visible_windows: bool, _tx: &mut Tx) -> bool
 /// Called every frame of the main window.
 pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     s.sync_menu();
+    s.sync_policy();
     crate::tray::set_menu_state(s.hide_dock, s.keep_running, s.main_shown);
     crate::tray::tick(s.writing || s.fetching || s.tray_forced, s.progress, tx);
     if let Some(y) = s.home_restore.take()

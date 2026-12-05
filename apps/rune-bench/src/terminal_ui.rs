@@ -300,7 +300,10 @@ impl State {
             .on_key(window_on_key)
             .on_ime(terminal_ime)
             .on_ready(bench::announce_window)
-            .on_close(|s: &mut State, _| s.terminal.window_open = false);
+            .on_close(|s: &mut State, _| {
+                s.terminal.window_open = false;
+                s.sync_policy();
+            });
         tx.open_shared_window(spec);
         tx.focus("terminal", false);
     }

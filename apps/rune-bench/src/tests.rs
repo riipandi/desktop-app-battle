@@ -626,6 +626,33 @@ fn close_and_quit_follow_the_table() {
 }
 
 #[test]
+fn a_tray_only_app_shows_the_dock_and_menu_bar_only_while_a_window_is_open() {
+    assert!(app::dock_visible(false, 0), "regular always shows it");
+    assert!(app::dock_visible(false, 3));
+    assert!(
+        !app::dock_visible(true, 0),
+        "tray-only with no window hides it"
+    );
+    assert!(app::dock_visible(true, 1), "a window brings it back");
+    // The state counts the main window and starts Regular unless tray-only.
+    let mut s = State::new(Arc::default(), None);
+    assert_eq!(s.open_window_count(), 1);
+    s.hide_dock = true;
+    s.sync_policy();
+    assert!(s.policy_regular, "main is open");
+    s.set_main_shown(false);
+    assert!(!s.policy_regular, "last window closed");
+    s.fonts_open = true;
+    s.sync_policy();
+    assert!(s.policy_regular, "any window counts");
+    let tray_only = Config {
+        tray_only: true,
+        ..Config::default()
+    };
+    assert!(!State::new(Arc::new(tray_only), None).policy_regular);
+}
+
+#[test]
 fn keep_running_flag_starts_on_and_settings_json_round_trips() {
     let cfg = Config {
         keep_running: true,

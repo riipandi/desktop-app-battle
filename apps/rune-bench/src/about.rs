@@ -93,7 +93,10 @@ pub fn open(s: &mut State, tx: &mut Tx) {
         })
         .on_key(window_on_key)
         .on_ready(bench::announce_window)
-        .on_close(|s: &mut State, _| s.about = None);
+        .on_close(|s: &mut State, _| {
+            s.about = None;
+            s.sync_policy();
+        });
     s.about = Some(tx.open_shared_window(spec));
 }
 
