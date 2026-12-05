@@ -37,16 +37,16 @@ layout, labels, formatting, styling, and every state (empty, loading, error, dis
    README): on macOS the 18/36 px template image marked as a template so the system tints it;
    `tray.ico` on Windows; the color PNGs on Linux. Never use the app icon or an ad-hoc image in the
    tray. The icon switches to the `busy` variant while a DB write or HTTP fetch runs. A "Hide from
-   Dock" checkbox (tray menu and View menu) switches the app between a regular app and a tray-only
-   app at runtime (no Dock icon, not in Cmd+Tab); `--tray-only` starts in that mode, and windows
-   stay reachable from the tray and the global hotkey. On macOS an app without a Dock icon has no
-   menu bar, so in tray-only mode the app switches to a regular app while any of its windows is open
-   (menu bar, Dock icon, and Cmd+Tab entry appear) and back to tray-only when the last window
-   closes; the "Hide from Dock" checkmark stays on throughout. While a DB write, HTTP fetch, or file
-   load runs, the tray plays the animation from `assets/tray/*/anim/` at 10 fps and shows the
-   progress as tray title text on macOS (e.g. `42%`) and in the tooltip; it ends on the busy badge
-   for 2 s, then idle. Application menu bar, same structure everywhere (shortcuts shown for macOS;
-   use Ctrl instead of Cmd on Windows/Linux):
+   Dock" checkbox (tray menu "Options" submenu and View menu) switches the app between a regular app
+   and a tray-only app at runtime (no Dock icon, not in Cmd+Tab); `--tray-only` starts in that mode,
+   and windows stay reachable from the tray and the global hotkey. On macOS an app without a Dock
+   icon has no menu bar, so in tray-only mode the app switches to a regular app while any of its
+   windows is open (menu bar, Dock icon, and Cmd+Tab entry appear) and back to tray-only when the
+   last window closes; the "Hide from Dock" checkmark stays on throughout. While a DB write, HTTP
+   fetch, or file load runs, the tray plays the animation from `assets/tray/*/anim/` at 10 fps and
+   shows the progress as tray title text on macOS (e.g. `42%`) and in the tooltip; it ends on the
+   busy badge for 2 s, then idle. Application menu bar, same structure everywhere (shortcuts shown
+   for macOS; use Ctrl instead of Cmd on Windows/Linux):
    - **App menu (macOS only, titled with the app name)**: About <App> (opens the custom About
      window; Opt+click opens the standard macOS About panel), Check for Updates…, Settings… (Cmd+,),
      Services submenu (system-provided), Hide <App> (Cmd+H), Hide Others (Opt+Cmd+H), Show All, Quit
@@ -74,8 +74,8 @@ layout, labels, formatting, styling, and every state (empty, loading, error, dis
 
    - Context menu (right-click) on a list row: Copy Name, Copy as JSON, Delete Row.
 
-   - **Closing and quitting.** A "Keep Running When Closed" checkbox (tray menu and Settings, off by
-     default, `--keep-running` turns it on at start, saved as `keep_running` in
+   - **Closing and quitting.** A "Keep Running When Closed" checkbox (tray menu "Options" submenu
+     and Settings, off by default, `--keep-running` turns it on at start, saved as `keep_running` in
      `<data>/settings.json`) decides what closing the main window does:
 
      | Mode                          | Close main (button, Cmd+W)         | Quit from the app menu (Cmd+Q) | Tray Quit |

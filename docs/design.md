@@ -164,15 +164,18 @@ Child and utility windows:
 
 Tray menu:
 
-| Item                                                                        |
-| --------------------------------------------------------------------------- |
-| `Show Battle <Name>` / `Hide Battle <Name>` (one item, label follows state) |
-| `Open Window`                                                               |
-| `Check for Updates…`                                                        |
-| `Hide from Dock` (checkmark)                                                |
-| `Keep Running When Closed` (checkmark)                                      |
-| separator                                                                   |
-| `Quit Battle <Name>`                                                        |
+| Item                                                                                    |
+| --------------------------------------------------------------------------------------- |
+| `Show Battle <Name>` / `Hide Battle <Name>` (one item, label follows state)             |
+| `Open Window`                                                                           |
+| `Check for Updates…`                                                                    |
+| separator                                                                               |
+| `Options` submenu: `Hide from Dock` (checkmark), `Keep Running When Closed` (checkmark) |
+| separator                                                                               |
+| `Quit Battle <Name>`                                                                    |
+
+A framework whose tray has no submenus keeps the two checkmarks in the main tray menu, in the same
+place, and records the gap.
 
 What closing and quitting do in each mode is in [test-app.md](test-app.md) phase 1 item 3, "Closing
 and quitting". Settings has the same `Keep Running When Closed` toggle, next to Launch at Login.
