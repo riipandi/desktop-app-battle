@@ -263,7 +263,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         menu_item("Fetch from HTTP", FetchHttp),
         // Enabled only while the main window handles `InsertRows`, which it stops doing
         // during a write: GPUI derives menu enablement from action availability.
-        menu_item("Insert 10k rows", InsertRows),
+        menu_item("Insert 10k", InsertRows),
         menu_item("Import\u{2026}", ImportFile),
         menu_item("Export\u{2026}", ExportFile),
         MenuItem::separator(),
