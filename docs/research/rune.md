@@ -808,12 +808,12 @@ layers, `on_key_preview`, focused handlers, the focused text editor, then `AppSp
 | List navigation              | selection state, Up/Down/PageUp/PageDown/Home/End/Enter/Cmd+C in `on_key`, `Tx::scroll_into_view("r<i>")`                                                        | by hand (a virtual list has no selection model) |
 | Escape closes child          | `SharedWindowSpec::on_key`                                                                                                                                       | built in                                        |
 
-- Global hotkey: Ctrl+Opt+Cmd+; (`ctrl+alt+super+semicolon`, key code 41, `shortcuts/macos.rs:406`) hides and
-  shows the main window. It was Ctrl+Opt+Cmd+B, checked on the running app by posting the chord
-  with System Events (window count went 1, 0, 1). The semicolon chord registered without error and, posted with System Events (key code 41 with
-  Control, Option and Command down), toggled the window on screen 1, 0, 1. Registration
-  logs an error if it fails (none did). Ctrl+Opt+Space is reserved by macOS and was dropped from the
-  spec.
+- Global hotkey: Ctrl+Opt+Cmd+; (`ctrl+alt+super+semicolon`, key code 41, `shortcuts/macos.rs:406`)
+  hides and shows the main window. It was Ctrl+Opt+Cmd+B, checked on the running app by posting the
+  chord with System Events (window count went 1, 0, 1). The semicolon chord registered without error
+  and, posted with System Events (key code 41 with Control, Option and Command down), toggled the
+  window on screen 1, 0, 1. Registration logs an error if it fails; it did while another process
+  held the chord. Ctrl+Opt+Space is reserved by macOS and was dropped from the spec.
 - Gotchas: in `Keybind` strings a comma separates alternatives, so `"mod+,"` (Settings) does not
   parse as a `Keybind`; it parses as a `Shortcut` for the menu. The keymap validator accepts either.
   Menu key equivalents win over views on macOS unless `MenuItem::keys_first()` is set.
@@ -1565,14 +1565,22 @@ format.
   from a bundle gets this from Launch Services; an unbundled executable (a `target/release` build)
   claims a per-user socket in `/tmp/rune-<uid>` (mode 0700), and a later launch sends its links
   there and exits (`vendor/rune/crates/rune/src/open_url/instance.rs` module doc). Checked here,
-  unbundled: with the app running, `rune-bench battle://row/12` exited 0 at once, only one process
-  stayed, and the first window showed `/item/12`; a launch without a link also exited 0 and left one
-  process (Rune's default `on_reopen` brings the window forward; the focus itself was not seen).
+  unbundled: with the app running, `rune-bench battle-rune://row/12` exited 0 at once, only one
+  process stayed, and the first window showed `/item/12`; a launch without a link also exited 0 and
+  left one process (Rune's default `on_reopen` brings the window forward; the focus itself was not
+  seen).
 
-- **Deep links.** `battle://row/<id>` opens the row's page and `battle://route/<path>` goes to a
-  route (`battle://route/data`, `battle://route/item/7`); a bad link sets the notice "Could not open
-  the link." and goes nowhere. `rune::url_schemes(["battle"])` says which launch arguments are
-  links, so a flag is never taken for one; the CLI skips `battle://` arguments.
+- **Deep links.** `battle-rune://row/<id>` opens the row's page and `battle-rune://route/<path>`
+  goes to a route (`battle-rune://route/data`, `battle-rune://route/item/7`); a bad link sets the
+  notice "Could not open the link." and goes nowhere. `rune::url_schemes(["battle-rune"])` says
+  which launch arguments are links, so a flag is never taken for one; the CLI skips `battle-rune://`
+  arguments.
+
+- **Scheme.** The scheme is `battle-<key>`, here `battle-rune`; plain `battle://` is no longer
+  handled (a link with it is refused with a warning in the log). The checks and the table below ran
+  with the old name; on 2026-12-06 `open -a <bundle> battle-rune://row/12` and
+  `battle-rune://route/settings` opened `/item/12` and `/settings` with the app running and not
+  running.
 
 - **What needs the bundle.** `App::on_open_url` gets links from the system only when the app is
   bundled with `CFBundleURLTypes` in `Info.plist`; `scripts/package-macos.sh` writes it, so the
@@ -1583,8 +1591,8 @@ format.
 
   | Case                                | Cold (app not running) | Warm (running)                  |
   | ----------------------------------- | ---------------------- | ------------------------------- |
-  | `battle://row/12`                   | `/item/12`             | `/item/12`                      |
-  | `battle://route/files`              | `/files`               | `/files`                        |
+  | `battle-rune://row/12`              | `/item/12`             | `/item/12`                      |
+  | `battle-rune://route/files`         | `/files`               | `/files`                        |
   | `data.csv` (`open -a <app> <file>`) | `/files`, loaded       | `/files`                        |
   | `doc.md`                            | not run cold           | `/files`, rendered (screenshot) |
   | second launch, `open -n -a <app>`   | n/a                    | exits at once, one process left |
@@ -1616,7 +1624,7 @@ format.
   open the Dock tile's `AXStatusLabel` was `1`.
 - **Dock menu.** `rune::set_jump_list(JumpList::new().task(JumpItem::new("Open Window", ..)))`
   becomes the Dock icon's menu on macOS (the app's own menus put nothing there); a pick arrives as
-  the link the entry carries, `battle://action/open-window`, through `App::on_open_url`, so it
+  the link the entry carries, `battle-rune://action/open-window`, through `App::on_open_url`, so it
   shares the deep link path of item 9. Set once the window is ready. The menu was not opened and
   clicked (KI-131).
 - **Launch at login.** `rune::login_item_status()` and `rune::set_login_item(bool)` (blocking, so
@@ -2055,7 +2063,7 @@ history; the other agents were compiling at the same time on this machine.
   - Checking Rune first (about 5 min): `single_instance`, `url_schemes` and `on_open_url` cover it,
     and the module doc says what an unbundled process gets (the socket).
   - Build (about 30 min): the first end-to-end check passed. `parse_cli` rejects unknown arguments,
-    so a `battle://` argument needed an explicit skip.
+    so a `battle-rune://` argument needed an explicit skip.
   - AI-assistant fit: 0 invented APIs.
   - Packaging stage (about 40 min): links and `.csv`/`.md` opens from the bundle needed
     `App::on_open_files`, which was missing from the app, and the `open -n` case needed an
