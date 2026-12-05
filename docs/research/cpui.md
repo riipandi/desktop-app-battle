@@ -654,10 +654,15 @@ plus its own. `scripts/check-schema.sh` passes on one run of each of the ten.
 
 Definitions that differ from the first version of this app (the cause of KI-002):
 
-- **Presented** is the `App::paint` callback of a marker custom area in the window, called while
-  the frame is drawn, just before it goes to the display. cpui has no present or frame-presented
-  hook. The main window has the 96x8 heartbeat; each child has an invisible 1x1 marker, which is
-  how a child's "first presented frame" is found (before, it was the child's first `ui` call).
+- **Presented**: cpui has no present or frame-presented hook, and `App::paint` runs while the
+  frame is drawn, before the present call (see "Presented-frame audit" below for the first
+  version, which stopped the clock there). A frame's marks are still decided in the paint of a
+  marker custom area (the 96x8 heartbeat in the main window, an invisible 1x1 per child), because
+  that is where the app knows what the frame shows. Their time is the later of the start of the
+  next main-window frame (the present call has returned) and the first tick of a free-running
+  `CVDisplayLink` after the draw (the earliest the display shows it). GPUI's "next frame"
+  callback is a tick of the same kind. `metrics::Vsync` runs the link only in scenarios other than
+  `idle` and `tray-anim`, so idle CPU is unchanged.
 - **`*_done_ms`** is stamped on the worker thread when the work ends (`Instant` inside the
   `QueryDone`, `Inserted`, `Items`, `Small` messages), not when the UI thread drains the message.
 - **`*_visible_ms`** is the first painted frame after the message was applied. For db-load and
@@ -677,6 +682,70 @@ Definitions that differ from the first version of this app (the cause of KI-002)
   ms, 1 dropped frame in 599; db-load first rows visible 3.3 ms, all 100,000 in 52 ms; db-write
   done 37 ms, visible 39 ms; http-load done 19 ms, visible 30 ms; update-check 157 ms plus 110 ms
   verify. These are smoke values for the schema check, not results.
+
+### Presented-frame audit (2026-12-05)
+
+The quick benchmark showed `routes` warm p50 0.33 ms, cold max 4.6 ms, `db-load` rows visible
+11 ms and `db-search` 6.5 ms, all under one 60 Hz frame (16.7 ms). A frame cannot reach the
+display faster than that, so the mark was early.
+
+- **Cause**: `mark_visible` ran in `App::paint` of the heartbeat. The heartbeat sits in the title
+  bar, so its paint runs first in the paint pass, before the body (the new route) is rasterized,
+  and the present call comes after the whole pass (`cpui-render/src/present/soft.rs:107-141`,
+  softbuffer `present` or `present_with_damage`). The scenario also calls `navigate()` inside the
+  same `ui` pass that builds the route, so the stamp came about one `ui` build plus the start of
+  a paint after the trigger: 0.3 ms.
+- **Step 1** (`0aa2581`): decide the marks at paint (what the frame shows) but stamp them at the
+  start of the next main-window frame, after the present has returned. `layout-stress` keeps
+  its `*_layout_ms` at paint time (`FrameInfo::drawn`). Result: table-sort 16.6 ms, layout leaf
+  16.6 ms, but `routes`, `db-load` and `db-search` still read 1 to 5 ms. Those scenarios wake the
+  loop from the app itself (`navigate()` and the worker waker both nudge it), so the next frame
+  starts about 1 ms after the draw, not at a display tick: the present call has returned, but the
+  display shows the frame at the next refresh.
+- **Step 2** (`e4b7794`): time a frame at the later of that start and the first tick of an own
+  `CVDisplayLink` after the draw (`metrics::Vsync`, `next_tick_after`; ticks are periodic, so the
+  next one is computed from the latest tick and the refresh period). GPUI's "next frame"
+  callback is a tick of the same kind (research/gpui.md), so the two now stop the clock the same
+  way; Rune has a real presented callback. `routes` waits for the stamp before the next visit.
+- **Limit**: both bounds are lower bounds on the present; the display-link tick has an unknown
+  constant phase to the actual flip, and a frame that takes longer than one refresh to draw is
+  timed from the next frame start. Pixels on screen cannot be observed from the app. Recorded as
+  KI-140. Every scenario with a trigger-to-frame time says this in `notes`.
+- **Not changed**: `db-load.rows_visible_ms` is the first chunk of 200 rows (the query streams),
+  so it is below `query_done_ms` by design. `db-search.key_to_visible_ms` is that too, and can be
+  under `key_to_done_ms_p50`. The frame intervals (`frame_ms_*`) are the interval between
+  paints, which a constant offset does not change.
+
+Before and after, median of 3 runs (`scripts/bench-scenario.sh --runs=3 --warmup=1`, results in
+`results/tmp/cpui-check/`, not committed). Before is the quick benchmark
+(`results/2026-12-05-quick`) where it has the scenario, else an earlier run of the same code in
+`results/tmp/cpui-check`. The machine was also building another app during the "after" runs, so
+worker times (`*_done_ms`) moved too; read the `visible` minus `done` gap, not the absolutes.
+
+| Scenario and field                  | Before (paint) | Step 1 (next frame) | After (display tick) |
+| ----------------------------------- | -------------- | ------------------- | -------------------- |
+| `routes` warm p50 (ms)              | 0.33           | 1.0                 | 9.8                  |
+| `routes` cold max (ms)              | 4.7            | 5.8                 | 11.6                 |
+| `db-load` `rows_visible_ms`         | 11.2           | 5.0                 | 26.3                 |
+| `db-load` `query_done_ms`           | 63.7           | 30.7                | 62.7                 |
+| `db-search` p50 visible (ms)        | 6.5            | 5.2                 | 16.5                 |
+| `table-sort` `rows_visible_ms`      | 29.5           | 34.6                | 42.3                 |
+| `table-sort` `sort_done_ms`         | 27.1           | 28.8                | 28.7                 |
+| `http-load` `rows_visible_ms`       | 21.2           | 34.9                | 34.0                 |
+| `layout-stress` leaf visible (ms)   | 0.88           | 16.65               | 16.7                 |
+| `layout-stress` first visible (ms)  | 2.7            | 28.7                | 29.7                 |
+| `input-latency` key to frame p50    | 16.6           | 18.0                | 26.2                 |
+| `textarea-type` key to frame p50    | 17.3           | 18.4                | 25.6                 |
+| `editor-open` `open_visible_ms`     | 40.9           | 68.9                | 74.7                 |
+| `csv-sort` `rows_visible_ms`        | 6.3            | 33.1                | 42.9                 |
+| `file-watch` write to visible p50   | 14.0           | 25.5                | 33.2                 |
+| `panic-bg` `error_visible_ms`       | 4.9            | 33.3                | 16.5                 |
+| `term-resize` `resize_visible_ms`   | 3.8            | 7.2                 | 17.3                 |
+| `term-flood` `drain_visible_ms`     | 132.1          | 117.3               | 144.5                |
+
+`term-flood`, `md-load`, `chart-interact`, `images` and `csv-load` moved by less than their
+run-to-run spread or are dominated by work much longer than a frame. All 25 scenarios that carry
+a trigger-to-frame time passed `scripts/check-schema.sh` after the change.
 
 ### Patterns
 
@@ -1084,9 +1153,11 @@ Verdict: **no router in cpui; hand-built** (`apps/cpui-bench/src/router.rs`, 150
 - Deep link `battle://route/<path>` is out of scope here (verified at packaging, phase 2 item 9).
 - Nested routes inside a child window: not built.
 - `routes` scenario: `navigate()` is the call a sidebar click makes; the time runs to the app's
-  presented-frame mark (`App::paint` of a marker, as in the other scenarios). Measured on the
-  M-series test machine, one run: cold 0.4 to 7.6 ms (About is the slowest: it decodes the icon and
-  builds the credits), warm p50 0.9 ms, RSS +1.6 MB over 693 warm visits.
+  presented-frame mark (as in the other scenarios, see "Presented-frame audit"); the next visit
+  waits until that time has passed. Measured on the M-series test machine after the audit fix,
+  3 runs: cold 8 to 19 ms, warm p50 9.8 ms and p95 93 ms (the Editor, Files and Data routes are
+  the heavy ones), RSS +20 MB over 693 warm visits. The 0.3 ms warm p50 and 0.4 to 7.6 ms cold
+  of the first version stopped the clock before the frame was presented.
 
 ### Collapsible sidebar
 
@@ -2008,6 +2079,16 @@ Friction log, in the order it happened. Times are rough.
     `error[E0599]: no method named `path` found for enum \`Route\``: the method was `#[cfg(test)]`.
     Reading app output from `open` needed `--stdout`/`--stderr`, which `open` has but its man page
     barely mentions.
+52. **Presented-frame audit** (3 h). The quick benchmark reported `routes` warm p50 0.33 ms; the
+    reviewer's check was right, one 60 Hz frame is 16.7 ms. Reading `view.rs`, `context.rs` and
+    `present/soft.rs` showed the mark sat in the title-bar heartbeat's `App::paint`, before the
+    body is drawn and before `present`; cpui has no hook after the present, so the fix is the
+    schema's "next frame callback after the draw". First try (next frame start) still read 1 ms
+    for `routes` because the app's own wake-ups redraw at once; matching GPUI's display-link tick
+    needed an own `CVDisplayLink` (about 60 lines of FFI, `CVDisplayLinkSetOutputCallback`) and a
+    16-line restamp over every field the marks write. No compiler trouble; two slips of mine:
+    `sed -i` without `''` on macOS left the wrong results directory in use, and a first
+    `Scenario::Idle` match needed `crate::cli::Scenario`.
 
 ## Next steps
 
