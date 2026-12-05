@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rune::{Key, KeyEvent, Mods, Tx};
@@ -33,6 +33,9 @@ const POLL: Duration = Duration::from_millis(5);
 static VIEW_DOC_LEN: AtomicUsize = AtomicUsize::new(0);
 static VIEW_QUERY_LEN: AtomicUsize = AtomicUsize::new(0);
 static VIEW_SIDEBAR_W: AtomicU32 = AtomicU32::new(0);
+/// Set when an editor or input scenario starts. Without it `frame_presented` is true for every
+/// frame and the wake it triggers makes Rune draw the next one: the window never rests (KI-133).
+static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Called by the sidebar's layout hook: the width layout gave the pane in the frame being built.
 pub fn view_sidebar_width(width: f32) {
@@ -77,6 +80,9 @@ fn frames<R>(f: impl FnOnce(&mut Frames) -> R) -> R {
 
 /// A frame of the main window was drawn and encoded (`App::on_frame_encoded`).
 pub fn frame_encoded(seq: u64, at: Instant) {
+    if !ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
     let doc = VIEW_DOC_LEN.load(Ordering::Relaxed);
     let query = VIEW_QUERY_LEN.load(Ordering::Relaxed);
     let side = f32::from_bits(VIEW_SIDEBAR_W.load(Ordering::Relaxed));
@@ -92,6 +98,9 @@ pub fn frame_encoded(seq: u64, at: Instant) {
 /// A frame reached the screen (`App::on_frame_presented`). A frame the system skipped counts at
 /// the time of the next one that did arrive. True when a view state became visible.
 pub fn frame_presented(seq: u64, at: Option<Instant>) -> bool {
+    if !ACTIVE.load(Ordering::Relaxed) {
+        return false;
+    }
     frames(|f| {
         let mut any = false;
         while let Some(&(pending_seq, doc, query, side, encoded)) = f.pending.front() {
@@ -244,6 +253,7 @@ fn pct(prefix: &str, values: &[f64], f: &mut Map<String, Value>) {
 
 /// Starts the work of an editor scenario (called from `start_work`).
 pub fn start(s: &mut State, tx: &mut Tx, run: &mut Run) {
+    ACTIVE.store(true, Ordering::Relaxed);
     frames_reset();
     let scenario = run.scenario();
     let ed = run.ed_mut();
