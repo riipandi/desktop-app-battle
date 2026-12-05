@@ -121,5 +121,6 @@ recorded reason it cannot be measured.
 - `docs/REPORT.md`: numbers with links to raw files, Mermaid charts next to their tables, the time
   cost table, features matrix from the ledger, quality and project health, screenshots side by
   side, and the DX scores (one reviewer, from the friction logs).
+- DX scores: [dx-scores.md](dx-scores.md)
 - Update the initial report's status or mark it superseded.
 - Run `make lint-md check-diagrams`, push.
