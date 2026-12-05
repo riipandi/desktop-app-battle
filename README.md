@@ -148,15 +148,18 @@ More commands and the measurement rules: [docs/workflow.md](docs/workflow.md).
 
 ## License
 
-No license has been chosen yet, so for now all rights are reserved by the author. Recommended:
+| Part                                                                                                   | License                                                            |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| Code and everything else not listed below (`apps/`, `scripts/`, `shared/`, `assets/`)                  | [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option |
+| Documentation and data: `docs/` (reports, screenshots), `results/`, and the Markdown files at the root | [CC BY 4.0](LICENSE-CC-BY-4.0)                                     |
+| Fonts in `assets/fonts/` (Allo, Obel Mono)                                                             | SIL Open Font License 1.1, see `OFL.txt` in each font folder       |
 
-| Part                                  | License                  | Why                                                                                                                                                                                                |
-| ------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Code (`apps/`, `scripts/`, `shared/`) | MIT OR Apache-2.0 (dual) | The Rust ecosystem default, and compatible with all three frameworks (Rune: MIT; CPUI and GPUI: Apache-2.0), so anyone can reuse the bench apps as starting points; Apache-2.0 adds a patent grant |
-| Docs, reports, results, screenshots   | CC BY 4.0                | The comparison can be quoted and republished as long as it is credited                                                                                                                             |
-| Fonts (`assets/fonts/`)               | SIL OFL 1.1, unchanged   | Allo and Obel Mono are already under it; see `OFL.txt` in each folder                                                                                                                              |
+The code license is the Rust ecosystem default and matches the frameworks (Rune is MIT, CPUI and
+GPUI are Apache-2.0), so the bench apps can be reused as starting points. Each framework keeps its
+own license, and `vendor/` is not part of this repository.
 
-Each framework keeps its own license; `vendor/` is not part of this repository.
+Unless you state otherwise, any contribution you submit for inclusion is licensed as above
+(code under MIT or Apache-2.0, documentation under CC BY 4.0), without additional terms.
 
 [Allo]: https://allo.joshpuckett.me/
 [Obel Mono]: https://typographic.systems/obel-mono
