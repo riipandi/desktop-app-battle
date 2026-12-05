@@ -18,8 +18,8 @@ flowchart LR
 
 - Phases 1 and 2 of this plan are done: batch B and batch C are built in all three apps, each cell
   `done`, `partial`, or `gap` in the ledger, with gaps in `KNOWN_ISSUES.md`.
-- Open before the full benchmark: KI-133 (Rune draws about 60 frames per second at 10–17% CPU
-  while idle; needs a bisect) and KI-074 (keep the app window in front during scenarios).
+- Before the full benchmark: keep the app window in front during scenarios (KI-074). KI-133 (Rune
+  drawing while idle) is fixed in `5e0d9d4`.
 - Phase 3 (packaging) is done: see [`reports/2026-12-05-phase3.md`](reports/2026-12-05-phase3.md).
 - Next: phase 4 (verification and screenshots).
 - Preliminary benchmark and initial report: `results/2026-12-04-prelim/`,
