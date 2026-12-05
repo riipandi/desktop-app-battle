@@ -41,14 +41,10 @@ const SPARK_START_MOD: i64 = 19_968;
 const BAR_MS: f64 = 600.0;
 const HOVER_RADIUS: f32 = 8.0;
 
-/// Series colors: the theme's accent, danger, and the theme files' `success` and `warning`.
-fn series_colors(theme: &Theme) -> [Rgba; SERIES] {
-    [
-        theme.accent,
-        theme.danger,
-        gpui::rgb(0x3DDC97),
-        gpui::rgb(0xFFB224),
-    ]
+/// Series colors in the order of docs/design.md: accent, success, warning, danger. The data
+/// grid colors the sparkline of item `id` with `series_colors(theme)[id % 4]`.
+pub fn series_colors(theme: &Theme) -> [Rgba; SERIES] {
+    [theme.accent, theme.success, theme.warning, theme.danger]
 }
 
 /// All rows of the `metrics` table, one vector per series, ordered by `t`.
@@ -914,18 +910,28 @@ impl Render for ChartsView {
     }
 }
 
-/// Used by the data grid: the sparkline polyline of `values` (0 to 100) in `bounds`.
+/// Sparkline inset and line width (docs/design.md "Trend column").
+const SPARK_INSET: f32 = 4.0;
+const SPARK_LINE: f32 = 1.5;
+
+/// Used by the data grid: the sparkline polyline of `values` in `bounds`, scaled to the min and
+/// max of its own points and inset 4 px.
 pub fn paint_sparkline(window: &mut Window, bounds: Bounds<Pixels>, values: &[f32], color: Rgba) {
     if values.len() < 2 {
         return;
     }
-    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let width = f32::from(bounds.size.width) - 2.0 * SPARK_INSET;
+    let height = f32::from(bounds.size.height) - 2.0 * SPARK_INSET;
+    let (min, max) = values
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    let range = (max - min).max(f32::EPSILON);
     let step = width / (values.len() - 1) as f32;
-    let mut builder = PathBuilder::stroke(px(1.25));
+    let mut builder = PathBuilder::stroke(px(SPARK_LINE));
     for (index, value) in values.iter().enumerate() {
         let at = point(
-            bounds.left() + px(index as f32 * step),
-            bounds.top() + px(height - value.clamp(0.0, 100.0) / 100.0 * height),
+            bounds.left() + px(SPARK_INSET + index as f32 * step),
+            bounds.top() + px(SPARK_INSET + height - (value - min) / range * height),
         );
         if index == 0 {
             builder.move_to(at);
@@ -997,6 +1003,15 @@ mod tests {
         }
         transaction.commit().expect("commit");
         path
+    }
+
+    #[test]
+    fn series_colors_follow_the_design_order() {
+        let theme = Theme::from_dark(false);
+        let colors = series_colors(&theme);
+        assert_eq!(colors[1], theme.success);
+        assert_eq!(colors[2], theme.warning);
+        assert_eq!(colors[3], theme.danger);
     }
 
     #[test]

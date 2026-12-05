@@ -69,6 +69,8 @@ pub struct Theme {
     pub accent_is_system: bool,
     pub selection: Rgba,
     pub danger: Rgba,
+    pub success: Rgba,
+    pub warning: Rgba,
     /// Background of the frameless child windows (the vibrancy shows through).
     pub translucent_background: Rgba,
     pub font_sm: f32,
@@ -138,8 +140,10 @@ pub fn parse(json: &str) -> Result<Theme, String> {
         accent_is_system,
         selection: color("selection"),
         danger: color("danger"),
+        success: color("success"),
+        warning: color("warning"),
         translucent_background: Rgba {
-            a: 0.6,
+            a: 0.94,
             ..background
         },
         font_sm: number("font_size", "sm"),

@@ -20,7 +20,7 @@ use crate::ui::{MainView, ROW_HEIGHT, Theme};
 pub const HEADER_HEIGHT: f32 = 28.0;
 pub const MIN_COLUMN_WIDTH: f32 = 40.0;
 /// The sparkline column after the five data columns (32 points of `metrics`).
-pub const SPARK_WIDTH: f32 = 112.0;
+pub const SPARK_WIDTH: f32 = 120.0;
 /// Width of the invisible grab area on the right border of every header cell.
 const GRAB_WIDTH: f32 = 8.0;
 
@@ -314,7 +314,7 @@ impl MainView {
         let price = row.price_text();
         let created = crate::format::created(&row.created_at);
         let spark = self.metrics.clone();
-        let spark_color = theme.accent;
+        let spark_color = crate::charts::series_colors(&theme)[item_id.rem_euclid(4) as usize];
         let base = if ix.is_multiple_of(2) {
             theme.background
         } else {
@@ -374,30 +374,22 @@ impl MainView {
                     .child(text)
             }))
             .child(
-                div()
-                    .h_full()
-                    .w(px(SPARK_WIDTH * zoom))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .child(
-                        gpui::canvas(
-                            |bounds, _, _| bounds,
-                            move |bounds, _, window, _| {
-                                if let Some(metrics) = &spark {
-                                    crate::charts::paint_sparkline(
-                                        window,
-                                        bounds,
-                                        metrics.sparkline(item_id),
-                                        spark_color,
-                                    );
-                                }
-                            },
-                        )
-                        .w_full()
-                        .h(px(16.0 * zoom)),
-                    ),
+                div().h_full().w(px(SPARK_WIDTH * zoom)).flex_none().child(
+                    gpui::canvas(
+                        |bounds, _, _| bounds,
+                        move |bounds, _, window, _| {
+                            if let Some(metrics) = &spark {
+                                crate::charts::paint_sparkline(
+                                    window,
+                                    bounds,
+                                    metrics.sparkline(item_id),
+                                    spark_color,
+                                );
+                            }
+                        },
+                    )
+                    .size_full(),
+                ),
             );
         if !selected {
             return row.into_any_element();
