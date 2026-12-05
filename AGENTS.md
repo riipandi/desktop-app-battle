@@ -721,9 +721,10 @@ debug = false
 
 `rustup`, `cargo`, `hyperfine`, `jq`, `gh`, `sqlite3`, `python3` (fixture server and asset
 generators), `rumdl` (Markdown lint and format), `shellcheck`, `cargo-packager`, `cargo-audit`,
-`cargo-deny`, and `cargo-geiger`. On macOS: Xcode Command Line Tools, plus full Xcode for the
-Metal shader compiler that GPUI needs. Screenshots need the Screendrop app and its MCP server.
-Run `make prepare` to install the missing command-line tools.
+`cargo-deny`, and `cargo-geiger`. On macOS: Xcode Command Line Tools, plus full Xcode for the Metal
+shader compiler that GPUI needs. Packaging needs macOS 26 or later: `scripts/package-macos.sh` uses
+`diskutil image` for the DMG step. Screenshots need the Screendrop app and its MCP server. Run
+`make prepare` to install the missing command-line tools.
 
 ## Claude Code agents
 

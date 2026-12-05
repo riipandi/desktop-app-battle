@@ -31,7 +31,7 @@ Custom DMG step: cargo-packager 0.11.8 (create-dmg) loses the background picture
 "not arranged" icon view in the volume's .DS_Store on macOS 27 (the icon positions survive, so
 the icons snap back to name order on a white window). After packaging, this script reopens the
 DMG read-write, sets the Finder view by AppleScript (background, icon size, positions), checks
-that the .DS_Store has the background, then recompresses (UDZO) and ad-hoc signs it again.
+that the .DS_Store has the background, then recompresses (ULFO, lzfse) and ad-hoc signs it again.
 It needs Finder automation permission for your terminal and takes about 20 s per app. The
 volume name must not be mounted already.
 
@@ -78,11 +78,14 @@ fi
 [[ ${#KEYS[@]} -gt 0 ]] || die "no apps found under apps/"
 
 [[ "$(uname -s)" == "Darwin" ]] || die "macOS packaging only runs on macOS"
+[[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]] ||
+  die "packaging needs macOS 26 or later (diskutil image)"
 require_jq
 require_tool cargo "Install the Rust toolchain with rustup."
 require_tool cargo-packager "Install it with: make prepare (or cargo install cargo-packager --locked)"
 require_tool codesign "codesign ships with the Xcode Command Line Tools."
-require_tool hdiutil
+require_tool diskutil
+require_tool hdiutil # verify only: diskutil has no checksum check
 require_tool tiffutil
 require_tool osascript
 
@@ -116,10 +119,11 @@ min_macos() {
 detach_retry() {
   local i
   for i in 1 2 3 4 5; do
-    hdiutil detach "$1" >/dev/null 2>&1 && return 0
+    diskutil eject "$1" >/dev/null 2>&1 && return 0
     sleep "$i"
   done
-  hdiutil detach -force "$1" >/dev/null 2>&1
+  diskutil unmountDisk force "$1" >/dev/null 2>&1
+  diskutil eject "$1" >/dev/null 2>&1
 }
 
 # Re-apply the Finder view (background, icon positions) to a finished DMG. See "Custom DMG
@@ -133,8 +137,8 @@ fix_dmg_view() {
     return 1
   }
   rm -f "$rw"
-  hdiutil convert "$dmg" -format UDRW -o "$rw" >/dev/null 2>&1 || return 1
-  dev="$(hdiutil attach -readwrite -noverify -noautoopen -nobrowse "$rw" |
+  diskutil image create from --format RAW "$dmg" "$rw" >/dev/null 2>&1 || return 1
+  dev="$(diskutil image attach --nobrowse "$rw" |
     awk '/^\/dev\// {print $1; exit}')"
   [[ -n "$dev" ]] || return 1
   # Two PNGs in one TIFF: Finder picks the 2x image on Retina displays.
@@ -194,7 +198,7 @@ APPLESCRIPT
     return 1
   }
   rm -f "$dmg"
-  hdiutil convert "$rw" -format UDZO -imagekey zlib-level=9 -o "$dmg" >/dev/null 2>&1 || return 1
+  diskutil image create from --format ULFO "$rw" "$dmg" >/dev/null 2>&1 || return 1
   rm -f "$rw"
   codesign --force --sign - "$dmg" >/dev/null 2>&1
 }
