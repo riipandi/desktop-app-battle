@@ -621,6 +621,18 @@ impl FilesState {
         }
     }
 
+    /// Moves the stamps taken at paint time to the time the frame was presented.
+    pub fn restamp(&mut self, fix: &dyn Fn(&mut Option<Instant>)) {
+        fix(&mut self.first_visible);
+        fix(&mut self.all_visible);
+        if let Some(track) = &mut self.sort_track {
+            fix(&mut track.visible);
+        }
+        if let Some(probe) = &mut self.probe {
+            fix(&mut probe.visible);
+        }
+    }
+
     /// Called when a frame is presented.
     pub fn mark_visible(&mut self, now: Instant) {
         if self.drawn {

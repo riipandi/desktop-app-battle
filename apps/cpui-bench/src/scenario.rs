@@ -389,6 +389,11 @@ fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
+/// Added to every scenario that reports a trigger-to-frame time (see `Bench::restamp_presented`).
+const PRESENTED_NOTE: &str = "cpui has no present or vsync callback: a frame counts as presented \
+    at the start of the next main-window frame, after the present call has returned (the screen \
+    shows it at the next vsync, up to one refresh interval later)";
+
 /// The JSON object of one scenario: the common fields of docs/scenario-schema.md, then the
 /// scenario's own (`extra`). Whatever could not be measured is `null` and `notes` says why.
 pub fn build_report(common: Common<'_>, extra: Map<String, Value>) -> Value {
@@ -398,6 +403,12 @@ pub fn build_report(common: Common<'_>, extra: Map<String, Value>) -> Value {
             "fewer than two frames were presented in the window, so frame intervals are null"
                 .into(),
         );
+    }
+    if extra
+        .keys()
+        .any(|k| k.contains("visible") || k.contains("key_to_frame"))
+    {
+        notes.push(PRESENTED_NOTE.into());
     }
     let mut out = Map::new();
     out.insert("key".into(), json!("cpui"));
@@ -1854,7 +1865,7 @@ impl Bench {
 
     fn record_stress(&mut self, frame: crate::app::FrameInfo, name: &str) {
         let trigger = self.run().trigger.unwrap_or(frame.started);
-        let layout = ms(frame.presented.saturating_duration_since(frame.started));
+        let layout = ms(frame.drawn.saturating_duration_since(frame.started));
         let visible = ms(frame.presented.saturating_duration_since(trigger));
         let fields = &mut self.run().stress_fields;
         fields.insert(format!("{name}_layout_ms"), json!(layout));

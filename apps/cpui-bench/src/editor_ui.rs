@@ -186,6 +186,12 @@ impl EditorState {
         code.version
     }
 
+    /// Moves the stamps taken at paint time to the time the frame was presented.
+    pub fn restamp(&mut self, fix: &dyn Fn(&mut Option<Instant>)) {
+        fix(&mut self.code_visible);
+        self.probes.iter_mut().for_each(|p| fix(&mut p.visible));
+    }
+
     /// Stamps the probes whose change a presented frame shows.
     pub fn mark_visible(&mut self, now: Instant) {
         if self.code_visible.is_none() && self.code_drawn {

@@ -153,6 +153,11 @@ impl ImagesState {
         }
     }
 
+    /// Moves the stamp taken at paint time to the time the frame was presented.
+    pub fn restamp(&mut self, fix: &dyn Fn(&mut Option<Instant>)) {
+        fix(&mut self.first_visible);
+    }
+
     /// Called when a frame is presented: the first one that drew a thumbnail is "visible".
     pub fn mark_visible(&mut self, now: Instant) {
         if self.first_visible.is_none() && self.drawn {

@@ -163,6 +163,9 @@ pub fn images_options() -> Options {
 #[derive(Debug, Clone, Copy)]
 pub struct FrameInfo {
     pub started: Instant,
+    /// `App::paint` of the heartbeat, while the frame is drawn (before it is presented).
+    pub drawn: Instant,
+    /// Start of the next frame of the main window, once this one has been presented.
     pub presented: Instant,
     pub size: (f32, f32),
     pub stress: bool,
@@ -584,6 +587,9 @@ pub struct Bench {
     /// Start time of the frame the latest main-window `ui` pass belongs to (`Ui::elapsed`).
     frame_stamp: std::time::Duration,
     counted_stamp: Option<std::time::Duration>,
+    /// Paint times of the frames (main and children) drawn since the main window's last frame
+    /// began: their marks become presented-frame times when the next main frame starts.
+    drawn_stamps: Vec<Instant>,
     pub refresh_ms: f64,
     pub child_first_ui: [Option<Instant>; MAX_CHILDREN as usize],
     /// First presented frame of each child window.
@@ -758,6 +764,7 @@ impl Bench {
             frames: FrameRecorder::default(),
             frame_stamp: std::time::Duration::ZERO,
             counted_stamp: None,
+            drawn_stamps: Vec::new(),
             refresh_ms: 1000.0 / 60.0,
             child_first_ui: Default::default(),
             child_presented: Default::default(),
@@ -2091,6 +2098,7 @@ impl Bench {
         self.frame_stamp = ui.elapsed();
         self.new_frame = new_frame;
         if new_frame {
+            self.restamp_presented(Instant::now());
             self.pass = Some((
                 Instant::now(),
                 ui.window_size(),
@@ -3334,8 +3342,10 @@ impl App for Bench {
             .map(|n| n as usize)
             .filter(|n| *n < MAX_CHILDREN as usize)
         {
-            self.child_presented[slot].get_or_insert_with(Instant::now);
-            self.theme_seen(slot + 1, Instant::now());
+            let now = Instant::now();
+            self.drawn_stamps.push(now);
+            self.child_presented[slot].get_or_insert(now);
+            self.theme_seen(slot + 1, now);
             return;
         }
         if tag == webview_ui::TAG_WEB {
@@ -3361,6 +3371,7 @@ impl App for Bench {
             self.counted_stamp = Some(self.frame_stamp);
             let now = Instant::now();
             self.frames.tick(now);
+            self.drawn_stamps.push(now);
             self.mark_visible(now);
         }
         let fraction = self.heartbeat.elapsed().as_secs_f32().fract();
@@ -3492,12 +3503,68 @@ impl Bench {
         }
     }
 
+    /// `App::paint` runs while a frame is drawn, before it is presented, and cpui has no present
+    /// hook. The marks are decided at paint time (what the frame shows), but their time is the
+    /// start of the next main-window frame, by which time the present has been issued
+    /// (docs/scenario-schema.md: "the next frame callback after the draw"). Every scenario
+    /// repaints each frame, so that frame follows within one refresh interval.
+    fn restamp_presented(&mut self, presented: Instant) {
+        let drawn = std::mem::take(&mut self.drawn_stamps);
+        if drawn.is_empty() {
+            return;
+        }
+        let fix = |at: &mut Option<Instant>| {
+            if at.is_some_and(|t| drawn.contains(&t)) {
+                *at = Some(presented);
+            }
+        };
+        if let Some(frame) = &mut self.last_frame
+            && drawn.contains(&frame.presented)
+        {
+            frame.presented = presented;
+        }
+        self.child_presented.iter_mut().for_each(fix);
+        if let Some(track) = &mut self.theme_track {
+            track.started.iter_mut().for_each(fix);
+            track.seen.iter_mut().for_each(fix);
+        }
+        self.ed.restamp(&fix);
+        self.images.restamp(&fix);
+        self.files.restamp(&fix);
+        if let Some(probe) = &mut self.sidebar_probe {
+            fix(&mut probe.visible);
+        }
+        fix(&mut self.crash_visible);
+        self.input_probes
+            .iter_mut()
+            .for_each(|p| fix(&mut p.visible));
+        if let Some(track) = &mut self.track {
+            fix(&mut track.visible);
+            fix(&mut track.done_visible);
+        }
+        if let Some(nav) = &mut self.nav {
+            fix(&mut nav.visible);
+        }
+        if let Some(track) = &mut self.http_track {
+            fix(&mut track.visible);
+        }
+        if let Some(track) = &mut self.sort_track {
+            fix(&mut track.visible);
+        }
+        if let Some(done) = &mut self.insert_done {
+            fix(&mut done.visible);
+        }
+        fix(&mut self.progress.visible);
+        fix(&mut self.update_visible);
+    }
+
     /// Marks the first painted frame that shows rows applied for the latest query or fetch.
     fn mark_visible(&mut self, now: Instant) {
         self.theme_seen(0, now);
         if let Some((started, size, stress, leaf)) = self.pass {
             self.last_frame = Some(FrameInfo {
                 started,
+                drawn: now,
                 presented: now,
                 size,
                 stress,
