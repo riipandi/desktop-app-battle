@@ -214,7 +214,7 @@ pub fn child_options(n: u32) -> Options {
 }
 
 pub fn fonts_options() -> Options {
-    Options::new("Fonts").size(720, 420)
+    Options::new("Fonts").size(720, 560)
 }
 
 /// Where a command can open windows: `App::update` (collects requests) or a frame (`Ui`).
