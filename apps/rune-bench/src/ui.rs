@@ -664,6 +664,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .px(t.space_lg)
                 .py(t.space_sm)
                 .child(crate::sidebar::toggle_button(s, t, accent))
+                .child(el().grow(1.0))
                 .child(search_box(s, t, accent))
                 .child(el().grow(1.0))
                 .child(muted(t, z, framework_label())),
