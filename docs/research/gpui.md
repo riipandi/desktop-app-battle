@@ -1655,6 +1655,33 @@ Dioxus's `subsecond` (`dx serve --hotpatch`).
   not include any of it. `dx` itself: `cargo install dioxus-cli --locked` (0.7.10), about 10 minutes
   of compile on this machine.
 
+## App folders and logging
+
+Verdict: **no, not built in** (gpui 0.2.2 ships no folder API and no logger). The bench app uses
+`shared/app_log.rs` with `builtin = None`.
+
+- Folder API: none. A case-insensitive search of `gpui-0.2.2/src` for `data_dir`, `app_support`,
+  `application support`, `Library/Logs`, `config_dir`, and `log_dir` found nothing. The nearest call
+  is `App::app_path()` (`gpui-0.2.2/src/app.rs:1095`), the path of the `.app` bundle (an error when
+  not run from a bundle), which is not a data folder. Zed's `paths` crate is not part of gpui.
+- Logger: none installed and no rotation. gpui logs through the `log` facade
+  (`log::error!` in `app.rs`) and leaves the choice of logger to the app; searching for
+  `set_logger` and `env_logger` found no hit.
+- What the app does: `app_log::resolve("dev.battle.gpui", None)` gives
+  `~/Library/Application Support/dev.battle.gpui` and `~/Library/Logs/dev.battle.gpui`
+  (`APP_DATA_DIR` and `APP_LOG_DIR` override them); `app_log::init` writes
+  `gpui-bench.log`, rotates at 5 MB, and chains the panic hook (`crash::install_hook` runs first).
+- Wiring in the app: `src/main.rs` (init before anything logs), `editor::set_data_dir` (fixture
+  lookup: `--fixtures`, then the data folder, then `results/tmp`), the installed `battle.db` as the
+  default for interactive runs and `--state`, `AppFolders` global plus the Help > Show Log Folder
+  action (`open <logs>`), and `log::info!` calls in `ops::finish`, `files::load`,
+  `platform::announce_window`, deep links, tray-only switches, and the quit paths. Scenarios and
+  `--exit-after-first-frame` keep the paths they are given.
+- Verified with temp folders (`APP_DATA_DIR=<tmp>/data APP_LOG_DIR=<tmp>/logs`, no `--db`, after
+  `make install-data APP=gpui`): the grid loaded 10,000 rows from `battle.db`; the log holds the
+  startup line, `window opened: main`, and `DbLoad done in 149 ms (10000 rows)`; Help > Show Log
+  Folder opened Finder on the log folder (`/private/tmp/.../logs/`, read back from Finder).
+
 ## DX notes
 
 Friction log from building `apps/gpui-bench`. Times are rough, taken from the order of work; no
@@ -1706,6 +1733,7 @@ stopwatch was used.
 | Screenshot review: `--state=children` printed `child never drew: receiving from an empty and closed channel` once (dark) | `open_child` returns the `async_channel::Receiver` of `frame_presented`, and the same channel feeds each child's `Opened in <n> ms` line. Two receivers of one channel compete for the single message, so the state code that awaited it starved the line (it stayed at `Opening…` in the screenshots), and a child that never presents drops the sender, which gives the closed-channel error. Not reproduced again in three dark runs. | The state no longer takes the message: it checks that three children opened and waits 1 s. About 20 minutes.                                                                                                         |
 | Child background over another window                                                                                     | At 60% alpha the text of the window below showed through; at 94% and 98.5% a ghost of bold titles still showed. `Blurred` did not blur it (KI-142).                                                                                                                                                                                                                                                                                      | 99.5% alpha. About 30 minutes of screenshot retakes.                                                                                                                                                                 |
 | Screenshot capture while other agents ran their own states                                                               | Region captures also record windows that other apps open on the same screen (a Fonts window and a second main window appeared in one `children` shot), and the lock only covers agents that take it.                                                                                                                                                                                                                                     | Waited for no other `--state` process before each region capture and looked at every PNG.                                                                                                                            |
+| App data and log folders                                                                                                 | Looked for a folder or logger API in 0.2.2 (`data_dir`, `app_support`, `set_logger`): none, only `App::app_path()` for the bundle path. Also, `crash::install_hook` had to run before `app_log::init` so the shared panic hook chains to it.                                                                                                                                                                                             | Passed `None` as the builtin folders; 10 minutes to confirm in the source. The rest was `log` calls (about 20) and one menu action.                                                                                  |
 
 Scores and proxies (to be finalized with the other apps):
 
