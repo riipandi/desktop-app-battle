@@ -590,9 +590,10 @@ whatever is running. No tokio. `rusqlite::Connection` is opened inside the closu
   of the menu bar: normal icon, and the busy badge during `http-slow`. Only the dark menu bar was
   checked; the light variant was not (changing the system appearance was out of scope). Menu clicks
   were not exercised.
-- Global hotkey Ctrl+Opt+Cmd+; (was B) (`global-hotkey 0.11`): registers without error on this machine. The
-  first choice, Ctrl+Opt+Space, failed with `HotKey already registered` because macOS reserves it
-  for "Select next input source". The key press itself (show/hide) was not triggered by hand.
+- Global hotkey Ctrl+Opt+Cmd+; (was B) (`global-hotkey 0.11`): registers without error on this
+  machine. The first choice, Ctrl+Opt+Space, failed with `HotKey already registered` because macOS
+  reserves it for "Select next input source". The key press itself (show/hide) was not triggered by
+  hand.
 - Cold start: single runs of `--exit-after-first-frame`, 8 runs each, median-ish values: 515-527 ms
   with embedded fonts, 485-491 ms with `--no-embedded-fonts` (about 30 ms for registering 6 font
   files; noisy, and includes `runtime_shaders` compile). Release binary after strip: 12 MB (includes
@@ -839,11 +840,20 @@ System Events (accessibility actions) and the app's own readback; not verified w
     (label "Hide Battle GPUI"); the same after toggling Hide from Dock in the View menu; regular
     mode quit on close. Cmd+W, Cmd+Q, File > Close Window and the app-menu Quit were not driven
     (KI-144); a unit test covers `quit_app` in tray-only mode.
+- Global hotkey key press: with Ctrl+Opt+Cmd+; (key code 41) sent by System Events while Finder was
+  frontmost, the app went hidden, then visible again on the second press (`visible of process`
+  false, then true). While another app held the chord, registration failed with
+  `HotKey already registered` (logged).
 - Global hotkey (Ctrl+Opt+Cmd+;): `global-hotkey` uses Carbon `RegisterEventHotKey`, which does not
   depend on the activation policy. On the dev machine the registration failed
   (`HotKey already registered`, held by another process), so the toggle was not observed (KI-044).
 - Windows and Linux: not built. The criterion's Windows equivalent (tool window / skip taskbar) has
   no GPUI 0.2.2 option; unverified.
+
+Tray menu structure: Show/Hide, Open Window, Check for Updates, separator, an `Options` submenu
+(`tray_icon::menu::Submenu`: Hide from Dock and Keep Running When Closed, both `CheckMenuItem`),
+separator, Quit. Read by unix id with System Events: the submenu has two items, the mark char of
+Keep Running When Closed was set after toggling it from the submenu, and `settings.json` changed.
 
 ## Dynamic tray icon
 
@@ -1558,21 +1568,21 @@ Limits and gaps:
 Items 9 to 11 (`integration.rs`, Settings in `routes.rs`, `main.rs`, `platform.rs`). Logic is plain
 `std` and tested without a window; what needs a bundle or a person is listed last.
 
-| Item            | What GPUI 0.2.2 gives                                                                 | What was built                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Single instance | nothing                                                                               | A Unix socket in the temp folder (`battle-gpui-<uid>.sock`): a launch connects to it and sends one line (`focus` or its `battle://` argument) and exits with `ALREADY_RUNNING`; the first instance listens on a thread and a foreground task activates the window and opens the link. A stale socket left by a crash is replaced. Only normal launches take part (not scenarios, states, or `--exit-after-first-frame`) |
-| Deep links      | `Application::on_open_urls` (macOS `application:openURLs:`) and `register_url_scheme` | `battle://row/<id>` opens that row's page, `battle://route/<path>` any route; the same handler serves the socket message and `on_open_urls`; a bad link says so in the status bar. Registering the scheme needs the bundle's `Info.plist` (packaging stage)                                                                                                                                                             |
-| Dock badge      | nothing                                                                               | `NSApp.dockTile.badgeLabel` through `objc2`, set from the shared state whenever a child window opens or closes (the number of open child windows; zero clears it)                                                                                                                                                                                                                                                       |
-| Dock menu       | `App::set_dock_menu(Vec<MenuItem>)`                                                   | "Open Window", the same action as File > Open child                                                                                                                                                                                                                                                                                                                                                                     |
-| Launch at login | nothing                                                                               | A LaunchAgent plist in `~/Library/LaunchAgents/dev.battle.gpui.plist` (`RunAtLoad`) toggled from Settings; it works unbundled, unlike `SMAppService` (needs a bundle). macOS reads the folder at the next login, so the app does not call `launchctl`                                                                                                                                                                   |
-| Keychain        | nothing                                                                               | `security-framework` generic password (service `dev.battle.gpui`): Settings saves a dummy token, reads it back (shows only that it matches) and removes it                                                                                                                                                                                                                                                              |
+| Item            | What GPUI 0.2.2 gives                                                                 | What was built                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Single instance | nothing                                                                               | A Unix socket in the temp folder (`battle-gpui-<uid>.sock`): a launch connects to it and sends one line (`focus` or its `battle-gpui://` argument) and exits with `ALREADY_RUNNING`; the first instance listens on a thread and a foreground task activates the window and opens the link. A stale socket left by a crash is replaced. Only normal launches take part (not scenarios, states, or `--exit-after-first-frame`) |
+| Deep links      | `Application::on_open_urls` (macOS `application:openURLs:`) and `register_url_scheme` | `battle-gpui://row/<id>` opens that row's page, `battle-gpui://route/<path>` any route; the same handler serves the socket message and `on_open_urls`; a bad link says so in the status bar. Registering the scheme needs the bundle's `Info.plist` (packaging stage)                                                                                                                                                        |
+| Dock badge      | nothing                                                                               | `NSApp.dockTile.badgeLabel` through `objc2`, set from the shared state whenever a child window opens or closes (the number of open child windows; zero clears it)                                                                                                                                                                                                                                                            |
+| Dock menu       | `App::set_dock_menu(Vec<MenuItem>)`                                                   | "Open Window", the same action as File > Open child                                                                                                                                                                                                                                                                                                                                                                          |
+| Launch at login | nothing                                                                               | A LaunchAgent plist in `~/Library/LaunchAgents/dev.battle.gpui.plist` (`RunAtLoad`) toggled from Settings; it works unbundled, unlike `SMAppService` (needs a bundle). macOS reads the folder at the next login, so the app does not call `launchctl`                                                                                                                                                                        |
+| Keychain        | nothing                                                                               | `security-framework` generic password (service `dev.battle.gpui`): Settings saves a dummy token, reads it back (shows only that it matches) and removes it                                                                                                                                                                                                                                                                   |
 
-Verified here: the two-instance flow with a real second process (`gpui-bench battle://row/7` printed
-`ALREADY_RUNNING`, the first window showed the item 7 page), the deep-link parser and handler, the
-socket and stale-socket logic, the LaunchAgent file, and the Keychain round trip (the ignored test,
-run once by hand; it did not prompt). Not verified: the Dock badge and Dock menu on screen (a script
-cannot read the Dock), a URL opened from Safari (the `open -a` path was used instead, as agreed),
-and the login item at a real login.
+Verified here: the two-instance flow with a real second process (`gpui-bench battle-gpui://row/7`
+printed `ALREADY_RUNNING`, the first window showed the item 7 page), the deep-link parser and
+handler, the socket and stale-socket logic, the LaunchAgent file, and the Keychain round trip (the
+ignored test, run once by hand; it did not prompt). Not verified: the Dock badge and Dock menu on
+screen (a script cannot read the Dock), a URL opened from Safari (the `open -a` path was used
+instead, as agreed), and the login item at a real login.
 
 From the bundle (phase 3, `scripts/package-macos.sh --out=results/tmp/phase3/gpui gpui`, always
 `open -a <path>`, stdout through `open --stdout`; `main.rs` prints `OPENED=<url> ROUTE=<path>` for
@@ -1580,18 +1590,25 @@ each handled link or file):
 
 | Case                               | Cold (app not running)                                    | Warm (running)                                                                                                  |
 | ---------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `battle://row/12`                  | pass: `ROUTE=/item/12`                                    | pass: `ROUTE=/item/12`                                                                                          |
-| `battle://route/files`             | pass: `ROUTE=/files`                                      | pass: `ROUTE=/files`                                                                                            |
+| `battle-gpui://row/12`             | pass: `ROUTE=/item/12`                                    | pass: `ROUTE=/item/12`                                                                                          |
+| `battle-gpui://route/files`        | pass: `ROUTE=/files`                                      | pass: `ROUTE=/files`                                                                                            |
 | `open -a app data.csv`             | pass: Files page, CSV table (checked in a window capture) | pass: `ROUTE=/files`, `data-bom.csv` shown in the table                                                         |
 | `open -a app doc.md`               | pass: Markdown rendered (window capture)                  | pass: `ROUTE=/files`                                                                                            |
 | `open -n -a app` (second instance) | not applicable                                            | pass: the second process printed `ALREADY_RUNNING`, exited, the first stayed the only process and was frontmost |
 
-GPUI 0.2.2 delivers a file opened with the app through the same `application:openURLs:` callback
-as `file://<absolute path>` (percent-encoded), so `on_open_urls` is the only hook needed. Cold
-launches start with the link or file already queued: Launch Services sends the Apple Event right
-after launch and the callback fires before the first frame. The rows for `battle://row/<id>` need a
+GPUI 0.2.2 delivers a file opened with the app through the same `application:openURLs:` callback as
+`file://<absolute path>` (percent-encoded), so `on_open_urls` is the only hook needed. Cold launches
+start with the link or file already queued: Launch Services sends the Apple Event right after launch
+and the callback fires before the first frame. The rows for `battle-gpui://row/<id>` need a
 database: a bundle launched from Finder has no `--db`, so the row page shows "missing" unless the
 app is started with `--args --db=<path>` (the cold run above did) or the row is already loaded.
+
+The scheme is `battle-gpui://` (each app has its own, `battle-<key>`, registered by
+`scripts/package-macos.sh`); plain `battle://` links are no longer handled (`SCHEME` in
+`integration.rs`, tested). Re-check from the bundle after the change: the `Info.plist` lists
+`battle-gpui`; the parser rejects `battle://row/1`; running `gpui-bench battle-gpui://row/12` and
+then `battle-gpui://route/files` as a second launch was checked by the CLI path only (see KI-147
+for `open -a`). The bundle's `Info.plist` lists `battle-gpui` (PlistBuddy).
 
 ## Animation
 
@@ -1638,8 +1655,8 @@ spec GPUI can do). What is left needs a person, a bundle, or a newer GPUI:
   runs, the Open File panel, a real Finder drop on the window, IME input in the terminal (not
   built, KI-108), the terminal in a real shell session (`vim`, `less`, mouse reporting), and the
   web view with the keyboard and the menu bar.
-- At the packaging stage: the `battle://` URL scheme (`Application::register_url_scheme` and the
-  bundle's `Info.plist`), links from Finder and Safari, the login item at a real login, the
+- At the packaging stage: the `battle-gpui://` URL scheme (`Application::register_url_scheme` and
+  the bundle's `Info.plist`), links from Finder and Safari, the login item at a real login, the
   notification permission flow.
 - Motion rows not built (KI-118): button press scale, hover and focus fades, sort arrow rotation,
   sidebar selection slide, tooltip delay, banner slide, progress easing, spinner, rows fading in.
