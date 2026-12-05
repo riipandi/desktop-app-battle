@@ -219,6 +219,9 @@ fn menu(hide_dock: bool, keep_running: bool, shown: bool) -> Vec<TrayItem> {
         TrayItem::action("child", "Open Window"),
         TrayItem::action("update", "Check for Updates…"),
     ];
+    // design.md puts these two in an "Options" submenu; Rune's `TrayItem` has no submenu kind, so
+    // they sit in the main menu in the same place, between separators (KI below).
+    items.push(TrayItem::Separator);
     if cfg!(target_os = "macos") {
         items.push(TrayItem::check("hide_dock", "Hide from Dock", hide_dock));
     }
@@ -325,6 +328,28 @@ mod tests {
         assert_eq!(effect, None);
         let (mode, effect) = step_mode(mode, false, now + BADGE_HOLD);
         assert_eq!((mode, effect), (Mode::Idle, Some(Effect::Idle)));
+    }
+
+    #[test]
+    fn the_two_options_sit_between_separators_before_quit() {
+        let items = menu(false, false, true);
+        let ids: Vec<&str> = items
+            .iter()
+            .map(|i| match i {
+                TrayItem::Action { id, .. } | TrayItem::Check { id, .. } => id.as_str(),
+                TrayItem::Separator => "-",
+                _ => "?",
+            })
+            .collect();
+        let options: &[&str] = if cfg!(target_os = "macos") {
+            &["hide_dock", "keep_running"]
+        } else {
+            &["keep_running"]
+        };
+        let mut want = vec!["toggle", "child", "update", "-"];
+        want.extend(options);
+        want.extend(["-", "quit"]);
+        assert_eq!(ids, want);
     }
 
     #[test]
