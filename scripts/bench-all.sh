@@ -8,6 +8,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SCRIPTS="$ROOT/scripts"
 ALL_KEYS="rune cpui gpui"
 ALL_SCENARIOS="idle scroll multiwindow db-load db-search db-write table-sort table-resize sidebar-toggle http-load http-concurrent http-slow update-check tray-anim"
+PHASE2_SCENARIOS="routes theme-switch textarea-type editor-open editor-type editor-scroll input-latency layout-stress resize images panic-bg csv-load csv-sort md-load md-scroll file-watch chart-stream chart-interact term-flood term-echo term-resize webview"
 SKIP_BUILD=0
 WITH_SOAK=0
 SOAK_DURATION="${SOAK_DURATION:-3600}"
@@ -77,9 +78,9 @@ require_jq
 require_sqlite3
 require_tool cargo "Install the Rust toolchain with rustup."
 for sc in $SCENARIO_LIST; do
-  case " $ALL_SCENARIOS " in
+  case " $ALL_SCENARIOS $PHASE2_SCENARIOS " in
     *" $sc "*) ;;
-    *) die "unknown scenario '$sc' (expected one of: ${ALL_SCENARIOS// /, })" ;;
+    *) die "unknown scenario '$sc' (expected one of: ${ALL_SCENARIOS// /, }, ${PHASE2_SCENARIOS// /, })" ;;
   esac
 done
 
