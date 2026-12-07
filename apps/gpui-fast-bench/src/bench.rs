@@ -29,7 +29,7 @@ pub struct FrameStats {
     pub dropped: usize,
 }
 
-/// Frame intervals of the main window while a measured window is open. GPUI Fast 0.1.21 has no
+/// Frame intervals of the main window while a measured window is open. GPUI Fast 0.1.22 has no
 /// present callback (its `profiler` feature only times the CPU side of a present), so a frame is
 /// a draw request of the main window: either every vsync (`redraw` mode: the view invalidates
 /// itself, so every request draws and presents) or every call of `MainView::render` (`passive`

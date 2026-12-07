@@ -17,7 +17,7 @@ pub const WINDOW_WIDTH: f32 = 460.0;
 pub const WINDOW_HEIGHT: f32 = 580.0;
 const REPOSITORY_URL: &str = "https://github.com/riipandi/desktop-app-battle";
 /// Pinned `gpui` version; `tests::about_framework_version_matches_cargo_toml` keeps it honest.
-pub const FRAMEWORK_VERSION: &str = "0.1.21";
+pub const FRAMEWORK_VERSION: &str = "0.1.22";
 
 const ICON_PNG: &[u8] = include_bytes!("../../../assets/icon/icon-256.png");
 const ALLO_OFL: &str = include_str!("../../../assets/fonts/allo/OFL.txt");

@@ -201,7 +201,7 @@ fn main() {
     let folders = app_log::resolve("dev.battle.gpui-fast", None);
     match app_log::init(&folders, "gpui-fast-bench", "gpui_fast_bench") {
         Ok(path) => log::info!(
-            "gpui-fast-bench {} (gpui-fast =0.1.21) pid={} args={:?} data={} logs={} file={}",
+            "gpui-fast-bench {} (gpui-fast =0.1.22) pid={} args={:?} data={} logs={} file={}",
             env!("CARGO_PKG_VERSION"),
             std::process::id(),
             std::env::args().skip(1).collect::<Vec<_>>(),

@@ -11,8 +11,8 @@ name = "gpui-fast-bench"
 path = "src/main.rs"
 
 [dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.21" }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.21", features = ["font-kit"] }
+gpui = { package = "gpui-fast", version = "=0.1.22" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["font-kit"] }
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 tray-icon = "=0.28.0"
 async-channel = "=2.5.0"
@@ -47,11 +47,7 @@ security-framework = "3"
 hotpatch = ["gpui/hot-reload"]
 
 [dev-dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.21", features = ["test-support"] }
-
-# gpui-fast-apple 0.1.21 does not compile with `font-kit`; one-line fix in patches/gpui-fast-apple/PATCH.txt
-[patch.crates-io]
-gpui-fast-apple = { path = "patches/gpui-fast-apple" }
+gpui = { package = "gpui-fast", version = "=0.1.22", features = ["test-support"] }
 
 [profile.release]
 opt-level = 3
