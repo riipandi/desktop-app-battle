@@ -22,7 +22,8 @@ backend is `crates/gpui_macos` + `crates/gpui_apple` (Metal), selected at
 `gpui_platform` must be built with its `font-kit` feature, or no text is drawn (see "Notes for the
 bench app", "Pitfalls").
 
-Research date: 2026-12-07. Source: shallow clone of tag `v0.1.21` in `vendor/gpui-fast`.
+Research date: 2026-12-07. Source: shallow clone of tag `v0.1.21` in `vendor/gpui-fast`; the bench
+app builds 0.1.22 (see "Bump to 0.1.22").
 
 ## Summary
 
@@ -55,9 +56,9 @@ Research date: 2026-12-07. Source: shallow clone of tag `v0.1.21` in `vendor/gpu
 - **Port from `apps/gpui-bench` looks small to moderate:** a handful of known renames (list under
   "Notes for the bench app"), one new crate (`gpui_platform`), and an unknown number of compile
   errors from 14 months of upstream drift. Not compiled, so the size is an estimate.
-- **Build result (2026-12-07):** the bench app is ported, with one blocker: `gpui-fast-apple 0.1.21`
-  does not compile with `font-kit` (KI-150, patched in the app). After that 156 tests pass (2
-  ignored, one fewer than gpui), all 36 scenarios print a line that passes
+- **Build result (2026-12-07):** the bench app is ported. `gpui-fast-apple 0.1.21` did not compile
+  with `font-kit` (KI-150, patched in the app until 0.1.22 fixed it the same day). 156 tests pass
+  (2 ignored, one fewer than gpui), all 36 scenarios print a line that passes
   `scripts/check-schema.sh`, and the first frame is 200 to 280 ms. The API breaks were mostly
   renames and one structural change: `App::open_window` is asynchronous. See "Bench app
   implementation".
@@ -67,9 +68,9 @@ Research date: 2026-12-07. Source: shallow clone of tag `v0.1.21` in `vendor/gpu
   62 days, a single crates.io owner, issues disabled, README says "The project remains
   experimental". CI on `main` was red on macOS and Windows tests on 2026-12-07. License
   Apache-2.0.
-- **Pin is available now.** `gpui-fast 0.1.21` (08:42 UTC) and `gpui-fast-platform 0.1.21`
-  (09:28 UTC) are both on crates.io as of 2026-12-07; the platform crate was a 404 for about 45
-  minutes while the release workflow ran.
+- **Pin: 0.1.22.** The research was done on `gpui-fast 0.1.21` (08:42 UTC) and
+  `gpui-fast-platform 0.1.21` (09:28 UTC; a 404 for about 45 minutes while the release workflow
+  ran). 0.1.22 of all crates was published later on 2026-12-07 and is what the app builds.
 
 ### Level per feature, against gpui 0.2.2
 
@@ -119,16 +120,17 @@ Levels as defined in `docs/gotchas.md`: built in, crate, own code, no. The 0.2.2
 
 ## Version/commit
 
-- Pin (agreed): crates.io `gpui-fast = "=0.1.21"`, published 2026-12-07 08:42 UTC
-  (<https://crates.io/api/v1/crates/gpui-fast>), tag `v0.1.21`, commit
-  `fbf8344356da5ddcaf944e0a024c6f8658b861f0` (`git -C vendor/gpui-fast rev-parse HEAD`, commit date
-  2026-12-07 13:40 +08:00, "release: Publish gpui_d3d11 as gpui-fast-d3d11 (#237)").
+- Pin: crates.io `gpui-fast = "=0.1.22"` (bumped from `=0.1.21`, which was published 2026-12-07
+  08:42 UTC, <https://crates.io/api/v1/crates/gpui-fast>). The source read for this note is tag
+  `v0.1.21`, commit `fbf8344356da5ddcaf944e0a024c6f8658b861f0` (`git -C vendor/gpui-fast
+  rev-parse HEAD`, commit date 2026-12-07 13:40 +08:00, "release: Publish gpui_d3d11 as
+  gpui-fast-d3d11 (#237)"). `vendor/gpui-fast` was not updated to 0.1.22.
 
 - Dependency form (README.md:56-66, `docs/releasing.md:80-84`):
 
   ```toml
-  gpui = { package = "gpui-fast", version = "=0.1.21" }
-  gpui_platform = { package = "gpui-fast-platform", version = "=0.1.21", features = ["font-kit"] }
+  gpui = { package = "gpui-fast", version = "=0.1.22" }
+  gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["font-kit"] }
   ```
 
   `features = ["font-kit"]` is not in the README snippet and is needed on macOS (see "Pitfalls").
@@ -290,7 +292,7 @@ Level: crate tool plus own DMG step (as for `gpui`). Nothing in the repo package
 
 See "Version/commit". Our `Cargo.toml` would hold `gpui` and `gpui_platform` aliases as above,
 the supporting crates at the versions the other apps resolve, and the shared release profile. The
-dev-dependency becomes `gpui = { package = "gpui-fast", version = "=0.1.21", features =
+dev-dependency is `gpui = { package = "gpui-fast", version = "=0.1.22", features =
 ["test-support"] }`. The default `gpui-fast` features are `font-kit`, `wayland`, `x11`,
 `windows-manifest` (`crates/gpui/Cargo.toml:21`); on macOS `wayland` and `x11` are empty. The
 optional features of interest: `profiler`, `hot-reload`, `inspector`, `test-support`.
@@ -481,11 +483,11 @@ is 22.5 MB (gpui-bench: 20.0 MB). Structure and background-work pattern are thos
 plus `async_channel` into a `cx.spawn_in` task.
 
 Identity: crate and binary `gpui-fast-bench`, display name `Battle GPUI Fast`, bundle id
-`dev.battle.gpui-fast`, scheme `battle-gpui-fast://`, About shows "GPUI Fast" and `0.1.21`. The
+`dev.battle.gpui-fast`, scheme `battle-gpui-fast://`, About shows "GPUI Fast" and `0.1.22`. The
 dependencies are the two aliases of "Version/commit" with `font-kit`; every supporting crate
 resolves to the version the other apps use (`python3 -I scripts/parity-check.py`).
 
-### Blocker found while building: `gpui-fast-apple 0.1.21` does not compile with `font-kit`
+### Blocker found while building (fixed in 0.1.22): `gpui-fast-apple 0.1.21` does not compile with `font-kit`
 
 `cargo check` stopped before our code: `gpui-fast-apple-0.1.21/src/text_system.rs:309` passes
 `&mut self.font_selections` (an `FxHashMap`) to `fast::font_fallbacks::forget_cascades`, which takes
@@ -497,12 +499,31 @@ day (`4ca97e6f`, "Merge zed 344bcda into gpui-fast") changed the map type in `te
 the Longbridge-only `fast/font_fallbacks.rs` kept the std one. The macOS CI failure noted under
 "Maturity" may be this.
 
-Workaround (KI-150): `apps/gpui-fast-bench/patches/gpui-fast-apple` is the published 0.1.21 source
-with `forget_cascades` made generic over the hasher (one signature change), used through
-`[patch.crates-io]`. Version `0.1.21` of every gpui-fast crate is unchanged, and `PATCH.txt` says
-how to drop the patch. Not done: pinning `0.1.20` (not tried; the user chose `0.1.21`).
+Workaround while the pin was 0.1.21 (KI-150): a copy of the published source with `forget_cascades`
+made generic over the hasher (one signature change), used through `[patch.crates-io]`. Fixed
+upstream in 0.1.22, see below; the patch folder is gone.
 
-### API changes applied (0.2.2 to gpui-fast 0.1.21)
+### Bump to 0.1.22 (2026-12-07)
+
+`gpui-fast`, `-platform`, `-macos`, `-macros`, `-apple`, and `-scheduler` 0.1.22 were published the
+same day. The published sources of 0.1.21 and 0.1.22 differ in two files
+(`diff -r` of `~/.cargo/registry/src/*/gpui-fast-*-0.1.2{1,2}`):
+
+- `gpui-fast-apple/src/fast/font_fallbacks.rs`: `forget_cascades` takes `&mut FxHashMap<..>` (with
+  `use gpui_util::collections::FxHashMap`) instead of the std `HashMap`. This is the KI-150 break.
+- `gpui-fast/src/fast/bounds_tree.rs`: about 570 added and 126 removed lines in the replayed
+  bounds grid (a `Rect` helper, `RESYNC_LOOKAHEAD`, resynchronising a replay after bounds are
+  inserted or removed). Read only at the top of the diff; not checked against the Retained Mode
+  audit again.
+
+`platform`, `macos`, `macros`, and `scheduler` differ only in `Cargo.toml` and README. Result: the
+app builds with `=0.1.22` on both crates, no `[patch.crates-io]`, no code change besides the
+version text. `Cargo.lock` moved 11 packages (the 10 gpui-fast crates and the new
+`gpui-fast-apple` entry from the registry) and nothing else. 156 tests pass, clippy is clean, and
+all 36 scenarios pass the schema check (one run each, `--duration=5` for `tray-anim` and
+`chart-stream`; one pass for the schema, not a measurement).
+
+### API changes applied (0.2.2 to gpui-fast 0.1.21, unchanged in 0.1.22)
 
 Compiler errors were 122 at the first full pass (some in clusters of one cause). The list is
 complete for what this app uses.
@@ -1223,9 +1244,19 @@ hot-reload trial.
   `src/app_log.rs`, a file that must stay a byte-for-byte copy; `make check-shared` caught it. The
   copy convention is easy to break with a global replace.
 
+- **2026-12-07 bump to 0.1.22 (KI-150 fixed upstream).** The release notes were not read; the two
+  published sources were diffed instead (see "Bump to 0.1.22"). Changed `=0.1.21` to `=0.1.22` on
+  the two crates and in the dev-dependency, deleted the `[patch.crates-io]` block and the patch
+  folder, `cargo build --release`: 1 min 35 s, no error, no API change. One test failed on purpose:
+  `about_framework_version_matches_cargo_toml` ("update about::FRAMEWORK_VERSION to the pinned
+  gpui-fast version"), a guard of ours. About 20 minutes including the full test and lint pass;
+  the part that cost time in the first place (40 minutes, KI-150) did not come back. Pinning
+  every crate with `=` made the bump a one-line change per crate; the siblings moved through the
+  caret requirements.
+
 - **What had to be written by hand** (nothing in the framework): the continuation helper for
-  windows, the test helper `open_window_in`, and a hasher-generic `forget_cascades` patch. About 90
-  lines of new code plus the patch folder.
+  windows and the test helper `open_window_in`, about 90 lines of new code (until 0.1.22, also a
+  hasher-generic `forget_cascades` patch).
 
 - **Retained Mode and our code:** nothing needed a `cx.notify()` that was not already there (see
   "Retained Mode audit"); the existing code notifies after every mutation because 0.2.2's cached
@@ -1241,8 +1272,7 @@ hot-reload trial.
 3. The headline run (phase 6): retention and scroll layers on, as shipped; add a labeled
    `GPUI_VIEW_RETENTION=0` run. Check first whether the `scroll` scenario engages scroll layers
    (`scroll_to_item` once per frame may not count as a scroll).
-4. Report upstream or drop the patch: KI-150 (the `font-kit` build break). The repository has
-   issues disabled, so it means a pull request (`CONTRIBUTING.md`).
+4. KI-150 (the `font-kit` build break) is fixed in 0.1.22; nothing to report upstream.
 5. Time-boxed trials not done: window composition with `wry` (the `webview` scenario runs with the
    same above-the-content overlay as gpui, KI-113), the blur fix (KI-142; screenshots),
    notifications from a bundle through `show_system_notification`, and VoiceOver on the labeled
@@ -1255,5 +1285,4 @@ Open questions for the person who owns the plan:
    today" is one comparison and "gpui 0.2.2 vs upstream today" is another. Cost: one more app.
 2. Which gpui-fast run is the headline: retention and scroll layers on (as shipped), with the
    `GPUI_VIEW_RETENTION=0` run as a labeled extra? Recommended: yes, both recorded.
-3. Keep the patched `gpui-fast-apple` (KI-150) or pin 0.1.20? The patch keeps the version the user
-   chose; 0.1.20 would need its own check that it compiles.
+3. Closed: the patched `gpui-fast-apple` is gone since the pin moved to 0.1.22 (KI-150 fixed).
