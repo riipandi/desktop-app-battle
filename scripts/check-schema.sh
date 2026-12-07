@@ -33,7 +33,7 @@ USAGE
 # Type names: num, int, str, bool, numarr, enum:a,b,c
 read -r -d '' JQ_PROG <<'JQ' || true
 def common: {
-  key: "enum:rune,cpui,gpui", scenario: "str", schema: "int",
+  key: "enum:rune,cpui,gpui,gpui-fast", scenario: "str", schema: "int",
   first_frame_ms: "num", rss_bytes: "int", cpu_percent: "num", window_ms: "num",
   frames: "int", frame_ms_p50: "num", frame_ms_p95: "num", frame_ms_p99: "num",
   frame_ms_max: "num", dropped_frames: "int", refresh_hz: "num"

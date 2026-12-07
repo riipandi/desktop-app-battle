@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static parity check across the bench apps.
 
-Usage: scripts/parity-check.py [--keys=rune,cpui,gpui] [--strict]
+Usage: scripts/parity-check.py [--keys=rune,cpui,gpui,gpui-fast] [--strict]
 
 Prints a Markdown report to stdout. Hard checks (exit 1 on a difference):
   shared crates   the same resolved version in every app that uses the crate ("-": not used,
@@ -105,7 +105,7 @@ def table(rows: list, keys: list) -> str:
 
 
 def main() -> int:
-    keys = ["rune", "cpui", "gpui"]
+    keys = ["rune", "cpui", "gpui", "gpui-fast"]
     strict = False
     for arg in sys.argv[1:]:
         if arg.startswith("--keys="):

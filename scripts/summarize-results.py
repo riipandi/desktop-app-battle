@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarize one results/<date>/ folder as Markdown tables, for writing a report.
 
-Usage: scripts/summarize-results.py <results dir> [--keys=rune,cpui,gpui] [--fields=a,b]
+Usage: scripts/summarize-results.py <results dir> [--keys=rune,cpui,gpui,gpui-fast] [--fields=a,b]
 
 For every scenario (<key>-<scenario>.jsonl) it prints one table: a row per numeric field the app
 reported, a column per framework, each cell "median (p95)" over the recorded runs, plus the run
@@ -54,7 +54,7 @@ def main() -> int:
     if not root.is_dir():
         print(f"not a directory: {root}", file=sys.stderr)
         return 2
-    keys = opts.get("keys", "rune,cpui,gpui").split(",")
+    keys = opts.get("keys", "rune,cpui,gpui,gpui-fast").split(",")
     only = set(opts["fields"].split(",")) if "fields" in opts else None
 
     print(f"# Summary of `{root}`\n")

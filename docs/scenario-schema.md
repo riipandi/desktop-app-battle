@@ -12,7 +12,7 @@ core (float).
 
 | Field                                                          | Definition                                                                                   |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `key`                                                          | `rune`, `cpui`, or `gpui`                                                                    |
+| `key`                                                          | `rune`, `cpui`, `gpui`, or `gpui-fast`                                                       |
 | `scenario`                                                     | The scenario name                                                                            |
 | `schema`                                                       | `1` (this document's version)                                                                |
 | `first_frame_ms`                                               | Process start (kernel start time via `proc_pidinfo`) to the first frame presented on screen  |
