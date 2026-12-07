@@ -282,9 +282,9 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         menu_item("Open File\u{2026}", OpenFile),
         menu_item("Load from DB", LoadFromDb),
         menu_item("Fetch from HTTP", FetchHttp),
-        // Enabled only while the main window handles `InsertRows`, which it stops doing
-        // during a write: GPUI derives menu enablement from action availability.
-        menu_item("Insert 10k", InsertRows),
+        // Disabled while a write runs; the global handler below keeps it enabled otherwise,
+        // whichever element has the focus.
+        menu_item("Insert 10k", InsertRows).disabled(state.writing),
         menu_item("Import\u{2026}", ImportFile),
         menu_item("Export\u{2026}", ExportFile),
         MenuItem::separator(),
@@ -575,6 +575,11 @@ pub fn register_global_handlers(cx: &mut App) {
     cx.on_action(move |_: &LoadFromDb, cx| {
         on_main(cx, |view, window, cx| view.start_load(window, cx));
         note_recent(cx, "Load from DB");
+    });
+    cx.on_action(move |_: &InsertRows, cx| {
+        if !cx.global::<UiState>().writing {
+            on_main(cx, |view, window, cx| view.start_insert(window, cx));
+        }
     });
     cx.on_action(move |_: &FetchHttp, cx| {
         on_main(cx, |view, window, cx| {

@@ -25,7 +25,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 3a  | Tray with template icons                        | partial KI-148 | done                  | done           | wip            |
 | 3b  | Dynamic tray icon (animation, title, tooltip)   | done           | done                  | done           | wip            |
 | 3c  | Tray-only mode (hidden from Dock and Cmd+Tab)   | partial KI-045 | done                  | partial KI-044 | wip            |
-| 3d  | Application menu and context menu               | partial KI-019 | partial KI-011 KI-012 | partial KI-013 | wip            |
+| 3d  | Application menu and context menu               | partial KI-019 | partial KI-011 KI-012 | partial KI-013 | partial KI-152 |
 | 3e  | Keyboard shortcuts and global hotkey            | done           | done                  | done           | wip            |
 | 3f  | About window (custom and standard)              | partial KI-046 | done                  | done           | wip            |
 | 4   | SQLite panel                                    | done           | done                  | done           | done           |

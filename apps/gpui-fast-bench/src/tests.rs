@@ -889,6 +889,31 @@ fn view_theme_menu_has_four_entries_and_checks_the_chosen_one() {
     assert!(!theme_menu_labels(&state)[0].1);
 }
 
+/// File > Insert 10k is enabled when idle and disabled while a write runs.
+#[test]
+fn file_insert_10k_is_disabled_only_while_writing() {
+    use gpui::MenuItem;
+    let insert_disabled = |writing: bool| {
+        let state = UiState {
+            writing,
+            ..UiState::default()
+        };
+        let menus = actions::menus(&state);
+        let file = menus.iter().find(|menu| menu.name == "File").expect("File");
+        file.items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Action { name, disabled, .. } if name.as_ref() == "Insert 10k" => {
+                    Some(*disabled)
+                }
+                _ => None,
+            })
+            .expect("Insert 10k")
+    };
+    assert!(!insert_disabled(false));
+    assert!(insert_disabled(true));
+}
+
 #[gpui::test]
 fn ui_theme_choice_reaches_every_window(cx: &mut TestAppContext) {
     use crate::theme::{Theme, ThemeChoice};

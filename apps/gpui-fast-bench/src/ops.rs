@@ -656,6 +656,7 @@ impl MainView {
 /// and the button are disabled while it runs).
 fn set_writing(cx: &mut gpui::App, writing: bool) {
     cx.update_global::<UiState, _>(|state, _| state.writing = writing);
+    crate::actions::apply_menus(cx);
     cx.refresh_windows();
 }
 
