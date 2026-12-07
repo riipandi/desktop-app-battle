@@ -386,9 +386,10 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
                 menu_item("Zoom In", ZoomIn),
                 menu_item("Zoom Out", ZoomOut),
                 menu_item("Actual Size", ZoomReset),
-                MenuItem::separator(),
-                menu_item("Enter Full Screen", ToggleFullscreen),
-            ],
+            ]
+            .into_iter()
+            .chain(fullscreen_menu_items())
+            .collect(),
         },
         // GPUI marks the menu named "Window" as NSApp's windows menu (window list).
         Menu {
@@ -599,6 +600,19 @@ pub fn register_global_handlers(cx: &mut App) {
 /// bindings dispatch their action from inside an update of the active window, and
 /// `WindowHandle::update` on that same window cannot nest (it returns an error, so the action
 /// would silently do nothing while the main window has focus).
+/// On macOS AppKit adds its own "Enter Full Screen" to the View menu, so the app adds none
+/// (the spec asks for exactly one); elsewhere the app provides it.
+fn fullscreen_menu_items() -> Vec<MenuItem> {
+    if cfg!(target_os = "macos") {
+        Vec::new()
+    } else {
+        vec![
+            MenuItem::separator(),
+            menu_item("Enter Full Screen", ToggleFullscreen),
+        ]
+    }
+}
+
 fn on_main(
     cx: &mut App,
     f: impl FnOnce(&mut MainView, &mut gpui::Window, &mut gpui::Context<MainView>) + 'static,
