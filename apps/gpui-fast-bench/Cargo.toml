@@ -42,16 +42,9 @@ notify-rust = "4"
 security-framework = "3"
 
 [features]
-# Development only: hot patching through `dx serve --hotpatch` (not part of release builds).
-hotpatch = ["dep:subsecond", "dep:dioxus-devtools"]
-
-[dependencies.subsecond]
-version = "=0.7.10"
-optional = true
-
-[dependencies.dioxus-devtools]
-version = "=0.7.10"
-optional = true
+# Development only: gpui-fast's own hot reload for `dx serve --hot-patch` (debug builds only; the
+# crate wraps every view render and connects to the dx server itself).
+hotpatch = ["gpui/hot-reload"]
 
 [dev-dependencies]
 gpui = { package = "gpui-fast", version = "=0.1.21", features = ["test-support"] }

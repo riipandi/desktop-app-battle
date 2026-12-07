@@ -34,7 +34,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 7   | Update check                                    | done           | done                  | done           | todo           |
 | 8   | CLI flags and scenarios on the shared schema    | done KI-002    | done KI-002           | done           | todo           |
 | 9   | Tests                                           | partial KI-021 | done                  | done           | todo           |
-| —   | Hot reload                                      | gap KI-017     | done                  | gap KI-016     | todo           |
+| —   | Hot reload                                      | gap KI-017     | done                  | gap KI-016     | done |
 
 ### Phase 2
 

@@ -285,11 +285,7 @@ fn main() {
                 .ok();
         });
     });
-    app.run(move |cx: &mut App| {
-        #[cfg(feature = "hotpatch")]
-        install_hotpatch(cx);
-        launch(cx, cli, startup, entry, message_rx, folders)
-    });
+    app.run(move |cx: &mut App| launch(cx, cli, startup, entry, message_rx, folders));
 }
 
 fn launch(
@@ -659,22 +655,4 @@ fn handle_tray_command(cx: &mut App, command: TrayCommand) {
             cx.quit()
         }
     }
-}
-
-/// Connects to `dx serve --hotpatch` and redraws every window after a patch is applied.
-#[cfg(feature = "hotpatch")]
-fn install_hotpatch(cx: &mut App) {
-    let (sender, receiver) = async_channel::unbounded();
-    subsecond::register_handler(std::sync::Arc::new(move || {
-        sender.try_send(()).ok();
-    }));
-    dioxus_devtools::connect_subsecond();
-    cx.spawn(async move |cx| {
-        while receiver.recv().await.is_ok() {
-            if cx.update(|cx| cx.refresh_windows()).is_err() {
-                break;
-            }
-        }
-    })
-    .detach();
 }

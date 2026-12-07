@@ -1338,15 +1338,8 @@ impl Render for MainView {
         if self.recording {
             self.recorder.tick_render(Instant::now());
         }
-        // With `--features hotpatch`, `dx serve --hotpatch` can swap the code behind this call.
-        #[cfg(feature = "hotpatch")]
-        {
-            subsecond::call(|| self.render_main(window, cx).into_any_element())
-        }
-        #[cfg(not(feature = "hotpatch"))]
-        {
-            self.render_main(window, cx)
-        }
+        // With `--features hotpatch` gpui-fast patches every view render itself (`hot-reload`).
+        self.render_main(window, cx)
     }
 }
 
