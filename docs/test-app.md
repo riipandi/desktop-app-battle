@@ -60,8 +60,11 @@ layout, labels, formatting, styling, and every state (empty, loading, error, dis
      these must work in the search box through the standard responder actions, including
      system-added items (AutoFill, Emoji & Symbols, Start Dictation) when the system adds them.
 
-   - **View**: Toggle Dark Mode (checkmark item), Show Fonts Window, Zoom In/Out/Reset (Cmd+=,
-     Cmd+-, Cmd+0, scales UI text), Enter Full Screen (Ctrl+Cmd+F on macOS, F11 elsewhere).
+   - **View**: Toggle Dark Mode (checkmark item), Show Fonts Window, Zoom In, Zoom Out, Actual Size
+     (Cmd+=, Cmd+-, Cmd+0, scales UI text), and exactly one Enter Full Screen (Ctrl+Cmd+F on macOS,
+     F11 elsewhere). On macOS AppKit adds its own Enter Full Screen to a View menu unless the menu
+     already has a native full screen item; an app whose item AppKit does not recognize leaves
+     it out so the menu does not show two.
 
    - **Window**: Minimize (Cmd+M), Zoom, Bring All to Front, and the list of open windows
      (macOS adds this automatically when the menu is registered as the Windows menu).
