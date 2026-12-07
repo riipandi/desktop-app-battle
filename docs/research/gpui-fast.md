@@ -55,6 +55,12 @@ Research date: 2026-12-07. Source: shallow clone of tag `v0.1.21` in `vendor/gpu
 - **Port from `apps/gpui-bench` looks small to moderate:** a handful of known renames (list under
   "Notes for the bench app"), one new crate (`gpui_platform`), and an unknown number of compile
   errors from 14 months of upstream drift. Not compiled, so the size is an estimate.
+- **Build result (2026-12-07):** the bench app is ported, with one blocker: `gpui-fast-apple 0.1.21`
+  does not compile with `font-kit` (KI-150, patched in the app). After that 156 tests pass (2
+  ignored, one fewer than gpui), all 36 scenarios print a line that passes
+  `scripts/check-schema.sh`, and the first frame is 200 to 280 ms. The API breaks were mostly
+  renames and one structural change: `App::open_window` is asynchronous. See "Bench app
+  implementation".
 - **Packaging is unchanged:** no bundler, DMG, signing, or updater in the repo. `cargo-packager`
   plus our own DMG step, as for `gpui`.
 - **Maturity: young and fast-moving.** Repo created 2026-09-24, 753 stars, 21 crates.io versions in
@@ -466,11 +472,97 @@ unverified.
 
 ## Bench app implementation
 
-Not built yet (phase 2 only). Plan: copy `apps/gpui-bench` into `apps/gpui-fast-bench`, swap the two
-dependency lines, apply the renames above, keep every shared file unchanged, and decide per
-"Port" table row which built-ins replace `objc2` code. Structure and background-work pattern are
-the same as `docs/research/gpui.md` ("Bench app implementation"): framework executor
-(`cx.background_spawn`) plus `async_channel` into a `cx.spawn_in` task.
+Built in `apps/gpui-fast-bench` (2026-12-07): a copy of `apps/gpui-bench` with the identity changed
+and the API changes below applied, same modules, same tests. 23,700 lines of Rust as in
+`gpui-bench`; the port touched 27 files, 663 lines added and 489 removed
+(`git diff --no-index --shortstat apps/gpui-bench/src apps/gpui-fast-bench/src`). The release binary
+is 22.5 MB (gpui-bench: 20.0 MB). Structure and background-work pattern are those of
+`docs/research/gpui.md` ("Bench app implementation"): framework executor (`cx.background_spawn`)
+plus `async_channel` into a `cx.spawn_in` task.
+
+Identity: crate and binary `gpui-fast-bench`, display name `Battle GPUI Fast`, bundle id
+`dev.battle.gpui-fast`, scheme `battle-gpui-fast://`, About shows "GPUI Fast" and `0.1.21`. The
+dependencies are the two aliases of "Version/commit" with `font-kit`; every supporting crate
+resolves to the version the other apps use (`python3 -I scripts/parity-check.py`).
+
+### Blocker found while building: `gpui-fast-apple 0.1.21` does not compile with `font-kit`
+
+`cargo check` stopped before our code: `gpui-fast-apple-0.1.21/src/text_system.rs:309` passes
+`&mut self.font_selections` (an `FxHashMap`) to `fast::font_fallbacks::forget_cascades`, which takes
+`&mut std::collections::HashMap<..>` (`E0308`, "expected `&mut HashMap<Font, FontId>`, found
+`&mut HashMap<Font, FontId, _>`"). The code path exists only with the `font-kit` feature, which
+macOS needs to draw text (see "Pitfalls"). It is the same on `longbridge/gpui-fast` main
+(`600271aa`, 2026-12-07 09:34 UTC), and no newer release exists. The upstream Zed merge of the same
+day (`4ca97e6f`, "Merge zed 344bcda into gpui-fast") changed the map type in `text_system.rs` while
+the Longbridge-only `fast/font_fallbacks.rs` kept the std one. The macOS CI failure noted under
+"Maturity" may be this.
+
+Workaround (KI-150): `apps/gpui-fast-bench/patches/gpui-fast-apple` is the published 0.1.21 source
+with `forget_cascades` made generic over the hasher (one signature change), used through
+`[patch.crates-io]`. Version `0.1.21` of every gpui-fast crate is unchanged, and `PATCH.txt` says
+how to drop the patch. Not done: pinning `0.1.20` (not tried; the user chose `0.1.21`).
+
+### API changes applied (0.2.2 to gpui-fast 0.1.21)
+
+Compiler errors were 122 at the first full pass (some in clusters of one cause). The list is
+complete for what this app uses.
+
+| Change                                                                                                               | Sites | Effect                                                                                                                         |
+| -------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `App::open_window` returns `Task<Result<WindowHandle>>`; no sync variant (`open_window_sync` is `pub(crate)`)        | 10    | `ui::open_window_then`; `open_main_window` and `ensure_main` take a continuation; `launch` split into `launch`/`finish_launch` |
+| `AsyncApp::update`, `read_global`, and `Entity::update/read_with` on async contexts return the value, not a `Result` | 40    | removed `?` and `.is_err()` loops (an app released early now panics instead of returning an error)                             |
+| `Window::focus`, `focus_next`, `focus_prev` take `&mut App`                                                          | 9     | closures pass `cx`; `window.focus(entity.read(cx).focus_handle_ref(), cx)` needs a clone first (borrow)                        |
+| `ShapedLine::paint(origin, line_height, align, align_width, window, cx)`                                             | 2     | `TextAlign::Left, None`                                                                                                        |
+| `KeyBinding::new` takes `&'static str`                                                                               | 1     | `KeyBinding::load` with a parsed context predicate (user keymap text is dynamic)                                               |
+| `Menu` has a `disabled` field; `MenuItem::checked/disabled`                                                          | 8     | `disabled: false`; checkmarks are native now (see below)                                                                       |
+| `track_scroll` takes `&UniformListScrollHandle`                                                                      | 5     | `&self.scroll`                                                                                                                 |
+| `ScrollWheelEvent` renamed `ScrollEvent` (deprecated alias) with a `source` field; `on_scroll_wheel` is `on_scroll`  | 6     | renamed; tests set `source: ScrollSource::Pointer`                                                                             |
+| `ScrollHandle::max_offset` and `ListState::max_offset_for_scrollbar` return `Point`, not `Size`                      | 3     | converted at the `ScrollSource` impls in `scrollbar.rs`                                                                        |
+| `StyleRefinement::text` is a `TextStyleRefinement`, not an `Option`                                                  | 1     | `.text.font_features = ..`                                                                                                     |
+| `impl IntoElement for X` conflicts with the new blanket `impl<T: Element> IntoElement for T` (`E0119`)               | 2     | impls deleted                                                                                                                  |
+| `window.draw(cx).clear()` is `.clear(cx)`                                                                            | 4     | tests only                                                                                                                     |
+| `App::on_window_closed` callback gets the window id                                                                  | 1     | `|cx, _closed|`; the live-window comparison is unchanged                                                                       |
+| `Application::new()`                                                                                                 | 1     | `gpui_platform::application()`                                                                                                 |
+
+Test changes: `cx.update(|cx| cx.open_window(..))` becomes `tests::open_window_in` (request, then
+`run_until_parked`, then read the result), the open-panel test runs on the test platform's
+`prompt_for_paths` (it was `#[ignore]`d on 0.2.2), and the terminal test prints 400 lines instead of
+200 because the test display is larger now (history 139 with 200 lines, below the test's 150).
+
+### Built-ins used and not used
+
+| Item                              | Decision                                                                                                                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Menu checkmarks (KI-013 for gpui) | used: View > Theme (four radio-like checks), Toggle Dark Mode, Hide from Dock are `.checked(..)` items; the "check prefix" text and the rebuild-for-label code are gone        |
+| Activation policy                 | used: `App::set_activation_policy` replaces the `objc2` setter; the readback (`ACTIVATION_POLICY=` line) still asks AppKit, because no getter exists                           |
+| Window drag                       | used: `Window::start_window_move` (macOS runs `performWindowDragWithEvent` and clears the pointer capture) replaces our `objc2` call                                           |
+| Accessibility tree (KI-053)       | used: `role` and `aria_label` on buttons, sidebar entries, rows, the search box, and the settings switches; a test reads `debug_a11y_tree_json` with a simulated screen reader |
+| Hot reload                        | feature `hotpatch` is now `gpui/hot-reload` (own `subsecond` code removed); see "Hot reload" for the trial                                                                     |
+| Refresh interval                  | not swapped: `Window::refresh_interval` exists, but `measure_refresh` is kept so the number is produced the same way as in the other GPUI app                                  |
+| Notifications                     | not swapped: `show_system_notification` needs a bundle (`UNUserNotificationCenter` aborts outside one), so `notify-rust` stays for bare-binary runs                            |
+| Drag out (KI-077)                 | not swapped: the external-drag API needs an `on_drag` payload resolver, not a drop-in for `platform::drag_file`; `objc2` code stays                                            |
+| Traffic-light hiding              | not swapped: `set_native_titlebar_visibility` hides the whole titlebar and was not verified to leave the frame; `objc2` code stays                                             |
+
+### Retained Mode audit
+
+State read outside entities and globals, found by search (`Rc<RefCell<..>>` 8 sites, `Rc<Cell<..>>`
+4, atomics for cancel and progress flags, `Instant::now()` in views):
+
+- `charts.rs` (`live`, `bars`, `view`, `plot`), `terminal.rs` (`grid`), `scrollbar.rs`,
+  `webview.rs`: every mutation is followed by `cx.notify()` on the owning view (`tick`, `zoom_at`,
+  `pan`, `load`, the PTY reader task), and `plot.set(bounds)` runs in paint and is read only by
+  event handlers.
+- Sidebar animation reads `Instant::now()` in `MainView::render` and calls
+  `window.request_animation_frame()` while it animates, which invalidates the view being rendered.
+- Atomics are progress and cancel flags that tasks copy into entities before notifying.
+- The measurement hooks (`frame_presented`, `measure_refresh`, `frame_tick`) work as before:
+  `on_next_frame` callbacks run, and `frame_tick` calls `cx.notify()` on the main view each frame in
+  the `redraw` and `scroll` modes. The `idle` mode counts `MainView::render` calls, so it sees only
+  the root view; a nested view that re-rendered alone would not be counted (none did: `frames` is 0
+  in the smoke run).
+- No stale UI was found by the 156 tests (they click, type, and read element positions with
+  retention on) or by the 38-scenario smoke run. Not done: a frame-by-frame comparison against
+  `GPUI_VIEW_RETENTION=0` (screenshots are a later phase); the variables were not set anywhere.
 
 ## Dynamic tray icon
 
@@ -526,7 +618,9 @@ old pid) and could replace our spawn-and-quit relaunch; not needed for parity.
 
 ## Application menu
 
-Level: built in, with state (changed). `Menu { disabled }`, `MenuItem::Action { checked, disabled }`
+Level: built in, with state (changed; used in the bench app: View > Theme, Toggle Dark Mode and
+Hide from Dock are native checkmark items, and a unit test reads the `checked` flags; the menu
+itself was not opened on screen yet). `Menu { disabled }`, `MenuItem::Action { checked, disabled }`
 and the `.checked(bool)`, `.disabled(bool)` builders (`platform/app_menu.rs:4-33,98-102,173-218`).
 The macOS backend sets `NSControlStateValueOn` and `setEnabled` (`gpui_macos/src/platform.rs:431-
 434,453`). `examples/set_menus.rs:107-113` shows checkmarks. `os_submenu(Services)`, `OsAction`,
@@ -547,7 +641,7 @@ from the keymap (`set_menus(menus, keymap)`, `platform.rs:529`). `NativeView` ad
 
 ## Hot reload
 
-Level: built in as a cargo feature, unverified (0.2.2: no, KI-016).
+Level: built in as a cargo feature, verified in the bench app (0.2.2: no, KI-016).
 
 - Feature `hot-reload` (`crates/gpui/Cargo.toml` features: `dep:subsecond`, `dioxus-cli-config`,
   `dioxus-devtools-types`, `async-tungstenite`, `smol`). The `gpui_hot_reload` cfg is set by
@@ -564,7 +658,18 @@ Level: built in as a cargo feature, unverified (0.2.2: no, KI-016).
 - Risk: KI-016's failure was at link time with `dx` dropping native link inputs
   (`_IOSurfaceCreate`, then `_sqlite3_*`). `io-surface` is still in the vendored `Cargo.lock` and
   `gpui_apple/src/metal_renderer.rs` still uses IOSurface, so the same failure may recur.
-  Unverified; try it in phase 3, time-boxed as before.
+  Unverified when this section was written; result below.
+- Result (2026-12-07, release of `dx` 0.7.11, macOS 27):
+  `dx serve --hot-patch --bin gpui-fast-bench --features hotpatch --platform macos --interactive false`
+  (the app's `hotpatch` feature is `gpui/hot-reload`) built the "fat" binary in 82 s, linked without
+  the IOSurface or sqlite errors of KI-016, and launched the app. An edit of `src/ui.rs` (a
+  `log::info!` in the status bar render) was patched into the running process ("Hot-patching:
+  src/ui.rs took 6831ms", then 5057 ms for a second edit); the new log line appeared at once, the
+  process id stayed the same, and the windows were refreshed by the crate. What was not checked: a
+  visible label or color change on screen, and state kept across a patch in the UI (the process kept
+  running, so entity state was kept by construction). Edit-to-screen is 5 to 7 s after the first
+  build, against a debug incremental build plus launch for the apps without hot reload
+  (`scripts/bench-iterate.sh`).
 
 ## Window customization
 
@@ -656,8 +761,10 @@ scenario will show as a low number: label it.
 
 ## Accessibility
 
-Level: built in (changed from "no"), completeness unverified. AccessKit is a dependency
-(`accesskit 0.24`, re-exported: `pub extern crate accesskit`, `gpui.rs:5`); guide
+Level: built in (changed from "no"). In the bench app the main window's controls have roles and
+labels (KI-151); the tree was checked in a test (`debug_a11y_tree_json` with
+`simulate_accessibility_activation`), not with VoiceOver. Original reading follows. AccessKit is a
+dependency (`accesskit 0.24`, re-exported: `pub extern crate accesskit`, `gpui.rs:5`); guide
 `crates/gpui/src/_accessibility.rs`; architecture in `crates/gpui/src/window/a11y.rs:1-60`; example
 `examples/a11y.rs` (spin button, switch, list, labelled button). Elements get a role and label with
 `div().id(..).role(Role::Button).aria_label("...")` (`elements/div.rs:1356,1378`); nodes need a
@@ -668,8 +775,8 @@ and password managers, input methods" (`retained-mode.md:64-66`), in which case 
 and sends the whole tree, so an accessibility-on run costs more CPU than the one the perf README
 shows. Impact on us: KI-053's VoiceOver labels from `docs/design.md` become possible; frames in a
 benchmark with VoiceOver or Accessibility Inspector attached are not comparable. Reduce Motion and
-increased contrast: flags only, the OS values must be read by the app. Not verified with
-System Events or VoiceOver.
+increased contrast: flags only, the OS values must be read by the app. Not verified with System
+Events or VoiceOver.
 
 ## IME and internationalization
 
@@ -851,13 +958,13 @@ The three existing apps are working references for every line: `apps/gpui-bench`
 
 ### Identity and build
 
-- [ ] Folder `apps/<key>-bench`, standalone crate, binary `<key>-bench`, crate `<key>_bench`
-- [ ] Framework pinned exactly (`=x.y.z` or full git `rev`); `Cargo.lock` committed
-- [ ] Shared release profile (`docs/workflow.md` "Release profile"), Rust stable
-- [ ] Supporting crates at the same resolved versions as the other apps (`cargo tree -i <crate>`
+- [x] Folder `apps/<key>-bench`, standalone crate, binary `<key>-bench`, crate `<key>_bench`
+- [x] Framework pinned exactly (`=x.y.z` or full git `rev`); `Cargo.lock` committed
+- [x] Shared release profile (`docs/workflow.md` "Release profile"), Rust stable
+- [x] Supporting crates at the same resolved versions as the other apps (`cargo tree -i <crate>`
       in every app): `rusqlite` (bundled), `ureq`, `tray-icon`, `global-hotkey` (if used),
       `csv`, `pulldown-cmark`, `syntect`, `notify`, `rio-vt`, `wry`, `log`, updater crate
-- [ ] `shared/term_input.rs` and `shared/app_log.rs` copied unchanged; `make check-shared` passes
+- [x] `shared/term_input.rs` and `shared/app_log.rs` copied unchanged; `make check-shared` passes
 - [ ] Bundle id `dev.battle.<key>`, display name `Battle <Name>`, version `0.1.0`
 - [ ] Embedded fonts Allo and Obel Mono from `assets/fonts/`; themes from `assets/themes/`
 
@@ -865,9 +972,9 @@ The three existing apps are working references for every line: `apps/gpui-bench`
 
 Flags, same names and meaning as the other apps:
 
-- [ ] `--exit-after-first-frame` prints `FIRST_FRAME_MS=<n>` and exits
-- [ ] `--scenario=<name>` runs the scenario, prints one JSON line, exits
-- [ ] `--duration=<seconds>` for `idle`, `scroll`, `tray-anim`, `chart-stream`
+- [x] `--exit-after-first-frame` prints `FIRST_FRAME_MS=<n>` and exits
+- [x] `--scenario=<name>` runs the scenario, prints one JSON line, exits
+- [x] `--duration=<seconds>` for `idle`, `scroll`, `tray-anim`, `chart-stream`
 - [ ] `--db=<path>`, `--http-base=<url>`, `--update-url=<url>`, `--update-pubkey=<key>`
 - [ ] `--state=<name>` and `--theme=light|dark` (screenshot states, then `STATE_READY`)
 - [ ] `--native-titlebar`, `--no-embedded-fonts`, `--tray-only`, `--keep-running`,
@@ -878,17 +985,17 @@ Flags, same names and meaning as the other apps:
 
 Stdout lines scripts parse (exact spelling):
 
-- [ ] `PID=<pid>` at start
-- [ ] `WINDOW_ID=<CGWindowID> NAME=<main|child-N|fonts|about|editor|...>` for every window
-- [ ] `FIRST_FRAME_MS=<n>`, `STATE_READY`, and the scenario JSON line, nothing else on stdout
+- [x] `PID=<pid>` at start
+- [x] `WINDOW_ID=<CGWindowID> NAME=<main|child-N|fonts|about|editor|...>` for every window
+- [x] `FIRST_FRAME_MS=<n>`, `STATE_READY`, and the scenario JSON line, nothing else on stdout
       during a scenario
 
 Environment and folders (phase 2 item 21):
 
-- [ ] `APP_DATA_DIR`, `APP_LOG_DIR`, `RUST_LOG` honored through `app_log.rs`
+- [x] `APP_DATA_DIR`, `APP_LOG_DIR`, `RUST_LOG` honored through `app_log.rs`
 - [ ] Without `--db`, `<data>/battle.db` is used if present
 - [ ] Fixture lookup: flag, then `<data>/<name>`, then `results/tmp` above the cwd or executable
-- [ ] Log file `<logs>/<key>-bench.log` with the startup line and the events in item 21
+- [x] Log file `<logs>/<key>-bench.log` with the startup line and the events in item 21
 
 ### Phase 1 (test-app.md "Phase 1")
 
@@ -923,11 +1030,11 @@ Environment and folders (phase 2 item 21):
       line
 - [ ] 6 HTTP panel: Fetch, Fetch 100 with progress, cancelled on window close
 - [ ] 7 Update check from main window and tray (verify signature, up to date / available)
-- [ ] 8 CLI and scenarios (above)
-- [ ] 9 Tests: filter, insert count, open child, closing main closes children, search filters,
+- [x] 8 CLI and scenarios (above)
+- [x] 9 Tests: filter, insert count, open child, closing main closes children, search filters,
       scroll to row 9,999, headless note; unsupported ones `#[ignore]` with a reason
-- [ ] 10 Gaps recorded, never faked
-- [ ] Hot reload tried (criteria.md "Hot reload"), result recorded
+- [x] 10 Gaps recorded, never faked
+- [x] Hot reload tried (criteria.md "Hot reload"), result recorded
 
 ### Phase 2 (test-app.md "Phase 2")
 
@@ -955,10 +1062,10 @@ Environment and folders (phase 2 item 21):
 Every name below prints one JSON line that passes `scripts/check-schema.sh`, with `null` plus a
 `notes` string for a field the framework cannot measure:
 
-- [ ] Phase 1: `idle`, `scroll`, `multiwindow`, `db-load`, `db-search`, `db-write`, `table-sort`,
+- [x] Phase 1: `idle`, `scroll`, `multiwindow`, `db-load`, `db-search`, `db-write`, `table-sort`,
       `table-resize`, `sidebar-toggle`, `http-load`, `http-concurrent`, `http-slow`,
       `update-check`, `tray-anim` (`soak` is optional: `bench-soak.sh` falls back to plain mode)
-- [ ] Phase 2: `routes`, `theme-switch`, `textarea-type`, `editor-open`, `editor-type`,
+- [x] Phase 2: `routes`, `theme-switch`, `textarea-type`, `editor-open`, `editor-type`,
       `editor-scroll`, `input-latency`, `layout-stress`, `resize`, `images`, `panic-bg`,
       `csv-load`, `csv-sort`, `md-load`, `md-scroll`, `file-watch`, `chart-stream`,
       `chart-interact`, `term-flood`, `term-echo`, `term-resize`, `webview`
@@ -984,6 +1091,22 @@ Every name below prints one JSON line that passes `scripts/check-schema.sh`, wit
       friction log, "App folders and logging", "Next steps"
 - [ ] `docs/LEDGER.md` column complete; `KNOWN_ISSUES.md` entries for every gap
 - [ ] `docs/VERIFY.md` column for the hands-on checks
+
+Ticked on 2026-12-07 (phase 4, `apps/gpui-fast-bench`), with what was and was not run:
+
+- Run: the release binary with `--exit-after-first-frame` (`PID=`, `WINDOW_ID=`, `FIRST_FRAME_MS=`),
+  all 36 scenarios once each with `scripts/bench-scenario.sh --runs=1 --warmup=0` (every line passes
+  `scripts/check-schema.sh`; `--duration=5` for `tray-anim` and `chart-stream`), `make test`
+  (156 passed, 2 ignored), `make lint`, `make check-shared`, `scripts/parity-check.py` (shared
+  crates equal, no hard difference), and `dx serve --hot-patch`.
+- Not run: `STATE_READY` and every `--state`, `--tray-only`, `--keymap`, `--native-titlebar`,
+  `--theme-file`, `--route`, and `--sidebar` (found in the source by `parity-check.py`), the menus,
+  tray, Dock, and hotkey by hand, deep links and a second launch, the bundle (`make bundles`, bundle
+  id, display name, file types), `update-install`, screenshots, and the Packaging, Screenshots, and
+  Records parts. The phase 1 and phase 2 feature items stay unticked until a hands-on pass; the
+  ledger column says which are `done` (covered by tests or scenarios) and which are `wip`.
+- The scenario run was one pass for the schema, not a measurement: numbers (first frame 200 to 280
+  ms, 60 Hz, `chart-stream` peak RSS 817 MB) are not comparable with the dated results.
 
 ## DX notes
 
@@ -1019,21 +1142,111 @@ are rough.
   by side. Because gpui-fast follows Zed `main` and gpui 0.2.2 is 14 months older, an assistant
   trained on `main` will write APIs that match gpui-fast better than 0.2.2 (the opposite of the
   `gpui` log), but `gpui-fast`-only parts (composition, `set_native_titlebar_visibility`) are too
-  new for training data.
+  new for training data. (The build session below confirmed it for the renames: the compiler's
+  suggestions were enough for every one except `open_window`.)
+
+### Build session (2026-12-07, phase 4)
+
+Times are rough wall-clock for the work, including waiting for builds. Total about 4 hours from
+the first `cargo check` to a committed app with tests, scenarios, accessibility labels, and the
+hot-reload trial.
+
+- **First `cargo check`: a framework crate does not compile (KI-150).** After the two dependency
+  lines from the README (plus `font-kit`), `cargo check --release` failed in 25 s inside the
+  published crate, before any of our code:
+
+  ```text
+  error[E0308]: arguments to this function are incorrect
+     --> gpui-fast-apple-0.1.21/src/text_system.rs:309:9
+  note: expected `&mut HashMap<Font, FontId>`, found `&mut HashMap<Font, FontId, _>`
+  ```
+
+  The Longbridge-only `fast/font_fallbacks.rs` takes the std `HashMap`; the file that calls it uses
+  `FxHashMap`. The same code is on `main`, so there was nothing newer to try. Fixed by copying the
+  1.7 MB crate into `apps/gpui-fast-bench/patches/` and making one function generic, used through
+  `[patch.crates-io]`. About 40 minutes: 10 to find the cause (the vendored tag has the same code,
+  so it is not a registry-copy problem), 10 to confirm it is the only break (`cargo check --config
+  'patch.crates-io...'` pointed at a copy under `results/tmp`), 20 for the committed patch folder.
+  A person following the README on macOS today cannot build; the README's `font-kit` omission
+  (above) and this are two reasons the first hour fails.
+
+- **Wiring broke in places the skill's table does not list.** `scripts/check-schema.sh` has an
+  `enum:rune,cpui,gpui` for the `key` field and rejected `"key":"gpui-fast"`; `parity-check.py` and
+  `summarize-results.py` have default key lists too. Found only when the first scenario line was
+  checked. 15 minutes and a second chore commit. Hyphenated keys otherwise worked everywhere
+  (`validate_key`, results file names, Makefile loops).
+
+- **122 compile errors at the first full pass**, about 70 of them from five causes (the table under
+  "API changes applied"). The structural one is `App::open_window`: it returns a `Task`, there is
+  no synchronous variant outside the test platform, and the main window handle is stored in a
+  global that the rest of startup, the tray, the hotkey, and the Dock handler read. Reworked into
+  continuations (`open_window_then`, `open_main_window(.., done)`, `ensure_main(cx, done)`) and
+  `launch` split in two. About 90 minutes with the compiler's help; the error text was accurate
+  ("expected `Task<Result<WindowHandle<_>, Error>>`, found `Result<_, _>`") but never said "this API
+  became asynchronous", which was found in `app.rs:1769-1776` (doc: "Dropping a pending task cancels
+  the request").
+
+- **Two behaviors that compile but change meaning.** `AsyncApp::update` and entity updates on async
+  contexts return the value directly: a `?` on them is a type error, but a loop that used
+  `.is_err()` to stop when the app was gone just stopped compiling, so the "app released" case is
+  now a panic instead of a loop exit. And a `window.focus(&entity.read(cx).focus_handle_ref())`
+  needs a clone before the call, because `focus` now takes `&mut App` while the argument borrows it.
+
+- **A manual `impl IntoElement for X` is now an error** (`E0119`, "conflicting implementations ...
+  upstream crates may add a new impl"): the 0.2.2 idiom (`type Element = Self`) that every custom
+  element used is covered by a blanket impl. Deleting the impl is the fix; the error does not say
+  so.
+
+- **Tests: one build break per pattern, one fixed by the framework.** The 0.2.2 test platform
+  could not answer `prompt_for_paths`, so one test was `#[ignore]`d with that reason; here it runs
+  (`simulate_path_prompt_response`), about 10 minutes to write. The only red test after the port was
+  the terminal one, because the test display is larger (139 rows of history, expected 150):
+  an environment assumption in our test, not a framework bug.
+
+- **Built-ins that replaced our code were quick and small.** Native menu checkmarks removed about 60
+  lines (the text-prefix labels and their test) and `set_activation_policy` and `start_window_move`
+  replaced two `objc2` blocks; 30 minutes in total. Accessibility roles and labels took 45 minutes,
+  and the first attempt at a test needed `debug_a11y_tree_json`, which is documented only in a doc
+  comment on `Window`.
+
+- **Hot reload worked on the first try, and at 82 s for the first build and 5 to 7 s per edit.**
+  Replacing our `subsecond::call` code with the crate's `hot-reload` feature deleted about 30 lines
+  and two optional dependencies. The only surprise was `dx serve` needing `--hot-patch` (the
+  old gpui log used `--hotpatch`; both spellings are in the wild). 15 minutes.
+
+- **`KeyBinding::new(&'static str, ..)`** made the user-supplied keymap path (`--keymap`) fail with
+  "borrowed data escapes outside of closure" at a macro call site; the message points at the macro
+  expansion, not at the signature. Found `KeyBinding::load` by reading `keymap/binding.rs`. 10
+  minutes.
+
+- **Shared files and `sed`.** My identity rename (`gpui-bench` to `gpui-fast-bench`) also rewrote
+  `src/app_log.rs`, a file that must stay a byte-for-byte copy; `make check-shared` caught it. The
+  copy convention is easy to break with a global replace.
+
+- **What had to be written by hand** (nothing in the framework): the continuation helper for
+  windows, the test helper `open_window_in`, and a hasher-generic `forget_cascades` patch. About 90
+  lines of new code plus the patch folder.
+
+- **Retained Mode and our code:** nothing needed a `cx.notify()` that was not already there (see
+  "Retained Mode audit"); the existing code notifies after every mutation because 0.2.2's cached
+  views already needed it. The cost of the contract is the audit, not code.
 
 ## Next steps
 
 1. Decide the two open questions below.
-2. Phase 3 (wire it in): `chore: wire gpui-fast into scripts and docs`. The key contains a hyphen;
-   `validate_key` and `parity-check.py` accept `^[a-z0-9][a-z0-9_-]*$`, but check scripts that
-   split names on `-` (for example `scripts/lib.sh` and results file names such as
-   `<key>-health.json`).
-3. Phase 4: copy `apps/gpui-bench`, swap the two dependencies with `font-kit` enabled, fix compile
-   errors, then replace `objc2` code with built-ins where the `gpui` note recorded a gap.
-4. Run once with and once without `GPUI_VIEW_RETENTION=0` and `GPUI_SCROLL_LAYERS=0` and keep the
-   screenshots of every state compared against `gpui`, to catch retention staleness.
-5. Try `hot-reload`, window composition with `wry`, the blur fix, notifications from a bundle, and
-   VoiceOver labels, each time-boxed, and record results in KI entries.
+2. Parity and packaging (phase 5): `make bundles APP=gpui-fast` and `make update-e2e APP=gpui-fast`
+   (the bundle id, file types, and `battle-gpui-fast://` are in the code and untested), the
+   hands-on checks of `docs/VERIFY.md`, `--state` screenshots light and dark, and a comparison of
+   every state with and without `GPUI_VIEW_RETENTION=0` to catch stale frames.
+3. The headline run (phase 6): retention and scroll layers on, as shipped; add a labeled
+   `GPUI_VIEW_RETENTION=0` run. Check first whether the `scroll` scenario engages scroll layers
+   (`scroll_to_item` once per frame may not count as a scroll).
+4. Report upstream or drop the patch: KI-150 (the `font-kit` build break). The repository has
+   issues disabled, so it means a pull request (`CONTRIBUTING.md`).
+5. Time-boxed trials not done: window composition with `wry` (the `webview` scenario runs with the
+   same above-the-content overlay as gpui, KI-113), the blur fix (KI-142; screenshots),
+   notifications from a bundle through `show_system_notification`, and VoiceOver on the labeled
+   controls (KI-151).
 
 Open questions for the person who owns the plan:
 
@@ -1042,3 +1255,5 @@ Open questions for the person who owns the plan:
    today" is one comparison and "gpui 0.2.2 vs upstream today" is another. Cost: one more app.
 2. Which gpui-fast run is the headline: retention and scroll layers on (as shipped), with the
    `GPUI_VIEW_RETENTION=0` run as a labeled extra? Recommended: yes, both recorded.
+3. Keep the patched `gpui-fast-apple` (KI-150) or pin 0.1.20? The patch keeps the version the user
+   chose; 0.1.20 would need its own check that it compiles.
