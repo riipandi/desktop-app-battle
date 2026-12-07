@@ -179,7 +179,12 @@ mod mac {
             );
             let zoom_in = item("zoom_in", "Zoom In", keymap, Some(Command::ZoomIn));
             let zoom_out = item("zoom_out", "Zoom Out", keymap, Some(Command::ZoomOut));
-            let zoom_reset = item("zoom_reset", "Reset Zoom", keymap, Some(Command::ZoomReset));
+            let zoom_reset = item(
+                "zoom_reset",
+                "Actual Size",
+                keymap,
+                Some(Command::ZoomReset),
+            );
             // Radio items: `muda` has no radio kind, so `sync` keeps exactly one checked.
             let themes: Vec<(ThemeChoice, CheckMenuItem)> = ThemeChoice::ALL
                 .into_iter()
@@ -217,7 +222,7 @@ mod mac {
                     &zoom_out,
                     &zoom_reset,
                     &separator(),
-                    &PredefinedMenuItem::fullscreen(None),
+                    &PredefinedMenuItem::fullscreen(Some("Enter Full Screen")),
                 ],
             )?;
 
