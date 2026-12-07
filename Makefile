@@ -12,6 +12,9 @@ EDITOR_DIR ?= results/tmp/editor
 IMAGES_DIR ?= results/tmp/images
 FILES_DIR  ?= results/tmp/files
 SOAK_DURATION ?= 3600
+# Release builds in parallel across apps (JOBS=1 builds one after another, output streamed).
+JOBS      ?= 4
+BUILD_LOG_DIR ?= results/tmp/build
 
 # Each app is a standalone crate (see docs/workflow.md), so every cargo target loops
 # over apps/<key>-bench. Select one with APP=gpui (default: all).
@@ -40,8 +43,24 @@ cargo_tool = if command -v cargo-binstall >/dev/null 2>&1; then $(CARGO) binstal
 
 # ─── Build ──────────────────────────────────────────────────────────────────
 
-build: ## Release build of bench apps (APP=all|rune|cpui|gpui|gpui-fast)
+# Every app is its own cargo project, so apps build side by side. Each build logs to
+# $(BUILD_LOG_DIR)/<key>.log; a failed build prints the tail of its log and fails the target.
+build: ## Release build of bench apps in parallel (APP=all|rune|cpui|gpui|gpui-fast; JOBS=4, 1 = sequential)
+ifeq ($(JOBS),1)
 	$(call for_each_app,build --release)
+else
+	@$(_check_app)mkdir -p $(BUILD_LOG_DIR); \
+	printf '%s\n' $(APPS) | xargs -n1 -P$(JOBS) sh -c ' \
+	  k=$$1; d="apps/$$k-bench"; log="$(BUILD_LOG_DIR)/$$k.log"; \
+	  [ -f "$$d/Cargo.toml" ] || { printf "[%s] skip (no %s)\n" "$$k" "$$d/Cargo.toml"; exit 0; }; \
+	  printf "[%s] cargo build --release\n" "$$k"; s=$$(date +%s); \
+	  if (cd "$$d" && $(CARGO) build --release) >"$$log" 2>&1; then \
+	    printf "[%s] done in %ss\n" "$$k" "$$(($$(date +%s) - s))"; \
+	  else \
+	    printf "[%s] FAILED after %ss, last lines of %s:\n" "$$k" "$$(($$(date +%s) - s))" "$$log"; \
+	    tail -n 30 "$$log" | sed "s/^/[$$k] /"; exit 1; \
+	  fi' _
+endif
 	@for k in $(APPS); do \
 	  b="apps/$$k-bench/target/release/$$k-bench"; \
 	  [ -f "$$b" ] && printf 'Binary %-12s %s (%s bytes)\n' "$$k-bench" "$$(du -h "$$b" | cut -f1)" "$$(stat -f%z "$$b" 2>/dev/null || stat -c%s "$$b")"; \

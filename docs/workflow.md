@@ -50,6 +50,7 @@ runs one framework at a time, never in parallel with builds or other measurement
 | ----------------------------- | --------------------------------------------------------------------------- |
 | Install the tools             | `make prepare`                                                              |
 | Build, run, test one app      | `make build APP=gpui`, `make run APP=gpui ARGS="..."`, `make test APP=gpui` |
+| Build all apps side by side   | `make build` (`JOBS=4` by default, `JOBS=1` one after another)              |
 | Lint and format everything    | `make lint`, `make fmt`                                                     |
 | Generate inputs               | `make seed fixtures fixtures-editor fixtures-images fixtures-files`         |
 | Serve the HTTP fixtures       | `make serve` (separate terminal)                                            |
