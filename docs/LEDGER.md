@@ -17,50 +17,50 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 
 | #   | Item (docs/test-app.md)                         | rune           | cpui                  | gpui           | gpui-fast      |
 | --- | ----------------------------------------------- | -------------- | --------------------- | -------------- | -------------- |
-| 1   | Main window, custom titlebar, 10,000-row list   | done           | done                  | done           | todo           |
-| 1b  | Data grid (sortable, resizable columns)         | done           | done                  | done           | todo           |
+| 1   | Main window, custom titlebar, 10,000-row list   | done           | done                  | done           | done           |
+| 1b  | Data grid (sortable, resizable columns)         | done           | done                  | done           | done           |
 | 1c  | Design spec applied (`docs/design.md`)          | partial KI-063 | partial KI-050 KI-051 | partial KI-053 | partial KI-151 |
-| 1d  | Scrollbars on every scrollable area             | partial KI-103 | partial KI-123        | partial KI-101 | todo           |
-| 2   | Child windows (frameless, vibrancy), live theme | partial KI-020 | done                  | done           | todo           |
-| 3a  | Tray with template icons                        | partial KI-148 | done                  | done           | todo           |
-| 3b  | Dynamic tray icon (animation, title, tooltip)   | done           | done                  | done           | todo           |
-| 3c  | Tray-only mode (hidden from Dock and Cmd+Tab)   | partial KI-045 | done                  | partial KI-044 | todo           |
-| 3d  | Application menu and context menu               | partial KI-019 | partial KI-011 KI-012 | partial KI-013 | todo           |
-| 3e  | Keyboard shortcuts and global hotkey            | done           | done                  | done           | todo           |
-| 3f  | About window (custom and standard)              | partial KI-046 | done                  | done           | todo           |
-| 4   | SQLite panel                                    | done           | done                  | done           | todo           |
-| 5   | Fonts (embedded and system)                     | done           | partial KI-010        | done           | todo           |
-| 6   | HTTP panel                                      | done           | done                  | partial KI-015 | todo           |
-| 7   | Update check                                    | done           | done                  | done           | todo           |
-| 8   | CLI flags and scenarios on the shared schema    | done KI-002    | done KI-002           | done           | todo           |
-| 9   | Tests                                           | partial KI-021 | done                  | done           | todo           |
-| —   | Hot reload                                      | gap KI-017     | done                  | gap KI-016     | done |
+| 1d  | Scrollbars on every scrollable area             | partial KI-103 | partial KI-123        | partial KI-101 | partial KI-101 |
+| 2   | Child windows (frameless, vibrancy), live theme | partial KI-020 | done                  | done           | done           |
+| 3a  | Tray with template icons                        | partial KI-148 | done                  | done           | wip            |
+| 3b  | Dynamic tray icon (animation, title, tooltip)   | done           | done                  | done           | wip            |
+| 3c  | Tray-only mode (hidden from Dock and Cmd+Tab)   | partial KI-045 | done                  | partial KI-044 | wip            |
+| 3d  | Application menu and context menu               | partial KI-019 | partial KI-011 KI-012 | partial KI-013 | wip            |
+| 3e  | Keyboard shortcuts and global hotkey            | done           | done                  | done           | wip            |
+| 3f  | About window (custom and standard)              | partial KI-046 | done                  | done           | wip            |
+| 4   | SQLite panel                                    | done           | done                  | done           | done           |
+| 5   | Fonts (embedded and system)                     | done           | partial KI-010        | done           | wip            |
+| 6   | HTTP panel                                      | done           | done                  | partial KI-015 | partial KI-015 |
+| 7   | Update check                                    | done           | done                  | done           | done           |
+| 8   | CLI flags and scenarios on the shared schema    | done KI-002    | done KI-002           | done           | done           |
+| 9   | Tests                                           | partial KI-021 | done                  | done           | done           |
+| —   | Hot reload                                      | gap KI-017     | done                  | gap KI-016     | done           |
 
 ### Phase 2
 
 | #   | Item (docs/test-app.md "Phase 2")     | rune           | cpui           | gpui           | gpui-fast      |
 | --- | ------------------------------------- | -------------- | -------------- | -------------- | -------------- |
-| 1   | Editor window (textarea, code editor) | partial KI-083 | partial KI-010 | partial KI-066 | todo           |
-| 2   | Layout window                         | partial KI-090 | partial KI-067 | partial KI-068 | todo           |
-| 3   | Images window                         | done           | done           | done           | todo           |
+| 1   | Editor window (textarea, code editor) | partial KI-083 | partial KI-010 | partial KI-066 | partial KI-066 |
+| 2   | Layout window                         | partial KI-090 | partial KI-067 | partial KI-068 | partial KI-068 |
+| 3   | Images window                         | done           | done           | done           | done           |
 | 4   | Accessibility                         | partial KI-093 | partial KI-070 | gap KI-053     | partial KI-151 |
-| 5   | IME and i18n                          | partial KI-093 | partial KI-071 | partial KI-072 | todo           |
-| 6   | Clipboard and drag and drop           | partial KI-097 | partial KI-075 | partial KI-077 | todo           |
-| 7   | Dialogs                               | partial KI-098 | partial KI-078 | partial KI-082 | todo           |
-| 8   | Notifications                         | partial KI-097 | partial KI-080 | partial KI-089 | todo           |
-| 9   | Single instance and deep link         | done KI-130    | done KI-114    | done KI-116    | todo           |
-| 10  | Dock and autostart                    | partial KI-131 | partial KI-115 | partial KI-117 | todo           |
-| 11  | Secure storage                        | partial KI-132 | done           | done           | todo           |
-| 12  | Animation                             | partial KI-134 | partial KI-119 | partial KI-118 | todo           |
-| 13  | Web view                              | partial KI-128 | partial KI-109 | partial KI-113 | todo           |
-| 14  | Crash handling                        | done KI-100    | done           | done           | todo           |
-| 15  | Routing                               | done           | done           | done KI-058    | todo           |
-| 16  | Files window (CSV, Markdown, watch)   | partial KI-111 | partial KI-094 | partial KI-099 | todo           |
-| 15b | Collapsible sidebar                   | partial KI-120 | partial KI-086 | partial KI-092 | todo           |
-| 17  | Themes                                | partial KI-073 | partial KI-059 | partial KI-060 | todo           |
-| 18  | Charts window                         | partial KI-121 | partial KI-102 | partial KI-105 | todo           |
-| 19  | Terminal window                       | partial KI-126 | partial KI-106 | partial KI-108 | todo           |
-| 20  | App data and logs                     | done           | done           | done           | todo           |
+| 5   | IME and i18n                          | partial KI-093 | partial KI-071 | partial KI-072 | partial KI-072 |
+| 6   | Clipboard and drag and drop           | partial KI-097 | partial KI-075 | partial KI-077 | partial KI-077 |
+| 7   | Dialogs                               | partial KI-098 | partial KI-078 | partial KI-082 | partial KI-082 |
+| 8   | Notifications                         | partial KI-097 | partial KI-080 | partial KI-089 | partial KI-089 |
+| 9   | Single instance and deep link         | done KI-130    | done KI-114    | done KI-116    | wip            |
+| 10  | Dock and autostart                    | partial KI-131 | partial KI-115 | partial KI-117 | partial KI-117 |
+| 11  | Secure storage                        | partial KI-132 | done           | done           | wip            |
+| 12  | Animation                             | partial KI-134 | partial KI-119 | partial KI-118 | partial KI-118 |
+| 13  | Web view                              | partial KI-128 | partial KI-109 | partial KI-113 | partial KI-113 |
+| 14  | Crash handling                        | done KI-100    | done           | done           | done           |
+| 15  | Routing                               | done           | done           | done KI-058    | done           |
+| 16  | Files window (CSV, Markdown, watch)   | partial KI-111 | partial KI-094 | partial KI-099 | partial KI-099 |
+| 15b | Collapsible sidebar                   | partial KI-120 | partial KI-086 | partial KI-092 | partial KI-092 |
+| 17  | Themes                                | partial KI-073 | partial KI-059 | partial KI-060 | partial KI-060 |
+| 18  | Charts window                         | partial KI-121 | partial KI-102 | partial KI-105 | partial KI-105 |
+| 19  | Terminal window                       | partial KI-126 | partial KI-106 | partial KI-108 | partial KI-108 |
+| 20  | App data and logs                     | done           | done           | done           | done           |
 
 ### Packaging, screenshots, and measurement
 
