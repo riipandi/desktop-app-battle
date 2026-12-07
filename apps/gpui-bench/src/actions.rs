@@ -573,9 +573,8 @@ pub fn register_global_handlers(cx: &mut App) {
         note_recent(cx, "Check for Updates");
     });
     cx.on_action(move |_: &Settings, cx| {
-        on_main(cx, |view, _, cx| {
-            view.status = "Settings aren\u{2019}t available yet.".into();
-            cx.notify();
+        on_main(cx, |view, window, cx| {
+            view.navigate(crate::router::Route::Settings, window, cx)
         });
     });
     cx.on_action(move |_: &NavBack, cx| {

@@ -623,6 +623,19 @@ fn ui_menu_action_reaches_the_main_view_while_its_window_is_active(cx: &mut Test
 }
 
 #[gpui::test]
+fn ui_settings_menu_item_opens_the_settings_page(cx: &mut TestAppContext) {
+    use crate::router::Route;
+    let (main, visual) = open_main(cx, None);
+    visual.update(|_, cx| actions::register_global_handlers(cx));
+    visual.dispatch_action(actions::Settings);
+    visual.run_until_parked();
+    let route = main
+        .read_with(visual, |view, _| view.route())
+        .expect("read");
+    assert_eq!(route, Route::Settings);
+}
+
+#[gpui::test]
 fn ui_sidebar_and_navigation_keys_walk_the_history(cx: &mut TestAppContext) {
     use crate::router::Route;
     let (main, visual) = open_main(cx, None);
