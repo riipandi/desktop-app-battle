@@ -1,7 +1,7 @@
 # Desktop App Battle
 
-The same desktop app, built three times in three Rust UI frameworks, measured the same way, to
-decide which framework to build a real app with.
+The same desktop app, built in several Rust UI frameworks (and one variant of GPUI), measured the
+same way, to decide which framework to build a real app with.
 
 | Key         | Framework                                                           | Version used        | Rendering                  |
 | ----------- | ------------------------------------------------------------------- | ------------------- | -------------------------- |
@@ -35,9 +35,11 @@ which a simple app would never have hit.
 
 ## Where it stands
 
-All three apps implement the full test app (phase 1 and phase 2) and package into a signed `.app`
-and `.dmg` with a working auto-update. What is left: hands-on checks at the machine, the full
-benchmark, and the final report.
+The Rune, CPUI, and GPUI apps implement the full test app (phase 1 and phase 2) and package into a
+signed `.app` and `.dmg` with a working auto-update. The GPUI Fast app, added on 2026-12-07, is a
+port of the GPUI app: it builds, passes its tests, and runs every scenario once, but is not
+packaged, checked by hand, or measured yet. What is left: hands-on checks at the machine, GPUI
+Fast's packaging and screenshots, the full benchmark, and the final report.
 
 | Stage                                 | State                                                                                |
 | ------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -102,6 +104,8 @@ report when a frame reaches the screen. ³ Rune opens child windows one after an
 | CPUI      | Data, forms, and tools: fast start, small bundle, working hot reload, good docs                                                   | The UI is graphics-heavy or animated (CPU rasterizing, KI-102), or you need presentation timing; the project is weeks old            |
 | GPUI      | GPU-heavy UIs and teams that value a production-proven core (Zed) and strong async                                                | You need accessibility (no tree in 0.2.2), a tray or packaging out of the box, or current crates.io releases (last in October 2025)  |
 
+GPUI Fast has no numbers here yet: it is built and smoke-tested, not measured.
+
 No framework is recommended outright until `docs/REPORT.md` exists. All reports:
 [initial](docs/reports/2026-12-04-initial.md), [phase 3](docs/reports/2026-12-05-phase3.md),
 [quick benchmark](docs/reports/2026-12-05-quick-bench.md), [DX scores](docs/dx-scores.md).
@@ -126,7 +130,7 @@ Each item and how it is measured: [docs/criteria.md](docs/criteria.md). The app 
 
 ## How it is kept fair
 
-- One spec, three apps. A feature a framework lacks is recorded as a gap, never faked.
+- One spec, one app per framework. A feature a framework lacks is recorded as a gap, never faked.
 - Each app is its own crate with the same release profile. The framework is pinned exactly, and
   every supporting crate (SQLite, HTTP, CSV, Markdown, terminal) resolves to the same version in
   every app.
@@ -141,10 +145,11 @@ Each item and how it is measured: [docs/criteria.md](docs/criteria.md). The app 
 flowchart LR
   spec["Spec<br/>docs/test-app.md, docs/design.md,<br/>docs/scenario-schema.md"] --> apps
   fixtures["Same inputs<br/>SQLite seed, HTTP fixtures,<br/>files, fonts, icons"] --> apps
-  subgraph apps["Same test app in three frameworks"]
+  subgraph apps["Same test app in every framework"]
     rune["apps/rune-bench"]
     cpui["apps/cpui-bench"]
     gpui["apps/gpui-bench"]
+    gpuifast["apps/gpui-fast-bench"]
   end
   apps -->|"one JSON line per scenario"| scripts["scripts/bench-*.sh<br/>hyperfine, time -l, powermetrics"]
   scripts --> results["results/&lt;date&gt;/"]
