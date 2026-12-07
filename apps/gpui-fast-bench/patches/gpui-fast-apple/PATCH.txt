@@ -1,0 +1,7 @@
+gpui-fast-apple 0.1.21 from crates.io with one change, in src/fast/font_fallbacks.rs:
+forget_cascades() takes HashMap<_, _, S> for any hasher instead of the default
+std hasher. Without it, gpui-fast-apple fails to compile with the `font-kit`
+feature (which macOS needs to draw text): text_system.rs passes FxHashMap values
+to a function that asks for std::collections::HashMap. Same code on main as of
+2026-12-07 (longbridge/gpui-fast 600271aa). See KNOWN_ISSUES.md.
+Delete this folder and the [patch.crates-io] entry once upstream fixes it.
