@@ -27,7 +27,7 @@ Every difference between the apps is one of four kinds. Decide the kind before p
 | Rune opens 5 child windows one after another, not in one batch                  | Framework limit           | KI-139                                                                          |
 | GPUI has no accessibility labels                                                | Framework limit           | 0.2.2 has no accessibility tree (KI-053)                                        |
 | GPUI Fast labels cover the main window only                                     | Framework limit (for now) | KI-151; the tree exists, unlike GPUI 0.2.2, so KI-053 and KI-013 do not apply   |
-| GPUI Fast builds from a patched `gpui-fast-apple`                               | Recorded deviation        | KI-150: the published 0.1.21 crate does not build with `font-kit`               |
+| An app builds from a patched framework crate (`apps/<key>-bench/patches/`)      | Recorded deviation        | Needs a KI; GPUI Fast 0.1.21 was the first case (KI-150)                        |
 | CPUI toolbar wrapped to two rows while the others had one                       | Drift (fixed)             | KI-052, fixed by changing the layout, not the framework                         |
 | A label missing because the app wrote `...` instead of `…`                      | Drift                     | `docs/design.md` gives the exact label                                          |
 | "You’re up to date." not found in any app                                       | False positive or drift   | Check the source: a straight apostrophe is drift, a runtime-built string is not |
