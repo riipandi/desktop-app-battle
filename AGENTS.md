@@ -79,7 +79,7 @@ Several agents share this working tree and its index.
 
 ## Code and dependencies
 
-- Pin only the framework, exactly: `gpui = "=0.2.2"` (`gpui-fast`: `=0.1.21`), `rune` and `cpui` by
+- Pin only the framework, exactly: `gpui = "=0.2.2"` (`gpui-fast`: `=0.1.22`), `rune` and `cpui` by
   full git `rev` (never a branch). Supporting crates (`rusqlite`, `ureq`, `tray-icon`, `rio-vt`, and
   the rest) use normal version requirements (`"0.37"`); the committed `Cargo.lock` fixes the exact
   versions. A crate shared by the apps must resolve to the same version in every app

@@ -75,7 +75,8 @@ The last row is researched, not built: see [research/custom-tray.md](research/cu
   crates.io but weeks old. Each choice has an upgrade cost (`docs/dx-scores.md`, "Upgrade cost").
 - **A published release can fail to build.** GPUI Fast 0.1.21 did not compile on macOS with the
   `font-kit` feature, and without that feature it draws no text; its README mentions neither. The
-  app built from a one-function patch of `gpui-fast-apple` (KI-150).
+  app built from a one-function patch of `gpui-fast-apple` until 0.1.22 fixed it a few hours later
+  (KI-150).
 - **Retained rendering has a contract.** GPUI Fast reuses views that did not change, so state read
   outside entities, globals, and list or scroll state needs `cx.notify()` or the screen goes
   stale. The port needed no new calls, but every new view has to follow the rule.
