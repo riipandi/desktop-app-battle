@@ -31,15 +31,16 @@ Every document in the repository, grouped by the question it answers. If you are
 
 ## Findings
 
-| Document                                                               | What it holds                                                                              |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| [reports/2026-12-04-initial.md](reports/2026-12-04-initial.md)         | First numbers, after phase 1 of the test app                                               |
-| [reports/2026-12-05-phase3.md](reports/2026-12-05-phase3.md)           | Feature status, sizes, packaging and update after phase 3                                  |
-| [reports/2026-12-05-quick-bench.md](reports/2026-12-05-quick-bench.md) | A short benchmark run, with later corrections                                              |
-| [dx-scores.md](dx-scores.md)                                           | Developer experience scores with their justification                                       |
-| [gotchas.md](gotchas.md)                                               | What each framework gives you built in, through a crate, with your own code, or not at all |
-| [screenshots/README.md](screenshots/README.md)                         | Every app state side by side, light and dark                                               |
-| `REPORT.md` (not written yet)                                          | The final comparison, after the full benchmark                                             |
+| Document                                                                         | What it holds                                                                              |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| [reports/2026-12-04-initial.md](reports/2026-12-04-initial.md)                   | First numbers, after phase 1 of the test app                                               |
+| [reports/2026-12-05-phase3.md](reports/2026-12-05-phase3.md)                     | Feature status, sizes, packaging and update after phase 3                                  |
+| [reports/2026-12-05-quick-bench.md](reports/2026-12-05-quick-bench.md)           | A short benchmark run, with later corrections                                              |
+| [reports/2026-12-07-gpui-fast-parity.md](reports/2026-12-07-gpui-fast-parity.md) | Full parity check of GPUI Fast against the other three apps, with fixes                    |
+| [dx-scores.md](dx-scores.md)                                                     | Developer experience scores with their justification                                       |
+| [gotchas.md](gotchas.md)                                                         | What each framework gives you built in, through a crate, with your own code, or not at all |
+| [screenshots/README.md](screenshots/README.md)                                   | Every app state side by side, light and dark                                               |
+| `REPORT.md` (not written yet)                                                    | The final comparison, after the full benchmark                                             |
 
 ## Per framework
 
