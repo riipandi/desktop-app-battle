@@ -48,6 +48,7 @@ Every document in the repository, grouped by the question it answers. If you are
 | [research/rune.md](research/rune.md)                       | Rune: features with evidence, implementation notes, DX log                                                       |
 | [research/cpui.md](research/cpui.md)                       | CPUI: the same                                                                                                   |
 | [research/gpui.md](research/gpui.md)                       | GPUI: the same                                                                                                   |
+| [research/gpui-fast.md](research/gpui-fast.md)             | GPUI Fast: the same, plus the port from GPUI 0.2.2 and its API changes                                           |
 | [research/terminal-engine.md](research/terminal-engine.md) | Why the embedded terminal uses `rio-vt`, and how it is shared                                                    |
 | [research/custom-tray.md](research/custom-tray.md)         | Custom tray popups (menu with custom rows, popover panel): what each framework would need; documented, not built |
 

@@ -1,7 +1,7 @@
 # Design spec
 
 The bench apps exist to measure frameworks, but they should look and read like a finished macOS
-app. All three follow this page, so a screenshot comparison shows the framework, not three
+app. Every app follows this page, so a screenshot comparison shows the framework, not
 different designs. Sizes and colors come from the theme tokens in `assets/themes/*.json`; text
 comes from the tables below, word for word.
 
@@ -10,7 +10,7 @@ comes from the tables below, word for word.
 - Follow the macOS Human Interface Guidelines: title case for menu items, buttons, and window
   titles; sentence case for descriptions, status text, and messages; an ellipsis (`…`, one
   character) on commands that open a window or need more input.
-- One look in all three apps: same layout, spacing, type scale, colors, and labels. Where a
+- One look in every app: same layout, spacing, type scale, colors, and labels. Where a
   framework cannot match the spec, record the difference in `KNOWN_ISSUES.md`; do not invent a
   different design.
 - Every state is designed: empty, loading, loaded, error, disabled. No placeholder text, debug

@@ -10,7 +10,7 @@ Items are referred to by phase and number elsewhere: "item 3" is phase 1 item 3 
 
 The apps must look and read like a finished macOS app, even though they exist for measurement:
 layout, labels, formatting, styling, and every state (empty, loading, error, disabled) follow
-[`design.md`](design.md), identically in all three apps.
+[`design.md`](design.md), identically in every app.
 
 ## Phase 1
 
@@ -300,4 +300,4 @@ Both need Screen Recording permission for the app that captures (granted by the 
 
 Output: `docs/screenshots/<key>/<light|dark>/<state>.png`, committed (PNG, lossless). States a
 framework cannot show get a placeholder entry in the report, not a fake image. The report places the
-three apps side by side per state.
+apps side by side per state.

@@ -32,7 +32,7 @@ runs one framework at a time, never in parallel with builds or other measurement
 
 ## Measurement rules
 
-- Release build only. Same `rustc` version for all three (recorded in results).
+- Release build only. Same `rustc` version for every app (recorded in results).
 - Laptop on AC power, other heavy apps closed, display not sleeping.
 - Warm-up 3 runs, then at least 20 measured runs. Report median and p95, not only the mean.
 - `powermetrics` and `purge` need `sudo`, and agents never run `sudo`. The script prints the exact
@@ -85,7 +85,7 @@ assets/tray/              Tray icons: macOS template images, Windows .ico, Linux
 vendor/                   Framework clones for source reading (gitignored)
 ```
 
-Each app is a separate crate, not a workspace member. The three frameworks pull large and possibly
+Each app is a separate crate, not a workspace member. The frameworks pull large and possibly
 conflicting dependency trees; a shared workspace would mix their builds and distort build-time and
 dependency numbers.
 

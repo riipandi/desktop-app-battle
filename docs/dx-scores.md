@@ -2,7 +2,8 @@
 
 Scores from 1 to 5 for the 13 aspects in docs/criteria.md section D, one reviewer for all three
 frameworks, 2026-12-05. Frameworks: Rune (git `7b09698`), CPUI (git `f4a1586`), GPUI (crates.io
-`0.2.2`).
+`0.2.2`). GPUI Fast, added on 2026-12-07, is not scored yet; its friction log is in
+[`research/gpui-fast.md`](research/gpui-fast.md) under "DX notes".
 
 ## Method
 

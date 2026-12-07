@@ -1,6 +1,6 @@
 # Evaluation criteria
 
-What the three frameworks are compared on, and how each item is measured or judged. The test app
+What the frameworks are compared on, and how each item is measured or judged. The test app
 that the measurements run on is specified in [test-app.md](test-app.md); the rules for running
 measurements are in [workflow.md](workflow.md#measurement-rules).
 
@@ -245,7 +245,7 @@ link, or a working example in `apps/`. Write "unverified" when there is no evide
 - **Embedded terminal**: render a terminal grid inside a native layout from a terminal engine that
   supplies state but no renderer: Rio-VT, the engine behind
   [librio](https://rioterm.com/docs/librio) (Rust, includes the PTY), or
-  [libghostty-vt](https://github.com/ghostty-org/ghostty) (Zig/C API, no PTY). All three apps use
+  [libghostty-vt](https://github.com/ghostty-org/ghostty) (Zig/C API, no PTY). Every app uses
   the same engine at the same pinned revision; default to Rio-VT through its Rust crate, and use
   libghostty-vt only if Rio-VT cannot be built. Judge: drawing a monospace cell grid fast (dirty
   rows only), true color and text attributes, cursor styles, selection and copy, scrollback, mouse
@@ -279,7 +279,7 @@ the score where they exist.
 
 The executor keeps a friction log in `docs/research/<key>.md` under "DX notes" while building:
 each entry is what was attempted, what went wrong, and how long it took. Scores are assigned from
-that log at report time, by one reviewer for all three frameworks so the scale is consistent.
+that log at report time, by one reviewer for every framework so the scale is consistent.
 
 ## E. Quality, security, and release (measured or yes/no)
 

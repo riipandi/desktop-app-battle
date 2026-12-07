@@ -1,6 +1,6 @@
 # Scenario output schema
 
-Every `--scenario=<name>` run prints exactly one JSON object on one stdout line. All three apps use
+Every `--scenario=<name>` run prints exactly one JSON object on one stdout line. Every app uses
 the same field names, units, and definitions, so `scripts/` and the report can compare them
 without per-app mapping. Fields an app cannot measure are present with the value `null`, plus a
 `notes` string that says why. Extra fields are allowed but must not replace a listed one.

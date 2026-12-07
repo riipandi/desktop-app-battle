@@ -16,7 +16,8 @@ flowchart LR
 
 ## Where things stand (2026-12-05)
 
-- Phases 1 and 2 of this plan are done: batch B and batch C are built in all three apps, each cell
+- Phases 1 and 2 of this plan are done: batch B and batch C are built in the Rune, CPUI, and GPUI
+  apps, each cell
   `done`, `partial`, or `gap` in the ledger, with gaps in `KNOWN_ISSUES.md`.
 - Before the full benchmark: keep the app window in front during scenarios (KI-074). KI-133 (Rune
   drawing while idle) is fixed in `5e0d9d4`.
@@ -24,6 +25,19 @@ flowchart LR
 - Next: phase 4 (verification and screenshots).
 - Preliminary benchmark and initial report: `results/2026-12-04-prelim/`,
   [`reports/2026-12-04-initial.md`](reports/2026-12-04-initial.md).
+
+## Update (2026-12-07)
+
+- GPUI Fast (`gpui-fast`) joined as a variant of GPUI: research note
+  [`research/gpui-fast.md`](research/gpui-fast.md), the app in `apps/gpui-fast-bench`, built and
+  tested, with every scenario run once. It still needs the phases the others have passed: packaging
+  and `make update-e2e` (phase 3), the `VERIFY.md` checks and screenshots (phase 4), and the full
+  benchmark (phase 5).
+- The full benchmark has not run for any app. A quick run on 2026-12-06
+  (`results/2026-12-06-quick/`) covers CPUI fully and Rune partly (startup, idle, scroll); it
+  stopped when Rune's scenarios timed out with its window covered (KI-074). GPUI's startup hung
+  under `hyperfine` in the same session. Plan two hours or more per app for phase 5, with the
+  screen left free.
 
 ## How to resume
 
@@ -70,7 +84,7 @@ Done when the same condition as phase 1 holds for these items.
 
 ## Phase 3: packaging (done 2026-12-05)
 
-- `make bundles` for all three apps after phase 2.
+- `make bundles` for every app after phase 2.
 - Done (shared scripts): `scripts/package-macos.sh` registers the `battle-<key>://` URL scheme
   (`battle://` until 2026-12-06) and the `.csv`, `.md`, `.json` file types (Viewer) in every bundle,
   takes `--out=<dir>`, `--version=<x.y.z>` and `--app-only`, and emits the signed updater artifact
@@ -81,9 +95,9 @@ Done when the same condition as phase 1 holds for these items.
   `make update-e2e APP=<key>`: package 0.1.0 and a signed 0.2.0, install into a temp dir, download,
   verify, replace, relaunch, plus a tampered-manifest check. The script never touches
   `/Applications`.
-- DMG: the volume icon is set (`.VolumeIcon.icns` and the custom-icon flag, checked on all three
-  DMGs). KI-031 (license page) stays a gap by decision; no custom `hdiutil` step. The layout is
-  checked by screenshot (`docs/screenshots/<key>/*/dmg.png`).
+- DMG: the volume icon is set (`.VolumeIcon.icns` and the custom-icon flag, checked on the Rune,
+  CPUI, and GPUI DMGs). KI-031 (license page) stays a gap by decision; no custom `hdiutil` step. The
+  layout is checked by screenshot (`docs/screenshots/<key>/*/dmg.png`).
 - Measure `.app` and `.dmg` size and packaging time (already in `dist/bundles.json`).
 
 ## Phase 4: verification and screenshots
