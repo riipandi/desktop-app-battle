@@ -8,7 +8,8 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Render, SharedString, Window, div, prelude::*, px,
+    MouseDownEvent, MouseMoveEvent, Render, SharedString, Window, accesskit::Role, div, prelude::*,
+    px,
 };
 
 use crate::actions::{self, UiState};
@@ -138,6 +139,12 @@ impl MainView {
         let collapsed = cx.global::<UiState>().sidebar_collapsed;
         div()
             .id("sidebar-toggle")
+            .role(Role::Button)
+            .aria_label(if collapsed {
+                "Show Sidebar"
+            } else {
+                "Hide Sidebar"
+            })
             .tab_index(0)
             .border_2()
             .border_color(theme.background)
@@ -219,6 +226,8 @@ impl MainView {
                             let selected = route == current;
                             div()
                                 .id(("nav", ix))
+                                .role(Role::Link)
+                                .aria_label(route.title())
                                 .tab_index(30 + ix as isize)
                                 .border_2()
                                 .border_color(theme.surface)

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
     AnyElement, AppContext as _, ClipboardItem, Context, Div, FontWeight, MouseButton,
-    NavigationDirection, Render, SharedString, Window, div, prelude::*, px,
+    NavigationDirection, Render, SharedString, Window, accesskit::Role, div, prelude::*, px,
 };
 
 use crate::actions::{self, UiState};
@@ -692,6 +692,8 @@ impl Render for SettingsView {
                     .child(
                         div()
                             .id("launch-at-login")
+                            .role(Role::CheckBox)
+                            .aria_label("Launch at Login")
                             .tab_index(8)
                             .flex()
                             .items_center()
@@ -747,6 +749,8 @@ impl Render for SettingsView {
                     .child(
                         div()
                             .id("keep-running")
+                            .role(Role::CheckBox)
+                            .aria_label("Keep Running When Closed")
                             .tab_index(9)
                             .flex()
                             .items_center()

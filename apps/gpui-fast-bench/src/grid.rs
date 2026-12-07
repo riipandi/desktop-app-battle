@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnimationExt as _, AnyElement, Context, Div, FontFeatures, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, SharedString, Window, div, prelude::*, px,
+    MouseDownEvent, MouseMoveEvent, SharedString, Window, accesskit::Role, div, prelude::*, px,
 };
 
 use crate::db::Row;
@@ -257,6 +257,8 @@ impl MainView {
                 };
                 cell(column, self.column_width(column), zoom)
                     .id(("header", column.index()))
+                    .role(Role::ColumnHeader)
+                    .aria_label(column.title())
                     .relative()
                     .cursor_pointer()
                     .child(format!("{}{arrow}", column.title()))
@@ -321,8 +323,14 @@ impl MainView {
         } else {
             theme.surface
         };
+        let label = format!(
+            "{}, {}, {}, {}, {}",
+            row.id, row.name, row.category, price, created
+        );
         let row = div()
             .id(ix)
+            .role(Role::ListItem)
+            .aria_label(label)
             .h(height)
             .w_full()
             .flex()

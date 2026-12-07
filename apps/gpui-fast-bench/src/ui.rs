@@ -9,8 +9,8 @@ use gpui::{
     FocusHandle, FontWeight, Global, MouseButton, Pixels, Point, Render, ScrollStrategy,
     SharedString, Stateful, Subscription, Task, TitlebarOptions, UniformListScrollHandle, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowId,
-    WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px, rgb, size,
-    uniform_list,
+    WindowKind, WindowOptions, accesskit::Role, anchored, deferred, div, point, prelude::*, px,
+    rgb, size, uniform_list,
 };
 
 use crate::actions::{self, CHILD_CONTEXT, LIST_CONTEXT, UiState};
@@ -1185,6 +1185,8 @@ impl MainView {
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .role(Role::MenuItem)
+                .aria_label(label)
                 .px_3()
                 .py_1()
                 .cursor_pointer()
@@ -1242,8 +1244,11 @@ pub fn button(
     tab_index: isize,
     theme: Theme,
 ) -> Stateful<Div> {
+    let label: SharedString = label.into();
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
         .tab_index(tab_index)
         .border_2()
         .border_color(theme.surface_alt)
@@ -1261,7 +1266,7 @@ pub fn button(
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(move |style| style.bg(theme.border))
-        .child(label.into())
+        .child(label)
 }
 
 /// Dims a button and ignores its clicks while its work runs.
@@ -1716,6 +1721,8 @@ impl MainView {
             .child(
                 div()
                     .id("list")
+                    .role(Role::List)
+                    .aria_label("Items")
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -1957,6 +1964,8 @@ impl ChildView {
 fn control_button(id: &'static str, label: &'static str, theme: Theme) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(if id == "close" { "Close" } else { "Minimize" })
         .w(px(28.0))
         .h(px(24.0))
         .flex()

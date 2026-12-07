@@ -793,6 +793,30 @@ fn ui_item_route_shows_a_loaded_row_and_looks_up_a_missing_one(cx: &mut TestAppC
     assert_eq!(state(visual), None, "the item page is dropped on leaving");
 }
 
+/// Accessibility (phase 2 item 4): with a screen reader attached the window reports roles and
+/// labels for the search box, the toolbar buttons, the sidebar, and the list rows.
+#[gpui::test]
+fn ui_accessibility_tree_has_roles_and_labels(cx: &mut TestAppContext) {
+    let (_main, visual) = open_main_with_rows(cx, "a11y", 20);
+    visual.simulate_accessibility_activation();
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let tree = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a tree is built while a screen reader is attached");
+    for needle in [
+        "Search items",
+        "Hide Sidebar",
+        "Items",
+        "Home",
+        "Button",
+        "Link",
+        "ListItem",
+    ] {
+        assert!(tree.contains(needle), "{needle} is missing from {tree}");
+    }
+}
+
 /// Labels and checkmarks of the View > Theme submenu.
 fn theme_menu_labels(state: &UiState) -> Vec<(String, bool)> {
     use gpui::MenuItem;

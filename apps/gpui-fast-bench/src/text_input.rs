@@ -9,8 +9,8 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
-    fill, hsla, point, prelude::*, px, relative, rgba, size,
+    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    accesskit::Role, actions, div, fill, hsla, point, prelude::*, px, relative, rgba, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -656,6 +656,9 @@ impl Render for TextInput {
         let mono = cx.global::<Fonts>().mono.clone();
         let focused = self.focus_handle.is_focused(window);
         div()
+            .id(("text-input", cx.entity_id().as_u64()))
+            .role(Role::TextInput)
+            .aria_label(self.placeholder.clone())
             .flex()
             .font_family(mono)
             .key_context(KEY_CONTEXT)
