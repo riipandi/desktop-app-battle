@@ -137,8 +137,9 @@ make bundles                    # or APP=<key>; SKIP_BUILD=1 reuses binaries
 cat dist/bundles.json           # sizes, packaging time, signature and checksum flags
 ```
 
-Needs macOS 26 or later and Finder automation permission. One "Finder view not saved (attempt 1)"
-warning per app is expected (KI-138). Never copy bundles into `/Applications`.
+Needs macOS 26 or later and `uv`. The DMG is built with `diskutil image` and a headless
+`.DS_Store`: no Finder window opens and no automation permission is needed (KI-138). Never copy
+bundles into `/Applications`.
 
 ## update
 

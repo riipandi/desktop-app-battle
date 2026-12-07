@@ -70,8 +70,8 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | DMG license page                           | gap KI-031 | gap KI-031 | gap KI-031 | todo      | `scripts/package-macos.sh`                                       |
 | URL scheme and file associations in bundle | done       | done       | done       | todo      | bundle side done in `scripts/package-macos.sh`; app handler todo |
 | Update flow end to end                     | done       | done       | done       | todo      | `scripts/update-e2e.sh`, scenario `update-install`               |
-| DMG volume icon                            | done       | done       | done       | todo      | `scripts/package-macos.sh` (`--volicon`)                         |
-| DMG background and icon positions          | done       | done       | done       | todo      | custom step in `scripts/package-macos.sh` (KI-138)               |
+| DMG volume icon                            | done       | done       | done       | todo      | `scripts/package-macos.sh` (`.VolumeIcon.icns`)                  |
+| DMG background and icon positions          | done       | done       | done       | todo      | `scripts/dmg-ds-store.py` (KI-138)                               |
 | Screenshots                                | partial    | partial    | partial    | todo      | `docs/screenshots/<key>/`; gaps in `docs/screenshots/README.md`  |
 | Preliminary benchmark                      | done       | done       | done       | todo      | `results/2026-12-04-prelim/`                                     |
 | Full benchmark (AC power, 20 runs)         | todo       | todo       | todo       | todo      | `results/<date>/`                                                |

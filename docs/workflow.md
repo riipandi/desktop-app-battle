@@ -56,7 +56,7 @@ runs one framework at a time, never in parallel with builds or other measurement
 | Serve the HTTP fixtures       | `make serve` (separate terminal)                                            |
 | Full benchmark for one app    | `make machine-info`, then `make bench APP=gpui`                             |
 | One scenario                  | `make bench-scenario APP=gpui SCENARIO=scroll`                              |
-| Package `.app` and `.dmg`     | `make bundles` (into `dist/`)                                               |
+| Package `.app` and `.dmg`     | `make bundles` (into `dist/`; builds first unless `SKIP_BUILD=1`)           |
 | Update flow end to end        | `make update-e2e APP=gpui`                                                  |
 | Data for an installed app     | `make install-data APP=gpui`                                                |
 | Check shared source copies    | `make check-shared`                                                         |
@@ -106,8 +106,10 @@ debug = false
 ## Required tools
 
 `rustup`, `cargo`, `hyperfine`, `jq`, `gh`, `sqlite3`, `python3` (fixture server and asset
-generators), `rumdl` (Markdown lint and format), `shellcheck`, `cargo-packager`, `cargo-audit`,
+generators), `rumdl` (Markdown lint and format), `shellcheck`, `cargo-packager`, `uv` (runs the
+`ds_store` and `mac_alias` Python packages that write the DMG's `.DS_Store`), `cargo-audit`,
 `cargo-deny`, and `cargo-geiger`. On macOS: Xcode Command Line Tools, plus full Xcode for the Metal
-shader compiler that GPUI needs. Packaging needs macOS 26 or later: `scripts/package-macos.sh` uses
-`diskutil image` for the DMG step. Screenshots need the Screendrop app and its MCP server. Run
-`make prepare` to install the missing command-line tools.
+shader compiler that GPUI needs. Packaging needs macOS 26 or later: `scripts/package-macos.sh`
+builds the DMG with `diskutil image` and never opens Finder, so it needs no automation permission.
+Screenshots need the Screendrop app and its MCP server. Run `make prepare` to install the missing
+command-line tools.

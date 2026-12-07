@@ -138,8 +138,8 @@ icon: ## Rebuild app icon, tray icons, and DMG backgrounds in assets/
 
 # ─── Packaging ──────────────────────────────────────────────────────────────
 
-bundles: ## Package .app and .dmg per app into dist/ (APP=...; SKIP_BUILD=1 reuses binaries)
-	@$(_check_app)scripts/package-macos.sh $(if $(filter 1,$(SKIP_BUILD)),--skip-build) $(APPS)
+bundles: $(if $(filter 1,$(SKIP_BUILD)),,build) ## Package .app and .dmg per app into dist/ (APP=...; SKIP_BUILD=1 reuses binaries; JOBS=4 apps at once)
+	@$(_check_app)scripts/package-macos.sh --skip-build --jobs=$(JOBS) $(APPS)
 
 update-e2e: ## Real update flow (0.1.0 -> signed 0.2.0, install, relaunch) in results/tmp/update-e2e (APP=...; SKIP_BUILD=1 reuses binaries)
 	@$(_check_app)for k in $(APPS); do scripts/update-e2e.sh $(if $(filter 1,$(SKIP_BUILD)),,--build) $$k; done
@@ -198,6 +198,7 @@ prepare: ## Install required tools (Homebrew + cargo)
 	@command -v shellcheck >/dev/null 2>&1 || brew install shellcheck
 	@command -v rumdl     >/dev/null 2>&1 || $(CARGO) install rumdl --locked
 	@command -v cargo-packager >/dev/null 2>&1 || $(CARGO) install cargo-packager --locked
+	@command -v uv        >/dev/null 2>&1 || brew install uv
 	@command -v cargo-audit  >/dev/null 2>&1 || $(call cargo_tool,cargo-audit)
 	@command -v cargo-deny   >/dev/null 2>&1 || $(call cargo_tool,cargo-deny)
 	@command -v cargo-geiger >/dev/null 2>&1 || $(call cargo_tool,cargo-geiger)

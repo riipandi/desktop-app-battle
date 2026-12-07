@@ -7,7 +7,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 usage() {
   cat <<USAGE
-Usage: $SCRIPT_NAME [--skip-build] [--out=DIR] [--version=X.Y.Z] [--app-only] [key...]
+Usage: $SCRIPT_NAME [--skip-build] [--out=DIR] [--version=X.Y.Z] [--app-only] [--jobs=N] [key...]
 
 Packages apps/<key>-bench (default: every app that exists) with cargo-packager,
 using the shared branding from docs/test-app.md "Packaging stage":
@@ -24,16 +24,16 @@ Output:
   <out>/bundles.json                      sizes and packaging time per app
 
 Every bundle registers its own battle-<key>:// URL scheme (CFBundleURLTypes) and the .csv, .md and
-.json file types as Viewer (CFBundleDocumentTypes). The DMG volume icon is the app icon
-(cargo-packager passes it to create-dmg as --volicon).
+.json file types as Viewer (CFBundleDocumentTypes).
 
-Custom DMG step: cargo-packager 0.11.8 (create-dmg) loses the background picture and the
-"not arranged" icon view in the volume's .DS_Store on macOS 27 (the icon positions survive, so
-the icons snap back to name order on a white window). After packaging, this script reopens the
-DMG read-write, sets the Finder view by AppleScript (background, icon size, positions), checks
-that the .DS_Store has the background, then recompresses (ULFO, lzfse) and ad-hoc signs it again.
-It needs Finder automation permission for your terminal and takes about 20 s per app. The
-volume name must not be mounted already.
+The DMG is built here, not by cargo-packager (its create-dmg step drives Finder by AppleScript,
+which opens a window and loses the background picture on macOS 27). cargo-packager builds the .app
+only. Then the script stages the app, an Applications symlink, the HiDPI background and the volume
+icon (.VolumeIcon.icns with the custom-icon flag), creates a read-write image with
+"diskutil image create", mounts it with --nobrowse, writes the Finder view into .DS_Store with
+scripts/dmg-ds-store.py (the ds_store and mac_alias Python packages, run through uv; no Finder),
+ejects, recompresses to ULFO (lzfse) and signs it ad hoc. The volume is APFS. The volume name must
+not be mounted already. uv downloads the two packages on first use.
 
 Options:
   --skip-build       Use the existing release binary instead of running cargo build
@@ -42,6 +42,8 @@ Options:
   --version=X.Y.Z    Bundle version instead of the Cargo.toml one (Info.plist only: the
                      binary keeps its compiled-in version). For building an update payload
   --app-only         Skip the DMG (faster)
+  --jobs=N           Package up to N apps at once (default: 4). Builds, when not skipped,
+                     run one after another first; make build builds in parallel
   -h, --help         Show this help
 
 Environment:
@@ -55,6 +57,7 @@ SKIP_BUILD=0
 OUT_DIR="$ROOT/dist"
 VERSION_OVERRIDE=""
 APP_ONLY=0
+JOBS=4
 KEYS=()
 for arg in "$@"; do
   case "$arg" in
@@ -66,6 +69,7 @@ for arg in "$@"; do
     --out=*) OUT_DIR="${arg#*=}" ;;
     --version=*) VERSION_OVERRIDE="${arg#*=}" ;;
     --app-only) APP_ONLY=1 ;;
+    --jobs=*) JOBS="${arg#*=}" ;;
     -*) die "unknown option: $arg (see --help)" ;;
     *) KEYS+=("$arg") ;;
   esac
@@ -87,7 +91,12 @@ require_tool codesign "codesign ships with the Xcode Command Line Tools."
 require_tool diskutil
 require_tool hdiutil # verify only: diskutil has no checksum check
 require_tool tiffutil
-require_tool osascript
+require_tool ditto
+require_tool xattr
+if [[ $APP_ONLY -eq 0 ]]; then
+  require_tool uv "Install it with: brew install uv (or see https://docs.astral.sh/uv/)"
+fi
+require_pos_int --jobs "$JOBS"
 
 [[ -n "$VERSION_OVERRIDE" ]] && ! [[ "$VERSION_OVERRIDE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
   die "--version must look like 0.2.0 (got '$VERSION_OVERRIDE')"
@@ -128,111 +137,84 @@ detach_retry() {
   diskutil eject "$1" >/dev/null 2>&1
 }
 
-# Re-apply the Finder view (background, icon positions) to a finished DMG. See "Custom DMG
-# step" in --help. Usage: fix_dmg_view <dmg> <product> <workdir>
-fix_dmg_view() {
-  local dmg="$1" product="$2" tmp="$3" rw="$3/rw.dmg" mnt dev attempt ok=0
+# 32-byte com.apple.FinderInfo with a big-endian 16-bit flags word at offset 8.
+finder_info() {
+  printf '0000000000000000%s%044d' "$1" 0
+}
+
+arch_name() {
+  case "$(uname -m)" in
+    arm64) echo aarch64 ;;
+    x86_64) echo x64 ;;
+    *) uname -m ;;
+  esac
+}
+
+# Build the DMG from a finished .app without Finder. See "The DMG is built here" in --help.
+# Usage: make_dmg <app> <product> <dmg> <workdir>
+make_dmg() {
+  local app="$1" product="$2" dmg="$3" tmp="$4"
+  local stage="$4/dmg-stage" rw="$4/rw.dmg" mnt="/Volumes/$2" dev
   local bg1="$ROOT/assets/dmg/background.png" bg2="$ROOT/assets/dmg/background@2x.png"
-  mnt="/Volumes/$product"
   [[ ! -e "$mnt" ]] || {
     warn "$mnt is already mounted; eject it and rerun"
     return 1
   }
-  rm -f "$rw"
-  diskutil image create from --format RAW "$dmg" "$rw" >/dev/null 2>&1 || return 1
-  dev="$(diskutil image attach --nobrowse "$rw" |
-    awk '/^\/dev\// {print $1; exit}')"
-  [[ -n "$dev" ]] || return 1
+  rm -rf "$stage" "$rw"
+  mkdir -p "$stage/.background"
+  ditto "$app" "$stage/$product.app" || return 1
+  ln -s /Applications "$stage/Applications"
+  cp "$ROOT/assets/icon/AppIcon.icns" "$stage/.VolumeIcon.icns"
   # Two PNGs in one TIFF: Finder picks the 2x image on Retina displays.
-  tiffutil -cathidpicheck "$bg1" "$bg2" -out "$tmp/background.tiff" >/dev/null 2>&1 || {
+  tiffutil -cathidpicheck "$bg1" "$bg2" -out "$stage/.background/background.tiff" >/dev/null 2>&1 || return 1
+  # diskutil prints "[5% completed]" progress to stderr; keep it out of the output unless a step fails.
+  diskutil image create from --format RAW --volumeName "$product" "$stage" "$rw" \
+    >"$tmp/diskutil.log" 2>&1 || {
+    cat "$tmp/diskutil.log" >&2
+    return 1
+  }
+  dev="$(diskutil image attach --nobrowse "$rw" 2>"$tmp/diskutil.log" |
+    awk '/^\/dev\// {print $1; exit}')"
+  [[ -n "$dev" && -d "$mnt" ]] || {
+    cat "$tmp/diskutil.log" >&2
+    [[ -z "$dev" ]] || detach_retry "$dev"
+    return 1
+  }
+  # Custom volume icon (flag 0x0400 on the volume root), hidden extension (0x0010) on the app.
+  xattr -wx com.apple.FinderInfo "$(finder_info 0400)" "$mnt"
+  xattr -wx com.apple.FinderInfo "$(finder_info 0010)" "$mnt/$product.app"
+  uv run --quiet --with ds_store --with mac_alias python -I "$ROOT/scripts/dmg-ds-store.py" \
+    "$mnt" "$product.app" >"$tmp/ds-store.log" 2>&1 || {
+    cat "$tmp/ds-store.log" >&2
     detach_retry "$dev"
     return 1
   }
-  rm -rf "$mnt/.background"
-  mkdir "$mnt/.background"
-  cp "$tmp/background.tiff" "$mnt/.background/background.tiff"
-  sleep 2 # Finder needs a moment to see a fresh volume (-1728 otherwise)
-  # The first pass on a fresh volume never saves the view in the .DS_Store; the second does
-  # (seen on macOS 27.2.1, same cause as the create-dmg failure), so expect one retry warning.
-  for attempt in 1 2 3; do
-    if osascript - "$product" <<'APPLESCRIPT' >/dev/null 2>"$tmp/osascript.log"; then
-on run argv
-  set vol to item 1 of argv
-  set appItem to vol & ".app"
-  tell application "Finder"
-    tell disk vol
-      open
-      tell container window
-        set current view to icon view
-        set toolbar visible to false
-        set statusbar visible to false
-        set bounds to {200, 120, 860, 520}
-      end tell
-      set opts to the icon view options of container window
-      set arrangement of opts to not arranged
-      set icon size of opts to 128
-      set text size of opts to 12
-      set background picture of opts to file ".background:background.tiff"
-      set position of item appItem to {165, 190}
-      set position of item "Applications" to {495, 190}
-      set extension hidden of item appItem to true
-      delay 1
-      close
-    end tell
-  end tell
-end run
-APPLESCRIPT
-      # Finder writes the .DS_Store some seconds after the window closes
-      for _ in 1 2 3 4 5; do
-        sleep 1
-        grep -q backgroundImageAlias "$mnt/.DS_Store" 2>/dev/null && ok=1 && break
-      done
-      [[ $ok -eq 1 ]] && break
-    fi
-    warn "$product: Finder view not saved (attempt $attempt), retrying"
-    sleep 2
-  done
-  osascript -e "tell application \"Finder\" to if exists window \"$product\" then close window \"$product\"" >/dev/null 2>&1 || true
   rm -rf "$mnt/.fseventsd"
-  detach_retry "$dev"
-  [[ $ok -eq 1 ]] || {
-    cat "$tmp/osascript.log" >&2
+  detach_retry "$dev" || return 1
+  rm -f "$dmg"
+  diskutil image create from --format ULFO "$rw" "$dmg" >"$tmp/diskutil.log" 2>&1 || {
+    cat "$tmp/diskutil.log" >&2
     return 1
   }
-  rm -f "$dmg"
-  diskutil image create from --format ULFO "$rw" "$dmg" >/dev/null 2>&1 || return 1
-  rm -f "$rw"
+  rm -rf "$rw" "$stage"
   codesign --force --sign - "$dmg" >/dev/null 2>&1
 }
 
-FAILED=()
-for key in "${KEYS[@]}"; do
-  validate_key "$key"
-  dir="$ROOT/apps/$key-bench"
-  [[ -f "$dir/Cargo.toml" ]] || {
-    warn "skip $key: $dir/Cargo.toml not found"
-    continue
-  }
+# package_app <key>: build the .app (and .dmg), verify, write $WORK/<key>.json. Runs in a
+# subshell, one per app; returns non-zero on failure.
+package_app() {
+  local key="$1" dir="$ROOT/apps/$1-bench" product version bin_dir formats out config start
+  local app_src dmg_name="" elapsed updater_artifact="" tgz signed dmg_ok=null dmg_bytes=null
+  local app_kb bin_bytes
   product="$(product_name "$key")"
   version="$(cd "$dir" && cargo metadata --no-deps --format-version 1 |
     jq -r --arg n "$key-bench" '.packages[] | select(.name == $n) | .version')"
   [[ -n "$VERSION_OVERRIDE" ]] && version="$VERSION_OVERRIDE"
   bin_dir="$dir/target/release"
-  formats="app,dmg"
-  [[ $APP_ONLY -eq 1 ]] && formats="app"
-
-  if [[ $SKIP_BUILD -eq 0 ]]; then
-    info "$key: cargo build --release"
-    (cd "$dir" && cargo build --release) || {
-      warn "$key: build failed"
-      FAILED+=("$key")
-      continue
-    }
-  fi
+  formats="app"
   [[ -x "$bin_dir/$key-bench" ]] || {
     warn "$key: $bin_dir/$key-bench not found (build it or drop --skip-build)"
-    FAILED+=("$key")
-    continue
+    return 1
   }
 
   out="$WORK/$key"
@@ -245,7 +227,6 @@ for key in "${KEYS[@]}"; do
     --arg product "$product" --arg version "$version" --arg key "$key" \
     --arg bin_dir "$bin_dir" --arg out "$out" --arg min "$(min_macos "$key")" \
     --arg icon "$ROOT/assets/icon/AppIcon.icns" --arg formats "$formats" \
-    --arg background "$ROOT/assets/dmg/background.png" \
     '{
       name: ($key + "-bench"),
       productName: $product,
@@ -265,13 +246,7 @@ for key in "${KEYS[@]}"; do
         {extensions: ["csv"], mimeType: "text/csv", description: "CSV table", name: "CSV", role: "viewer"},
         {extensions: ["md"], mimeType: "text/markdown", description: "Markdown document", name: "Markdown", role: "viewer"},
         {extensions: ["json"], mimeType: "application/json", description: "JSON file", name: "JSON", role: "viewer"}
-      ],
-      dmg: {
-        background: $background,
-        windowSize: {width: 660, height: 400},
-        appPosition: {x: 165, y: 190},
-        appFolderPosition: {x: 495, y: 190}
-      }
+      ]
     }' >"$config"
 
   info "$key: packaging $product $version"
@@ -279,41 +254,31 @@ for key in "${KEYS[@]}"; do
   if ! (cd "$dir" && cargo packager --config "$config" --formats "$formats") >"$out/packager.log" 2>&1; then
     tail -n 30 "$out/packager.log" >&2
     warn "$key: cargo packager failed (full log: $out/packager.log)"
-    FAILED+=("$key")
-    continue
+    return 1
   fi
 
   app_src="$(find "$out" -maxdepth 2 -name "$product.app" -type d | head -n1)"
-  dmg_src="$(find "$out" -maxdepth 2 -name '*.dmg' -type f | head -n1)"
-  [[ -n "$app_src" && ( $APP_ONLY -eq 1 || -n "$dmg_src" ) ]] || {
-    warn "$key: .app or .dmg missing in $out"
-    FAILED+=("$key")
-    continue
+  [[ -n "$app_src" ]] || {
+    warn "$key: .app missing in $out"
+    return 1
   }
   rm -rf "$DIST/$product.app"
   mv "$app_src" "$DIST/"
-  dmg_name=""
   if [[ $APP_ONLY -eq 0 ]]; then
-    dmg_name="$(basename "$dmg_src")"
-    mv -f "$dmg_src" "$DIST/$dmg_name"
-  fi
-  if [[ $APP_ONLY -eq 0 ]]; then
-    info "$key: setting the DMG Finder view"
-    fix_dmg_view "$DIST/$dmg_name" "$product" "$out" || {
-      warn "$key: DMG Finder view step failed"
-      FAILED+=("$key")
-      continue
+    dmg_name="${product}_${version}_$(arch_name).dmg"
+    info "$key: building the DMG"
+    make_dmg "$DIST/$product.app" "$product" "$DIST/$dmg_name" "$out" || {
+      warn "$key: DMG step failed"
+      return 1
     }
   fi
   elapsed=$(($(now_ms) - start))
   # cargo-packager writes <Product>.app.tar.gz and .sig next to the .app when a key is set.
-  updater_artifact=""
   if [[ -n "${CARGO_PACKAGER_SIGN_PRIVATE_KEY:-}" ]]; then
     tgz="$(find "$out" -maxdepth 2 -name '*.app.tar.gz' -type f | head -n1)"
     [[ -n "$tgz" && -f "$tgz.sig" ]] || {
       warn "$key: signed updater artifact missing in $out (see $out/packager.log)"
-      FAILED+=("$key")
-      continue
+      return 1
     }
     updater_artifact="$(basename "$tgz")"
     mv -f "$tgz" "$tgz.sig" "$DIST/"
@@ -321,8 +286,6 @@ for key in "${KEYS[@]}"; do
 
   codesign --verify --deep --strict "$DIST/$product.app" 2>"$out/codesign.log" &&
     signed=true || signed=false
-  dmg_ok=null
-  dmg_bytes=null
   if [[ -n "$dmg_name" ]]; then
     hdiutil verify "$DIST/$dmg_name" >/dev/null 2>&1 && dmg_ok=true || dmg_ok=false
     dmg_bytes="$(stat -f%z "$DIST/$dmg_name")"
@@ -330,18 +293,56 @@ for key in "${KEYS[@]}"; do
   app_kb="$(du -sk "$DIST/$product.app" | cut -f1)"
   bin_bytes="$(stat -f%z "$bin_dir/$key-bench")"
 
-  tmp="$(mktemp)"
-  jq --arg key "$key" --arg product "$product" --arg version "$version" \
+  jq -n --arg product "$product" --arg version "$version" \
     --arg dmg "$dmg_name" --arg ts "$(iso_now)" --arg updater "$updater_artifact" \
     --argjson ms "$elapsed" --argjson app_kb "$app_kb" --argjson dmg_bytes "$dmg_bytes" \
     --argjson bin_bytes "$bin_bytes" --argjson signed "$signed" --argjson dmg_ok "$dmg_ok" \
-    '.[$key] = {product: $product, version: $version, timestamp: $ts,
+    '{product: $product, version: $version, timestamp: $ts,
       packaging_ms: $ms, binary_bytes: $bin_bytes, app_kib: $app_kb,
       dmg: (if $dmg == "" then null else $dmg end), dmg_bytes: $dmg_bytes,
       adhoc_signature_valid: $signed, dmg_checksum_valid: $dmg_ok,
-      updater_artifact: (if $updater == "" then null else $updater end)}' "$SUMMARY" >"$tmp" && mv "$tmp" "$SUMMARY"
+      updater_artifact: (if $updater == "" then null else $updater end)}' >"$WORK/$key.json"
 
   info "$key: $product.app ($app_kb KiB)${dmg_name:+, $dmg_name ($dmg_bytes bytes)} in ${elapsed} ms"
+}
+
+FAILED=()
+TODO=()
+for key in "${KEYS[@]}"; do
+  validate_key "$key"
+  dir="$ROOT/apps/$key-bench"
+  [[ -f "$dir/Cargo.toml" ]] || {
+    warn "skip $key: $dir/Cargo.toml not found"
+    continue
+  }
+  if [[ $SKIP_BUILD -eq 0 ]]; then
+    info "$key: cargo build --release"
+    (cd "$dir" && cargo build --release) || {
+      warn "$key: build failed"
+      FAILED+=("$key")
+      continue
+    }
+  fi
+  TODO+=("$key")
+done
+
+# Fan out: at most $JOBS apps at once. Each app has its own work dir, DMG volume name and
+# result file, so nothing is shared until the summary below.
+PIDS=()
+for key in "${TODO[@]}"; do
+  while [[ "$(jobs -pr | wc -l)" -ge "$JOBS" ]]; do sleep 0.2; done
+  package_app "$key" &
+  PIDS+=("$!")
+done
+for i in "${!TODO[@]}"; do
+  wait "${PIDS[$i]}" || FAILED+=("${TODO[$i]}")
+done
+
+for key in "${TODO[@]}"; do
+  [[ -f "$WORK/$key.json" ]] || continue
+  tmp="$(mktemp)"
+  jq --arg key "$key" --slurpfile e "$WORK/$key.json" '.[$key] = $e[0]' "$SUMMARY" >"$tmp" &&
+    mv "$tmp" "$SUMMARY"
 done
 
 rm -rf "$WORK"

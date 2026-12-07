@@ -51,8 +51,9 @@ The last row is researched, not built: see [research/custom-tray.md](research/cu
 ## Gotchas worth knowing before you start
 
 - **No framework packages your app.** All three need `cargo-packager` (or a hand-written script)
-  for the `.app`, the `.dmg`, signing, and updates. The DMG window layout needed an extra Finder
-  step on top (KI-138).
+  for the `.app`, the `.dmg`, signing, and updates. `cargo-packager` builds the `.app`; the DMG
+  needed our own `diskutil image` step and a headless `.DS_Store` writer, because its Finder
+  automation lost the window layout on macOS 27 (KI-138).
 - **A web view is always `wry` on top.** None of the frameworks has one. The `WKWebView` sits above
   the framework's surface, so nothing the framework draws can overlap it, and focus and shortcuts
   need care.
