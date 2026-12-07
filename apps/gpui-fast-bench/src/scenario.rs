@@ -1425,7 +1425,7 @@ pub async fn run(
             );
             extra.insert("pan_zoom_ms".into(), json!(2000));
             notes.push(
-                "the pointer is put on a point by calling the plot's hover handler (GPUI 0.2.2 has \
+                "the pointer is put on a point by calling the plot's hover handler (GPUI Fast 0.1.21 has \
                  no way to inject a pointer event outside tests), which scans all 100,000 points \
                  for the nearest within 8 px; hover_to_visible_ms ends at the presented frame with \
                  the tooltip; pan (1 s) and zoom (1 s) take one step per frame and the frame \
@@ -1511,7 +1511,7 @@ pub async fn run(
                 "one key every 100 ms written to the PTY of /bin/cat (the line discipline echoes \
                  it); key_to_glyph_ms ends at the presented frame whose paint showed one more \
                  glyph cell than before; the keys go to the terminal's write path, not through \
-                 the key-down handler (GPUI 0.2.2 cannot inject key events outside tests)"
+                 the key-down handler (GPUI Fast 0.1.21 cannot inject key events outside tests)"
                     .into(),
             );
             probe.end(&this, cx)?

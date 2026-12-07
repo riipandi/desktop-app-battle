@@ -29,10 +29,11 @@ pub struct FrameStats {
     pub dropped: usize,
 }
 
-/// Frame intervals of the main window while a measured window is open. GPUI 0.2.2 has no
-/// present callback, so a frame is a draw request of the main window: either every vsync
-/// (`redraw` mode: the view invalidates itself, so every request draws and presents) or every
-/// call of `MainView::render` (`passive` mode, used by `idle`, which must not force redraws).
+/// Frame intervals of the main window while a measured window is open. GPUI Fast 0.1.21 has no
+/// present callback (its `profiler` feature only times the CPU side of a present), so a frame is
+/// a draw request of the main window: either every vsync (`redraw` mode: the view invalidates
+/// itself, so every request draws and presents) or every call of `MainView::render` (`passive`
+/// mode, used by `idle`, which must not force redraws).
 /// A frame is dropped when its interval is longer than 2x the display refresh interval.
 #[derive(Default)]
 pub struct FrameRecorder {

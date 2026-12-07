@@ -256,9 +256,9 @@ pub fn open_window_then<V: Render + 'static>(
     .detach();
 }
 
-/// GPUI 0.2.2 cannot report the display refresh interval, so it is measured: the macOS
-/// display link requests a frame at every vsync even when nothing is dirty, so the median
-/// gap between 31 consecutive idle next-frame callbacks is the refresh interval (ms).
+/// The display refresh interval, measured as in the other GPUI app (gpui-fast has
+/// `Window::refresh_interval`, but the same estimate keeps the two apps comparable): the median
+/// gap between 31 consecutive next-frame callbacks is the refresh interval (ms).
 pub fn measure_refresh(window: &mut Window) -> async_channel::Receiver<f64> {
     const SAMPLES: usize = 31;
     fn step(window: &Window, mut samples: Vec<Instant>, sender: async_channel::Sender<f64>) {
