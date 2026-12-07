@@ -6,7 +6,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 SCRIPTS="$ROOT/scripts"
-ALL_KEYS="rune cpui gpui"
+ALL_KEYS="rune cpui gpui gpui-fast"
 ALL_SCENARIOS="idle scroll multiwindow db-load db-search db-write table-sort table-resize sidebar-toggle http-load http-concurrent http-slow update-check tray-anim"
 PHASE2_SCENARIOS="routes theme-switch textarea-type editor-open editor-type editor-scroll input-latency layout-stress resize images panic-bg csv-load csv-sort md-load md-scroll file-watch chart-stream chart-interact term-flood term-echo term-resize webview"
 SKIP_BUILD=0

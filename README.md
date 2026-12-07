@@ -3,11 +3,12 @@
 The same desktop app, built three times in three Rust UI frameworks, measured the same way, to
 decide which framework to build a real app with.
 
-| Key    | Framework                                                           | Version used       | Rendering          |
-| ------ | ------------------------------------------------------------------- | ------------------ | ------------------ |
-| `rune` | [Rune](https://github.com/anomalyco/rune)                           | git `7b09698`      | GPU (wgpu / Metal) |
-| `cpui` | [CPUI](https://github.com/DEEIX-AI/cpui)                            | git `f4a1586`      | CPU (softbuffer)   |
-| `gpui` | [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) | crates.io `=0.2.2` | GPU (Metal)        |
+| Key         | Framework                                                           | Version used        | Rendering                  |
+| ----------- | ------------------------------------------------------------------- | ------------------- | -------------------------- |
+| `rune`      | [Rune](https://github.com/anomalyco/rune)                           | git `7b09698`       | GPU (wgpu / Metal)         |
+| `cpui`      | [CPUI](https://github.com/DEEIX-AI/cpui)                            | git `f4a1586`       | CPU (softbuffer)           |
+| `gpui`      | [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) | crates.io `=0.2.2`  | GPU (Metal)                |
+| `gpui-fast` | [GPUI Fast](https://github.com/longbridge/gpui-fast)                | crates.io `=0.1.21` | GPU (Metal), retained mode |
 
 ## Why this exists
 

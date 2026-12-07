@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 
 CARGO     := $(shell command -v cargo 2>/dev/null)
-KEYS      := rune cpui gpui
+KEYS      := rune cpui gpui gpui-fast
 APP       ?= all
 APPS      := $(if $(filter all,$(APP)),$(KEYS),$(APP))
 PORT      ?= 8787
@@ -40,7 +40,7 @@ cargo_tool = if command -v cargo-binstall >/dev/null 2>&1; then $(CARGO) binstal
 
 # ─── Build ──────────────────────────────────────────────────────────────────
 
-build: ## Release build of bench apps (APP=all|rune|cpui|gpui)
+build: ## Release build of bench apps (APP=all|rune|cpui|gpui|gpui-fast)
 	$(call for_each_app,build --release)
 	@for k in $(APPS); do \
 	  b="apps/$$k-bench/target/release/$$k-bench"; \

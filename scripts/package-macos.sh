@@ -71,7 +71,7 @@ for arg in "$@"; do
   esac
 done
 if [[ ${#KEYS[@]} -eq 0 ]]; then
-  for k in rune cpui gpui; do
+  for k in rune cpui gpui gpui-fast; do
     [[ -f "$ROOT/apps/$k-bench/Cargo.toml" ]] && KEYS+=("$k")
   done
 fi
@@ -103,6 +103,7 @@ product_name() {
     rune) echo "Battle Rune" ;;
     cpui) echo "Battle CPUI" ;;
     gpui) echo "Battle GPUI" ;;
+    gpui-fast) echo "Battle GPUI Fast" ;;
     *) die "unknown key '$1'" ;;
   esac
 }
@@ -113,6 +114,7 @@ min_macos() {
     rune) echo "13.0" ;; # rune scripts/mac-app.md (dev installer)
     cpui) echo "13.0" ;; # cpui README platform table
     gpui) echo "12.0" ;; # Zed bundle metadata (osx_minimum_system_version)
+    gpui-fast) echo "12.0" ;; # gpui_apple/build.rs:146 (-mmacosx-version-min=12.0); no bundle metadata, same as gpui
   esac
 }
 

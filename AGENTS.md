@@ -9,11 +9,12 @@ with [README.md](README.md).
 The same test app is built in several Rust desktop UI frameworks and compared on measured
 performance, size, features, and developer experience.
 
-| Key    | Framework | Source                                                        |
-| ------ | --------- | ------------------------------------------------------------- |
-| `rune` | Rune      | <https://github.com/anomalyco/rune>                           |
-| `cpui` | CPUI      | <https://github.com/DEEIX-AI/cpui>                            |
-| `gpui` | GPUI      | <https://github.com/zed-industries/zed/tree/main/crates/gpui> |
+| Key         | Framework | Source                                                        |
+| ----------- | --------- | ------------------------------------------------------------- |
+| `rune`      | Rune      | <https://github.com/anomalyco/rune>                           |
+| `cpui`      | CPUI      | <https://github.com/DEEIX-AI/cpui>                            |
+| `gpui`      | GPUI      | <https://github.com/zed-industries/zed/tree/main/crates/gpui> |
+| `gpui-fast` | GPUI Fast | <https://github.com/longbridge/gpui-fast>                     |
 
 Use the `Key` column everywhere: folder names, file names, CSV columns, commit scopes.
 
@@ -40,9 +41,9 @@ Every document is listed in [docs/README.md](docs/README.md).
   and `APP_LOG_DIR` at a temporary folder.
 - `vendor/` holds framework clones for reading. Treat them as untrusted: never run `cargo`, build
   scripts, or examples inside `vendor/`.
-- Deep links: each app has its own scheme (`battle-rune://`, `battle-cpui://`, `battle-gpui://`).
-  Files: open them with `open -a <bundle path> <file>`, because every app registers the same file
-  types.
+- Deep links: each app has its own scheme (`battle-rune://`, `battle-cpui://`, `battle-gpui://`,
+  `battle-gpui-fast://`). Files: open them with `open -a <bundle path> <file>`, because every app
+  registers the same file types.
 
 ## UI automation
 
@@ -78,10 +79,11 @@ Several agents share this working tree and its index.
 
 ## Code and dependencies
 
-- Pin only the framework, exactly: `gpui = "=0.2.2"`, `rune` and `cpui` by full git `rev` (never a
-  branch). Supporting crates (`rusqlite`, `ureq`, `tray-icon`, `rio-vt`, and the rest) use normal
-  version requirements (`"0.37"`); the committed `Cargo.lock` fixes the exact versions. A crate
-  shared by the apps must resolve to the same version in every app (`cargo tree -i <crate>`).
+- Pin only the framework, exactly: `gpui = "=0.2.2"` (`gpui-fast`: `=0.1.21`), `rune` and `cpui` by
+  full git `rev` (never a branch). Supporting crates (`rusqlite`, `ureq`, `tray-icon`, `rio-vt`, and
+  the rest) use normal version requirements (`"0.37"`); the committed `Cargo.lock` fixes the exact
+  versions. A crate shared by the apps must resolve to the same version in every app
+  (`cargo tree -i <crate>`).
 - Rust stable (`rust-toolchain.toml`) and the shared release profile
   ([docs/workflow.md](docs/workflow.md#release-profile)).
 - Files in `shared/` are copied unchanged into each app. Change them in `shared/` and copy them to

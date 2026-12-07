@@ -70,6 +70,7 @@ case "$KEY" in
   rune) PRODUCT="Battle Rune" ;;
   cpui) PRODUCT="Battle CPUI" ;;
   gpui) PRODUCT="Battle GPUI" ;;
+  gpui-fast) PRODUCT="Battle GPUI Fast" ;;
   *) die "unknown key '$KEY'" ;;
 esac
 FROM_VERSION="0.1.0"

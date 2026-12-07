@@ -16,12 +16,14 @@ usage() {
   cat <<USAGE
 Usage: $SCRIPT_NAME <key>
 
-Collect project health data for one framework (rune, cpui, or gpui):
+Collect project health data for one framework (rune, cpui, gpui, or gpui-fast):
 
   rune  anomalyco/rune
   cpui  DEEIX-AI/cpui
   gpui  zed-industries/zed, commits restricted to crates/gpui, issues restricted to the
         label area:gpui, plus the crates.io crate "gpui"
+  gpui-fast  longbridge/gpui-fast, plus the crates.io crate "gpui-fast"; issues are disabled
+        on that repository, so the issue response section is skipped
 
 Metrics (docs/criteria.md section F):
   repository       stars, forks, license, created_at, pushed_at, archived
@@ -72,7 +74,7 @@ if [[ ${#POS[@]} -ne 1 ]]; then
 fi
 KEY="${POS[0]}"
 
-REPO="" REPO_PATH="" CRATE="" ISSUE_LABEL=""
+REPO="" REPO_PATH="" CRATE="" ISSUE_LABEL="" ISSUES_DISABLED=""
 case "$KEY" in
   rune) REPO="anomalyco/rune" ;;
   cpui) REPO="DEEIX-AI/cpui" ;;
@@ -82,7 +84,12 @@ case "$KEY" in
     CRATE="gpui"
     ISSUE_LABEL="area:gpui"
     ;;
-  *) die "unknown key '$KEY' (expected one of: rune, cpui, gpui)" ;;
+  gpui-fast)
+    REPO="longbridge/gpui-fast"
+    CRATE="gpui-fast"
+    ISSUES_DISABLED=1 # has_issues is false: CONTRIBUTING.md "Issues are not open for now"
+    ;;
+  *) die "unknown key '$KEY' (expected one of: rune, cpui, gpui, gpui-fast)" ;;
 esac
 OWNER="${REPO%%/*}"
 NAME="${REPO##*/}"
@@ -278,6 +285,11 @@ collect_crates_io() {
 # ---- issue response ----------------------------------------------------------
 collect_issues() {
   local q page total=0 label_q="" i n comments
+  if [[ -n "$ISSUES_DISABLED" ]]; then
+    jq -cn '{skipped: true, issues_in_window: null, median_hours_to_first_response: null,
+      answered_pct: null, note: "issues are disabled on this repository, so there is no response time to measure"}'
+    return 0
+  fi
   [[ -z "$ISSUE_LABEL" ]] || label_q=" label:\"$ISSUE_LABEL\""
   q="repo:$REPO is:issue created:${SINCE_90D%%T*}..${NEWEST_ISSUE%%T*}$label_q"
   : >"$WORK/issues.jsonl"

@@ -56,7 +56,7 @@ require_uint() {
 }
 
 validate_key() {
-  [[ "$1" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "invalid key '$1' (expected one of: rune, cpui, gpui)"
+  [[ "$1" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "invalid key '$1' (expected one of: rune, cpui, gpui, gpui-fast)"
 }
 
 app_dir() {
