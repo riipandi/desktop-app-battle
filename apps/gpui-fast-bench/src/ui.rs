@@ -142,6 +142,9 @@ pub struct Shared {
     pub child_numbers: Vec<(WindowId, usize)>,
     /// Where the last child window was placed; the next one cascades from it.
     pub child_origin: Option<Point<Pixels>>,
+    /// Numbers of children being opened: a window opens a turn of the main loop after the
+    /// request (`open_window_then`), so a second request in the same turn must not reuse them.
+    pub pending_children: Vec<usize>,
     pub tray_clicks: u32,
 }
 
@@ -510,9 +513,16 @@ impl MainView {
         let (number, count, last_origin) = {
             let shared = self.shared.read(cx);
             let number = (1..=MAX_CHILDREN)
-                .find(|number| shared.child_numbers.iter().all(|(_, used)| used != number))
+                .find(|number| {
+                    !shared.pending_children.contains(number)
+                        && shared.child_numbers.iter().all(|(_, used)| used != number)
+                })
                 .unwrap_or(MAX_CHILDREN);
-            (number, shared.children.len(), shared.child_origin)
+            (
+                number,
+                shared.children.len() + shared.pending_children.len(),
+                shared.child_origin,
+            )
         };
         if count >= MAX_CHILDREN {
             return None;
@@ -531,6 +541,10 @@ impl MainView {
             }
         }
         let index = number - 1;
+        self.shared.update(cx, |shared, _| {
+            shared.pending_children.push(number);
+            shared.child_origin = Some(bounds.origin);
+        });
         // The window opens a turn of the main loop later (see `open_window_then`), so the
         // presented-frame channel is made first and handed to the build closure.
         let (presented_tx, first_frame) = async_channel::bounded(1);
@@ -558,9 +572,9 @@ impl MainView {
             move |handle, cx| match handle {
                 Ok(handle) => {
                     handle_shared.update(cx, |shared, cx| {
+                        shared.pending_children.retain(|pending| *pending != number);
                         shared.children.push(handle.window_id());
                         shared.child_numbers.push((handle.window_id(), number));
-                        shared.child_origin = Some(bounds.origin);
                         cx.notify();
                     });
                     // The child shows how long it took to get its first frame on screen.
@@ -578,6 +592,9 @@ impl MainView {
                     .detach();
                 }
                 Err(error) => {
+                    handle_shared.update(cx, |shared, _| {
+                        shared.pending_children.retain(|pending| *pending != number);
+                    });
                     this.update(cx, |view, cx| {
                         view.status = format!("open child failed: {error:#}").into();
                         cx.notify();
@@ -2346,7 +2363,7 @@ fn register_main(
             shared
                 .child_numbers
                 .retain(|(child, _)| open.contains(child));
-            if shared.children.is_empty() {
+            if shared.children.is_empty() && shared.pending_children.is_empty() {
                 shared.child_origin = None;
             }
             if shared.fonts_window.is_some_and(|id| !open.contains(&id)) {

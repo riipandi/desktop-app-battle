@@ -170,6 +170,37 @@ fn ui_click_open_child_opens_a_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn ui_children_requested_in_one_turn_get_distinct_numbers_and_stop_at_five(
+    cx: &mut TestAppContext,
+) {
+    let (main, visual) = open_main(cx, None);
+    // `--state=children` and the Open Window button do this: several requests before the
+    // first window exists.
+    for _ in 0..7 {
+        main.update(visual, |view, _, cx| {
+            view.open_child(cx);
+        })
+        .expect("update");
+    }
+    visual.run_until_parked();
+    let shared = main
+        .read_with(visual, |view, _| view.shared.clone())
+        .expect("read");
+    let (numbers, pending) = visual.read_entity(&shared, |shared, _| {
+        (
+            shared.child_numbers.clone(),
+            shared.pending_children.clone(),
+        )
+    });
+    assert_eq!(
+        numbers.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5]
+    );
+    assert!(pending.is_empty(), "every request ended in a window");
+    assert_eq!(visual.windows().len(), 6);
+}
+
+#[gpui::test]
 fn ui_children_get_free_numbers_and_cascade_and_share_state(cx: &mut TestAppContext) {
     let (main, visual) = open_main(cx, None);
     for _ in 0..3 {
