@@ -5,7 +5,7 @@ Terms as this project uses them. The authoritative definitions of scenario field
 
 | Term                     | Meaning here                                                                                                  |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| Key                      | The short framework id used everywhere: `rune`, `cpui`, `gpui`                                                |
+| Key                      | The short framework id used everywhere: `rune`, `cpui`, `gpui`, `gpui-fast`                                   |
 | Bench app                | `apps/<key>-bench`, the test app built in one framework                                                       |
 | Pin                      | The exact framework version used: a crates.io version with `=` or a full git commit                           |
 | Test app spec            | `docs/test-app.md`: phase 1 (items 1 to 10), phase 2 (items 1 to 21), packaging, screenshots                  |
@@ -34,4 +34,7 @@ Terms as this project uses them. The authoritative definitions of scenario field
 | Full benchmark           | 3 warm-up and 20 measured runs per scenario on AC power, plus the `sudo` steps; the basis of `docs/REPORT.md` |
 | Parity                   | The apps implementing the same spec the same way; `make parity` checks it                                     |
 | Friction log, DX notes   | The running log of problems hit while building, in each research note; DX scores come from it                 |
+| GPUI Fast                | `gpui-fast`, Longbridge's fork of Zed's GPUI, compared as a variant next to GPUI 0.2.2                        |
+| Retained Mode            | GPUI Fast reuses views, layout, and text that did not change; state read outside entities needs `cx.notify()` |
+| Scroll layers            | GPUI Fast reuses cached GPU tiles and list rows while scrolling                                               |
 | Vendor                   | `vendor/<key>`, a read-only clone of the framework for reading its source                                     |

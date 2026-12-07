@@ -6,8 +6,8 @@ argument-hint: "<key> <repository URL or crate[@version]>  e.g. iced https://git
 
 # Add a framework
 
-A new framework joins only on the same terms as the existing three: the same test app, the same
-inputs, the same scripts, the same look, gaps recorded instead of faked. The hint is
+A new framework joins only on the same terms as the frameworks already in it: the same test app, the
+same inputs, the same scripts, the same look, gaps recorded instead of faked. The hint is
 `$ARGUMENTS`: the key and the source. Ask for whichever is missing, and ask whether it is a new
 framework or a variant of an existing one.
 
@@ -45,6 +45,8 @@ Each phase ends with commits; do not start the next until its gate holds.
 - A variant of an existing framework (newer commit, other backend) gets its own key and folder.
   It never changes the existing app's pin in place, so earlier results stay reproducible.
 - Pin exactly: `"=x.y.z"` from crates.io, or a full 40-character git `rev`. Never a branch.
+  Check every crate the framework splits into (GPUI Fast needs `gpui-fast` and
+  `gpui-fast-platform` at the same version).
 - Gate: the user agreed on the key and pin.
 
 ### 2. Research (`researcher` agent, read-only)
@@ -59,8 +61,8 @@ Each phase ends with commits; do not start the next until its gate holds.
 
 ### 3. Wire it in
 
-Every place that lists the frameworks (`grep -rn "rune cpui gpui\|gpui)" scripts Makefile` finds
-them; the list grows):
+Every place that lists the frameworks (`grep -rn "rune.*cpui.*gpui" scripts Makefile` finds them,
+in spaced, comma, and quoted lists; also check `case` arms such as `gpui)`):
 
 | File                                           | Change                                                         |
 | ---------------------------------------------- | -------------------------------------------------------------- |
@@ -70,7 +72,9 @@ them; the list grows):
 | `scripts/update-e2e.sh`                        | product name                                                   |
 | `scripts/project-health.sh`                    | repository, crate, and issue labels                            |
 | `scripts/lib.sh`                               | the key list in `validate_key`'s message                       |
-| `scripts/parity-check.py`                      | nothing (it reads `--keys`); check that it runs with the key   |
+| `scripts/check-schema.sh`                      | the `key` enum of the schema                                   |
+| `scripts/parity-check.py`                      | the default key list and its usage line                        |
+| `scripts/summarize-results.py`                 | the default `--keys` and its usage line                        |
 | `README.md`, `AGENTS.md`                       | the framework table (key, framework, pin, rendering)           |
 | `docs/LEDGER.md`                               | a column for the key, every cell `todo`                        |
 | `docs/VERIFY.md`, `docs/screenshots/README.md` | a column for the key                                           |
@@ -81,12 +85,24 @@ Gate: `make help` lists nothing broken, `bash -n scripts/*.sh` and `shellcheck` 
 ### 4. Build the app (`executor` agent)
 
 - `apps/<key>-bench`: standalone crate, release profile from `docs/workflow.md`,
-  `license = "MIT OR Apache-2.0"`, committed `Cargo.lock`, bundle id `dev.battle.<key>`, display
-  name `Battle <Name>`.
+  `license = "MIT OR Apache-2.0"`, committed `Cargo.lock`, binary `<key>-bench` (the scripts run
+  `apps/<key>-bench/target/release/<key>-bench`), bundle id `dev.battle.<key>`, display name
+  `Battle <Name>`, URL scheme `battle-<key>://`, log file `<key>-bench.log`.
+- A variant of an existing framework is a port: copy the existing app and change only what the
+  new API forces, plus the identity above. Same modules, same tests, same behavior. Take a new
+  built-in only when it is a direct swap for our own code (GPUI Fast's menu checkmarks replaced
+  nothing else). Never edit the original app.
+- Check the platform features the framework needs before judging it. GPUI Fast draws no text on
+  macOS unless `gpui_platform` has `features = ["font-kit"]`, and its README does not say so.
+- A published framework crate that does not build: keep the agreed pin, copy only the broken
+  crate to `apps/<key>-bench/patches/<crate>`, wire it with `[patch.crates-io]`, make the smallest
+  fix, and record a KI (GPUI Fast 0.1.21, KI-150). Offer the user the previous release as the
+  alternative; do not switch pins without asking.
 - Shared crates at the versions the other apps resolve (`make parity` shows them). A crate the
   framework replaces with its own feature (as Rune replaces `tray-icon`) is left out, and the
   research note says so.
-- `shared/*.rs` copied unchanged; `make check-shared` passes.
+- `shared/*.rs` copied unchanged; `make check-shared` passes. Exclude these copies from any global
+  search and replace (a rename once rewrote `app_log.rs`; `make check-shared` caught it).
 - Follow [references/app-skeleton.md](references/app-skeleton.md) for the startup order and the
   module split.
 - Build in this order, ticking the parity checklist (copied into the research note) and updating
@@ -95,7 +111,10 @@ Gate: `make help` lists nothing broken, `bash -n scripts/*.sh` and `shellcheck` 
      day one.
   2. Phase 1, items 1 to 10, including the tests of item 9.
   3. Phase 2, items 1 to 21.
-  4. Every scenario printing a line that passes `scripts/check-schema.sh`.
+  4. Every scenario printing a line that passes `scripts/check-schema.sh`. Smoke them with one run
+     each into a scratch folder, never a dated one:
+     `RESULTS_DIR=results/tmp/<key>-smoke scripts/bench-scenario.sh --runs=1 --warmup=0 <key> <name>`.
+- Update the key's ledger cells in the same commit as each feature, not in one commit at the end.
 - Keep the DX friction log from the first hour; `docs/dx-scores.md` is scored from it.
 - A feature the framework lacks: the app keeps working without it, the gap goes to
   `KNOWN_ISSUES.md` (next free KI) and the ledger as `gap KI-…`. Never fake it.
@@ -135,5 +154,5 @@ setups are not compared.
 ## Reporting back
 
 After each phase: what was done, the commits, the gate result, open gaps with KI numbers, and the
-next phase. At the end: the ledger column for the key and a three-line comparison with the other
+next phase. At the end: the ledger column for the key and a short comparison with the other
 frameworks, marked preliminary until the report is written.

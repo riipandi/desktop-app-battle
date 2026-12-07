@@ -1,7 +1,7 @@
 ---
 name: capture
 description: Take screenshots or screencasts of the bench apps for the docs and the report - detect which capture tools this machine has, recommend one, respect the user's preferred tool, then capture every app state the same way in light and dark. Works on macOS, Linux, and Windows. Use when asked for screenshots, a screen recording, a demo clip, or to refresh docs/screenshots.
-argument-hint: "[screenshot | screencast] [state|all] [rune|cpui|gpui|all] [light|dark|both]"
+argument-hint: "[screenshot | screencast] [state|all] [rune|cpui|gpui|gpui-fast|all] [light|dark|both]"
 ---
 
 # Screenshots and screencasts

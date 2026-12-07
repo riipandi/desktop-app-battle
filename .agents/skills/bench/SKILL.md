@@ -1,7 +1,7 @@
 ---
 name: bench
 description: Run the tests and benchmarks of the Desktop App Battle bench apps and record the results - unit tests, one scenario, a quick benchmark, the full benchmark per framework, packaging, the update flow, and the soak test - including the steps the user must run with sudo. Use when asked to test, benchmark, measure, re-run a scenario, check that an app still works, or prepare numbers for a report.
-argument-hint: "[tests | scenario <name> | quick | full | package | update | soak] [rune|cpui|gpui|all]"
+argument-hint: "[tests | scenario <name> | quick | full | package | update | soak] [rune|cpui|gpui|gpui-fast|all]"
 ---
 
 # Test and benchmark
@@ -20,8 +20,8 @@ in [references/scenarios.md](references/scenarios.md) before running it.
 | ---------- | ------------------------------------------------- | ------------ | ------------- | ------------------------- |
 | `tests`    | Unit and UI tests, lint, shared copies, parity    | 2–5 min      | no            | no                        |
 | `scenario` | One scenario, 3 warm-up + 20 runs                 | 1–25 min     | yes           | only as part of a run     |
-| `quick`    | Startup + 8 scenarios, 1 warm-up + 3 runs         | about 4 min  | yes           | yes, own folder           |
-| `full`     | Every metric in `docs/criteria.md` A and B        | 1–2 h        | yes           | yes                       |
+| `quick`    | Startup + 8 scenarios, 1 warm-up + 3 runs         | 4–8 min      | yes           | yes, own folder           |
+| `full`     | Every metric in `docs/criteria.md` A and B        | 2 h or more  | yes           | yes                       |
 | `package`  | `.app`, `.dmg`, sizes, packaging time             | about 40 s   | no            | no (numbers in `dist/`)   |
 | `update`   | 0.1.0 → signed 0.2.0, install, relaunch, tamper   | about 1 min  | no            | no                        |
 | `soak`     | 1,000 window open/close, then 1 h idle            | about 1 h    | yes           | yes                       |
@@ -43,6 +43,13 @@ make build APP=<key>                      # release binary matches HEAD
 Then `make machine-info` (writes `results/<date>/machine.txt`). Close other heavy apps, keep the
 display awake, and keep each app's window uncovered for the whole run (KI-074). Measure one
 framework at a time; never in parallel with a build, another measurement, or UI automation.
+
+Tell the user before a run that the screen must stay free: a person working over Rune's window
+makes its scenarios time out (KI-074). If they need the machine, run Rune last.
+
+While a run goes, watch for the end and for failures, not for every scenario line (a monitor on
+per-scenario output floods the chat). Check now and then that no single launch has run far past
+its scenario's time (`ps -o etime -p <pid>`): one hung launch stalls the whole run.
 
 ## tests
 
@@ -83,7 +90,7 @@ Spots regressions; never used to rank. Uses its own folder so it never mixes wit
 ```sh
 export RESULTS_DIR="$PWD/results/$(date +%F)-quick"
 mkdir -p "$RESULTS_DIR" && scripts/machine-info.sh "$RESULTS_DIR/machine.txt"
-for k in rune cpui gpui; do
+for k in cpui gpui gpui-fast rune; do   # every key in KEYS (Makefile); Rune last, see pitfalls
   STARTUP_RUNS=10 STARTUP_WARMUP=2 scripts/bench-startup.sh "$k"
   for s in idle scroll multiwindow db-load db-search table-sort http-load routes; do
     scripts/bench-scenario.sh --runs=3 --warmup=1 "$k" "$s"
@@ -97,16 +104,24 @@ Commit the raw files one framework per commit, then write the report with the `r
 
 ## full
 
-Per framework, one after the other, same machine and session for all three:
+Per framework, one after the other, same machine and session for every key:
 
 ```sh
 make bench APP=<key>      # audit, health, clean build, tests, iterate, size, startup, phase 1 scenarios
 scripts/bench-all.sh --skip-build --scenarios=<phase 2 list, comma-separated> <key>
 ```
 
-The phase 2 list is in `references/scenarios.md`. `bench-build` runs `cargo clean` first, so the
-first command takes the longest. `scripts/bench-all.sh --help` lists the environment variables
-(`STARTUP_RUNS`, `SCENARIO_RUNS`, `SCENARIO_TIMEOUT`, `RESULTS_DIR`).
+The phase 2 list is in `references/scenarios.md`. `bench-all.sh --scenarios=` accepts phase 1 and
+phase 2 names (since `f1c6d65`; before that it rejected phase 2), so both lists can go in one call.
+`bench-build` runs `cargo clean` first, so the first command takes the longest.
+`scripts/bench-all.sh --help` lists the environment variables (`STARTUP_RUNS`, `SCENARIO_RUNS`,
+`SCENARIO_TIMEOUT`, `RESULTS_DIR`).
+
+Plan the time before starting. Each scenario launches the app 23 times (3 warm-up and 20
+measured), and the 36 scenarios plus build, tests, and startup take two hours or more per app.
+`tray-anim` and `chart-stream` alone run 60 s per launch. When the user has less time, say so
+and offer a time-boxed run instead: the `quick` mode, or fewer scenarios with `--runs=5`, in its
+own `<date>-quick` folder.
 
 Then the `sudo` steps, which the user runs. Print the exact commands from
 `references/pitfalls.md` "sudo steps", wait for the user to say they ran them, and record which

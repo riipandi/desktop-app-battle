@@ -20,15 +20,17 @@ Every difference between the apps is one of four kinds. Decide the kind before p
 
 ## Examples from this project
 
-| Finding                                                                         | Kind                    | Why                                                                             |
-| ------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------- |
-| Rune has no `tray-icon` in `Cargo.lock`                                         | False positive          | Rune ships its own tray; the crate table shows `-`                              |
-| CPUI uses `--editor-dir`, `--images-dir`, `--files-dir` instead of `--fixtures` | Spec gap (accepted)     | Both forms are documented in the checklist                                      |
-| Rune opens 5 child windows one after another, not in one batch                  | Framework limit         | KI-139                                                                          |
-| GPUI has no accessibility labels                                                | Framework limit         | 0.2.2 has no accessibility tree (KI-053)                                        |
-| CPUI toolbar wrapped to two rows while the others had one                       | Drift (fixed)           | KI-052, fixed by changing the layout, not the framework                         |
-| A label missing because the app wrote `...` instead of `…`                      | Drift                   | `docs/design.md` gives the exact label                                          |
-| "You’re up to date." not found in any app                                       | False positive or drift | Check the source: a straight apostrophe is drift, a runtime-built string is not |
+| Finding                                                                         | Kind                      | Why                                                                             |
+| ------------------------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------- |
+| Rune has no `tray-icon` in `Cargo.lock`                                         | False positive            | Rune ships its own tray; the crate table shows `-`                              |
+| CPUI uses `--editor-dir`, `--images-dir`, `--files-dir` instead of `--fixtures` | Spec gap (accepted)       | Both forms are documented in the checklist                                      |
+| Rune opens 5 child windows one after another, not in one batch                  | Framework limit           | KI-139                                                                          |
+| GPUI has no accessibility labels                                                | Framework limit           | 0.2.2 has no accessibility tree (KI-053)                                        |
+| GPUI Fast labels cover the main window only                                     | Framework limit (for now) | KI-151; the tree exists, unlike GPUI 0.2.2, so KI-053 and KI-013 do not apply   |
+| GPUI Fast builds from a patched `gpui-fast-apple`                               | Recorded deviation        | KI-150: the published 0.1.21 crate does not build with `font-kit`               |
+| CPUI toolbar wrapped to two rows while the others had one                       | Drift (fixed)             | KI-052, fixed by changing the layout, not the framework                         |
+| A label missing because the app wrote `...` instead of `…`                      | Drift                     | `docs/design.md` gives the exact label                                          |
+| "You’re up to date." not found in any app                                       | False positive or drift   | Check the source: a straight apostrophe is drift, a runtime-built string is not |
 
 ## Severity
 

@@ -1,12 +1,12 @@
 # Parity checklist
 
-Everything a new bench app must match so it is identical to the existing three. Each line points
-to the authoritative spec; when this list and a spec disagree, the spec wins and this list gets
-fixed. Copy this file into the new app's research note ("Parity checklist") and tick items as
-they land; the ledger cell for the item changes in the same commit.
+Everything a new bench app must match so it is identical to the apps already in the comparison. Each
+line points to the authoritative spec; when this list and a spec disagree, the spec wins and this
+list gets fixed. Copy this file into the new app's research note ("Parity checklist") and tick items
+as they land; the ledger cell for the item changes in the same commit.
 
-The three existing apps are working references for every line: `apps/gpui-bench`,
-`apps/cpui-bench`, `apps/rune-bench`. When behavior is unclear, run one of them
+Every existing app is a working reference for every line: `apps/gpui-bench`, `apps/cpui-bench`,
+`apps/rune-bench`, `apps/gpui-fast-bench`. When behavior is unclear, run one of them
 (`make run APP=gpui`) and match what it does, then check the spec.
 
 ## Sources of truth

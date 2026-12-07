@@ -11,7 +11,8 @@ scope paragraph.
 <One paragraph: what this covers, what changed since the previous report (link it), and that it
 has no performance ranking.>
 
-Frameworks: Rune (git `<rev>`), CPUI (git `<rev>`), GPUI (crates.io `<version>`).
+Frameworks: Rune (git `<rev>`), CPUI (git `<rev>`), GPUI (crates.io `<version>`), GPUI Fast
+(crates.io `<version>`).
 
 ## Summary
 

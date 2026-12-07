@@ -67,5 +67,5 @@ note), otherwise a thread plus a channel plus a wake call. Never block the UI th
 
 ## Files outside the app that need the new key
 
-See the wiring table in the skill (step 3). Run `grep -rn "rune cpui gpui\|gpui)" scripts Makefile`
+See the wiring table in the skill (step 3). Run `grep -rn "rune.*cpui.*gpui" scripts Makefile`
 to find them, because the list grows.

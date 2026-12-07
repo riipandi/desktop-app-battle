@@ -40,7 +40,7 @@ xychart-beta
 
 - The title names the metric, the unit, and the better direction.
 - The y-axis starts at 0 and ends just above the largest value.
-- Frameworks always in the order Rune, CPUI, GPUI (then any added key).
+- Frameworks always in the order Rune, CPUI, GPUI, GPUI Fast (then any key added later).
 - `make check-diagrams` must pass.
 
 ## Wording

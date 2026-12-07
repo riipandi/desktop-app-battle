@@ -1,9 +1,8 @@
 # Research note template
 
-The skeleton of `docs/research/<key>.md`. The three existing notes follow it loosely; a new note
-follows it exactly, so findings can be compared section by section. Every claim cites
-`vendor/<key>/path:line`, a documentation URL, or an example; anything else is marked
-"unverified".
+The skeleton of `docs/research/<key>.md`. The notes for Rune, CPUI, and GPUI follow it loosely; a
+new note follows it exactly, so findings can be compared section by section. Every claim cites
+`vendor/<key>/path:line`, a documentation URL, or an example; anything else is marked "unverified".
 
 ```markdown
 # <Framework> (`<key>`)

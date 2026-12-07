@@ -1,7 +1,7 @@
 ---
 name: parity-check
 description: Check that the bench apps are still identical in behavior, look, and contract - shared crate versions, shared source copies, CLI flags, stdout markers, scenarios, labels, menus, screenshots, closing rules, ledger - and classify every difference as a drift to fix or a recorded framework limit. Use after a feature lands in one app, before a benchmark run, before a report, or when asked whether the apps match.
-argument-hint: "[static | full] [rune,cpui,gpui]"
+argument-hint: "[static | full] [rune,cpui,gpui,gpui-fast]"
 ---
 
 # Parity check
@@ -18,7 +18,7 @@ What "the same" means is defined by `docs/test-app.md`, `docs/design.md`, and
 ## 1. Static check (always)
 
 ```sh
-make parity                     # or: python3 -I scripts/parity-check.py --keys=rune,cpui,gpui
+make parity                     # or: python3 -I scripts/parity-check.py --keys=rune,cpui,gpui,gpui-fast
 make check-shared
 ```
 
@@ -48,10 +48,10 @@ results folder.
 | Check           | How                                                                                            | Pass when                                                               |
 | --------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | Scenarios run   | `scripts/bench-scenario.sh --runs=1 --warmup=0 <key> <name>` for every scenario                | exit 0 and `schema_ok: true` for every app                              |
-| Scenario fields | compare the field names of the three JSON lines per scenario (`jq -r '.app \| keys[]'`)        | same names; a `null` has a `notes` reason                               |
+| Scenario fields | compare the field names of every app's JSON line per scenario (`jq -r '.app \| keys[]'`)       | same names; a `null` has a `notes` reason                               |
 | States open     | `--state=<name>` for every state                                                               | `STATE_READY` within 30 s in every app                                  |
 | Menus           | list each menu's items by path with System Events (`name of every menu item of menu "<menu>"`) | identical item names, order, and shortcuts to `docs/test-app.md` item 3 |
-| Tray menu       | the tray item labels (CPUI, GPUI by System Events; Rune by hand)                               | the `docs/design.md` "Tray menu" list                                   |
+| Tray menu       | the tray item labels (CPUI, GPUI, GPUI Fast by System Events; Rune by hand)                    | the `docs/design.md` "Tray menu" list                                   |
 | Closing rules   | the three rows of `docs/test-app.md` item 3 "Closing and quitting"                             | same outcome in every app                                               |
 | Look            | screenshots side by side (`capture` skill)                                                     | differences are framework limits with a KI entry                        |
 

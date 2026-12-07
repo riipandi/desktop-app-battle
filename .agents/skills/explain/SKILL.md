@@ -19,21 +19,21 @@ person asks for any of that, finish the explanation and point to the skill that 
 The hint is `$ARGUMENTS`. Map it to one topic; when it fits two, answer the first and offer the
 second in one line.
 
-| Hint or question                                     | Topic        | Answer shape (references/answer-shapes.md) |
-| ---------------------------------------------------- | ------------ | ------------------------------------------ |
-| empty, `overview`, "what is this"                    | overview     | Overview                                   |
-| `why`, "why does this exist", "why not a simple app" | why          | Why                                        |
-| `frameworks`, a key (`rune`, `cpui`, `gpui`)         | framework    | Framework profile                          |
-| `fairness`, `method`, `methodology`                  | fairness     | Method                                     |
-| `criteria`, `metrics`, a metric name                 | criteria     | Metric                                     |
-| `test-app`, `app`, `spec`, a feature name            | test-app     | Feature                                    |
-| `benchmark`, `bench`, `run`, `how`, `install`        | how-to       | How-to                                     |
-| `status`, `progress`, `next`, `plan`                 | status       | Status                                     |
-| `findings`, `results`, `numbers`, "which is faster"  | findings     | Findings                                   |
-| a `KI-` number, `issues`, "what broke"               | issue        | Issue                                      |
-| a term ("p95", "first frame", "tray-only")           | term         | Term (references/glossary.md)              |
-| `docs`, "where is X documented"                      | docs         | Document map                               |
-| `add`, "new framework"                               | add          | Point to the `add-framework` skill         |
+| Hint or question                                          | Topic     | Answer shape (references/answer-shapes.md) |
+| --------------------------------------------------------- | --------- | ------------------------------------------ |
+| empty, `overview`, "what is this"                         | overview  | Overview                                   |
+| `why`, "why does this exist", "why not a simple app"      | why       | Why                                        |
+| `frameworks`, a key (`rune`, `cpui`, `gpui`, `gpui-fast`) | framework | Framework profile                          |
+| `fairness`, `method`, `methodology`                       | fairness  | Method                                     |
+| `criteria`, `metrics`, a metric name                      | criteria  | Metric                                     |
+| `test-app`, `app`, `spec`, a feature name                 | test-app  | Feature                                    |
+| `benchmark`, `bench`, `run`, `how`, `install`             | how-to    | How-to                                     |
+| `status`, `progress`, `next`, `plan`                      | status    | Status                                     |
+| `findings`, `results`, `numbers`, "which is faster"       | findings  | Findings                                   |
+| a `KI-` number, `issues`, "what broke"                    | issue     | Issue                                      |
+| a term ("p95", "first frame", "tray-only")                | term      | Term (references/glossary.md)              |
+| `docs`, "where is X documented"                           | docs      | Document map                               |
+| `add`, "new framework"                                    | add       | Point to the `add-framework` skill         |
 
 ## 2. Read only what the topic needs
 
