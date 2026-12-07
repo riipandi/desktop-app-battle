@@ -7,7 +7,7 @@ flavor = "gfm"
 line-length = 100
 # MD060: aligned table columns (opt-in rule).
 extend-enable = ["MD060"]
-exclude = [".git", "vendor", "target", "results", "dist"]
+exclude = [".git", "vendor", "target", "results", "dist", "patches"]
 respect-gitignore = true
 
 # Long lines: wrap prose at 100 on `rumdl fmt`; leave tables, code, and
