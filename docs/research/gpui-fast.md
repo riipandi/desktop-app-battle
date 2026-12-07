@@ -1254,6 +1254,11 @@ hot-reload trial.
   every crate with `=` made the bump a one-line change per crate; the siblings moved through the
   caret requirements.
 
+- **Window menu listing, 2026-12-07 (parity check).** `addWindowsItem` for every visible
+  window put an extra item "Item-0" into the Window menu: the tray icon's `NSStatusBarWindow`
+  is a visible `NSApp.windows` entry with that title. Found by printing the title and class of
+  each window; guard added with `canBecomeMainWindow`. 25 minutes, most of it two release builds.
+
 - **What had to be written by hand** (nothing in the framework): the continuation helper for
   windows and the test helper `open_window_in`, about 90 lines of new code (until 0.1.22, also a
   hasher-generic `forget_cascades` patch).

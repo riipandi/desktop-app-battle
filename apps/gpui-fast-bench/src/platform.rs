@@ -44,7 +44,9 @@ mod mac {
             let title: *mut AnyObject = msg_send![window, title];
             let length: usize = msg_send![title, length];
             let excluded: bool = msg_send![window, isExcludedFromWindowsMenu];
-            if length == 0 || excluded {
+            // The tray icon's NSStatusBarWindow is titled "Item-0" and cannot become main.
+            let can_be_main: bool = msg_send![window, canBecomeMainWindow];
+            if length == 0 || excluded || !can_be_main {
                 return;
             }
             let _: () = msg_send![
