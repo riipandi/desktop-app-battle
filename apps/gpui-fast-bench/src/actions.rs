@@ -421,6 +421,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
 pub fn apply_menus(cx: &mut App) {
     let menus = menus(cx.global::<UiState>());
     cx.set_menus(menus);
+    crate::platform::refresh_windows_menu();
 }
 
 /// Records a user-visible action in File > Recent and refreshes the menus.

@@ -7,8 +7,8 @@ use gpui::Window;
 #[cfg(target_os = "macos")]
 mod mac {
     use gpui::Window;
-    use objc2::msg_send;
     use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{class, msg_send};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     /// The content `NSView` of a GPUI window, from the raw AppKit handle.
@@ -34,6 +34,47 @@ mod mac {
         // SAFETY: `windowNumber` is a plain getter on a live NSWindow.
         let number: isize = unsafe { msg_send![ns_window, windowNumber] };
         Some(number as i64)
+    }
+
+    /// Adds one window to the Window menu, under the title it has now.
+    #[cfg_attr(test, allow(dead_code))]
+    fn list_window(app: *mut AnyObject, window: *mut AnyObject) {
+        // SAFETY: both pointers are live AppKit objects; `title` is a plain getter.
+        unsafe {
+            let title: *mut AnyObject = msg_send![window, title];
+            let length: usize = msg_send![title, length];
+            let excluded: bool = msg_send![window, isExcludedFromWindowsMenu];
+            if length == 0 || excluded {
+                return;
+            }
+            let _: () = msg_send![
+                app,
+                addWindowsItem: window,
+                title: title,
+                filename: objc2::runtime::Bool::NO
+            ];
+        }
+    }
+
+    /// Lists every open window in the Window menu. AppKit does not do it for GPUI Fast windows
+    /// (the title is set before the window is shown), and `set_menus` swaps in a new menu that
+    /// starts without the list.
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn refresh_windows_menu() {
+        // SAFETY: plain getters on live AppKit objects; the array holds NSWindows.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let windows: *mut AnyObject = msg_send![app, windows];
+            let count: usize = msg_send![windows, count];
+            for index in 0..count {
+                let window: *mut AnyObject = msg_send![windows, objectAtIndex: index];
+                let visible: bool = msg_send![window, isVisible];
+                let minimized: bool = msg_send![window, isMiniaturized];
+                if visible || minimized {
+                    list_window(app, window);
+                }
+            }
+        }
     }
 
     /// `NSScreen.maximumFramesPerSecond` of the screen the window is on.
@@ -540,10 +581,24 @@ pub fn display_refresh_hz(window: &Window) -> Option<f64> {
     }
 }
 
+/// Fills the Window menu with the open windows (macOS). Call after `set_menus`.
+pub fn refresh_windows_menu() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    mac::refresh_windows_menu();
+}
+
 /// Prints `WINDOW_ID=<id> NAME=<name>` so scripts can capture the window.
 pub fn announce_window(window: &Window, cx: &mut gpui::App, name: &str) {
     // Tray-only mode: an open window needs the menu bar, so the app turns Regular.
     crate::actions::sync_activation_policy(cx, 1, &format!("window opened: {name}"));
+    // The window is not visible yet: fill the Window menu once it is.
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(200))
+            .await;
+        cx.update(|_| refresh_windows_menu());
+    })
+    .detach();
     if let Some(id) = window_number(window) {
         println!("WINDOW_ID={id} NAME={name}");
         log::info!("window opened: {name} (id {id})");
