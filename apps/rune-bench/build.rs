@@ -17,6 +17,8 @@ fn run(cmd: &str, args: &[&str]) -> String {
 fn main() {
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=build.rs");
+    // A commit appends to the HEAD reflog.
+    println!("cargo:rerun-if-changed=../../.git/logs/HEAD");
     let rev = std::fs::read_to_string("Cargo.toml")
         .ok()
         .and_then(|toml| {
