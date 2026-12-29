@@ -2,13 +2,15 @@
 
 Files here are written once and copied **unchanged** into each app, so the three apps run the same
 code and the comparison stays fair. They are plain Rust with no framework types and no crates beyond
-`std`, except `app_log.rs`, which implements the `log` facade (the same `log` version resolves in
-every app). Apps are separate crates (see `AGENTS.md`), so the files are copied, not linked.
+`std`, except `app_log.rs`, which implements the `log` facade, and `launch_events.rs`, which uses
+`objc2` on macOS (the same versions resolve in every app). Apps are separate crates (see
+`AGENTS.md`), so the files are copied, not linked.
 
-| File            | Copy to                              | What it does                                                                 |
-| --------------- | ------------------------------------ | ---------------------------------------------------------------------------- |
-| `term_input.rs` | `apps/<key>-bench/src/term_input.rs` | Key, paste, and mouse encoder for the embedded terminal (KI-026), item 19    |
-| `app_log.rs`    | `apps/<key>-bench/src/app_log.rs`    | App data and log folders (`APP_DATA_DIR`, `APP_LOG_DIR`) and the file logger |
+| File               | Copy to                                 | What it does                                                                                                                                |
+| ------------------ | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `term_input.rs`    | `apps/<key>-bench/src/term_input.rs`    | Key, paste, and mouse encoder for the embedded terminal (KI-026), item 19                                                                   |
+| `app_log.rs`       | `apps/<key>-bench/src/app_log.rs`       | App data and log folders (`APP_DATA_DIR`, `APP_LOG_DIR`) and the file logger                                                                |
+| `launch_events.rs` | `apps/<key>-bench/src/launch_events.rs` | Reads the link or file a second process was launched for, so it can pass it on (KI-164); no unit tests, checked with two copies of a bundle |
 
 ## Use
 
@@ -23,9 +25,9 @@ types.
 
 ## Tests
 
-The unit tests live in the shared files. `term-input-check/` and `app-log-check/` are tiny crates
-that point their library at the shared file (not workspace members and not apps), so they run
-without a framework:
+The unit tests live in the shared files (`launch_events.rs` has none). `term-input-check/` and
+`app-log-check/` are tiny crates that point their library at the shared file (not workspace members
+and not apps), so they run without a framework:
 
 ```sh
 cargo test --manifest-path shared/term-input-check/Cargo.toml
