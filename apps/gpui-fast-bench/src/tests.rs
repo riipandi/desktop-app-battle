@@ -927,6 +927,41 @@ fn file_insert_10k_is_disabled_only_while_writing() {
     assert!(insert_disabled(true));
 }
 
+/// Every label `actions.rs` passes to `note_recent` has an entry that runs an action.
+#[test]
+fn file_recent_entries_run_their_action_again() {
+    use gpui::MenuItem;
+    let labels: Vec<&str> = include_str!("actions.rs")
+        .split("note_recent(cx, \"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert_eq!(labels.len(), 8);
+    for label in labels {
+        let state = UiState {
+            recent: vec![label.to_string()],
+            ..UiState::default()
+        };
+        let menus = actions::menus(&state);
+        let file = menus.iter().find(|menu| menu.name == "File").expect("File");
+        let entry = file.items.iter().find_map(|item| match item {
+            MenuItem::Submenu(menu) if menu.name == "Recent" => menu.items.first(),
+            _ => None,
+        });
+        let Some(MenuItem::Action {
+            name,
+            action,
+            disabled,
+            ..
+        }) = entry
+        else {
+            panic!("no Recent entry for {label}");
+        };
+        assert_eq!(name.as_ref(), label);
+        assert!(!disabled && !action.partial_eq(&actions::Noop), "{label}");
+    }
+}
+
 #[gpui::test]
 fn ui_theme_choice_reaches_every_window(cx: &mut TestAppContext) {
     use crate::theme::{Theme, ThemeChoice};
