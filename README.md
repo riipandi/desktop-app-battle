@@ -39,7 +39,7 @@ The Rune, CPUI, and GPUI apps implement the full test app (phase 1 and phase 2) 
 signed `.app` and `.dmg` with a working auto-update. The GPUI Fast app, added on 2026-12-07, is a
 port of the GPUI app: it builds, passes its tests, runs every scenario once, and is packaged with a
 working auto-update, but is not checked by hand or measured yet. What is left: hands-on checks at
-the machine, GPUI Fast's screenshots, the full benchmark, and the final report.
+the machine, the full benchmark, and the final report.
 
 | Stage                                 | State                                                                                |
 | ------------------------------------- | ------------------------------------------------------------------------------------ |

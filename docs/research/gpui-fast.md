@@ -1280,8 +1280,8 @@ hot-reload trial.
 2. Packaging is done (2026-12-30, 0.1.25): `make bundles`, `make update-e2e` (tampered update
    rejected), and, from the bundle with `open -a`, `battle-gpui-fast://route/files` cold,
    `battle-gpui-fast://row/12`, `data.csv`, and `doc.md` warm; `open -n` left one process. A link
-   clicked in a browser was not tried. Still to do: the hands-on checks of `docs/VERIFY.md`,
-   `--state` screenshots light and dark, and a comparison of every state with and without
+   clicked in a browser was not tried. Screenshots are done. Still to do: the hands-on checks of
+   `docs/VERIFY.md`, the Keychain round trip, and a comparison of every state with and without
    `GPUI_VIEW_RETENTION=0` to catch stale frames.
 3. The headline run (phase 6): retention and scroll layers on, as shipped; add a labeled
    `GPUI_VIEW_RETENTION=0` run. Check first whether the `scroll` scenario engages scroll layers

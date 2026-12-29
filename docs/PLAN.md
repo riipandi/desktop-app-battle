@@ -42,7 +42,7 @@ flowchart LR
 
 ## Update (2026-12-30)
 
-- GPUI Fast is packaged and passes `make update-e2e` (phase 3). Its screenshots are still to do.
+- GPUI Fast is packaged and passes `make update-e2e` (phase 3), and its screenshots are taken.
 - Order decided by the user: full parity of the four apps first, `VERIFY.md` once for all four apps,
   then the full benchmark.
 
