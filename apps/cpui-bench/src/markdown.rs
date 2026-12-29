@@ -87,7 +87,10 @@ pub enum Block {
 }
 
 pub struct Doc {
+    /// What the view lays out: list items and quotes one by one.
     pub blocks: Vec<Block>,
+    /// Top-level Markdown blocks (a whole list is one), the count every app reports.
+    pub top_level: usize,
     pub links: Vec<String>,
     /// Local images that were shown (not a remote or missing one).
     pub images: usize,
@@ -385,6 +388,7 @@ pub fn parse(
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let total = text.len().max(1) as f32;
+    let (mut depth, mut top_level) = (0, 0);
     for (n, (event, range)) in Parser::new_ext(text, options)
         .into_offset_iter()
         .enumerate()
@@ -395,12 +399,22 @@ pub fn parse(
             }
             progress(range.start as f32 / total);
         }
+        match &event {
+            Event::Start(_) => {
+                top_level += usize::from(depth == 0);
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            Event::Rule => top_level += usize::from(depth == 0),
+            _ => {}
+        }
         handle(&mut b, event);
     }
     b.flush();
     progress(1.0);
     Ok(Doc {
         blocks: b.blocks,
+        top_level,
         links: b.links,
         images: b.images,
         plain_langs: b.plain_langs,
@@ -1049,6 +1063,13 @@ mod tests {
     }
 
     #[test]
+    fn top_level_counts_a_list_once() {
+        let text = "# a\n\n- b\n  - c\n- d\n\n---\n\n> e\n\nf\n";
+        let d = parse(text, Path::new("."), &AtomicBool::new(false), |_| {}).unwrap();
+        assert_eq!(d.top_level, 5);
+    }
+
+    #[test]
     fn cancel_stops_the_parse() {
         let cancel = AtomicBool::new(true);
         assert!(parse("# a\n", Path::new("."), &cancel, |_| {}).is_err());
@@ -1061,7 +1082,7 @@ mod tests {
         };
         let text = std::fs::read_to_string(dir.join("doc.md")).unwrap();
         let d = parse(&text, &dir, &AtomicBool::new(false), |_| {}).unwrap();
-        assert!(d.blocks.len() > 1000);
+        assert_eq!(d.top_level, 6430, "the count the other apps report");
         assert!(d.images > 0, "the three doc-img PNGs load");
         let rows = layout(&d, 900.0, &Metrics::flat());
         assert!(rows.len() > d.blocks.len());

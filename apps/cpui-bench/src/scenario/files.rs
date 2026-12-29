@@ -294,7 +294,7 @@ impl Bench {
         extra.insert("bytes".into(), json!(files.file_bytes));
         extra.insert(
             "blocks".into(),
-            json!(files.md.doc.as_ref().map_or(0, |d| d.blocks.len())),
+            json!(files.md.doc.as_ref().map_or(0, |d| d.top_level)),
         );
         extra.insert("images".into(), json!(files.images));
         extra.insert("rss_before_bytes".into(), json!(self.run_ref_rss_before()));

@@ -696,10 +696,7 @@ impl FilesState {
                     parts.push(format!("{} rows", thousands(self.csv.rows)));
                     parts.push(format!("{} columns", self.csv.headers.len()));
                 } else if let Some(doc) = &self.md.doc {
-                    parts.push(format!("{} blocks", thousands(doc.blocks.len())));
-                }
-                if self.file_bytes > 0 {
-                    parts.push(bytes(self.file_bytes));
+                    parts.push(format!("{} blocks", thousands(doc.top_level)));
                 }
                 if let Some(ms) = self.parse_ms() {
                     parts.push(format!("Opened in {}", format_duration(ms)));
