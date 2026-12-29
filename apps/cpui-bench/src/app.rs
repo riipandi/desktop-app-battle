@@ -1411,7 +1411,7 @@ impl Bench {
         self.insert_requested.is_some() && self.insert_done.is_none()
     }
 
-    fn note_recent(&mut self, label: &str, command: Cmd) {
+    pub(crate) fn note_recent(&mut self, label: &str, command: Cmd) {
         self.recent.retain(|(_, existing)| *existing != command);
         self.recent.insert(0, (label.to_string(), command));
         self.recent.truncate(3);

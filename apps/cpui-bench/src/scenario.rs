@@ -337,6 +337,14 @@ impl Bench {
                         goto(self, 3);
                     }
                 }
+                // A native menu cannot be opened from app code: File > Recent has entries, and the
+                // script clicks the menu bar.
+                Some(State::MenuApp | State::MenuFile | State::Tray) => {
+                    self.note_recent("New Window", Cmd::OpenChild);
+                    self.note_recent("Load from DB", Cmd::LoadDb);
+                    self.note_recent("Fetch from HTTP", Cmd::FetchHttp);
+                    goto(self, 3);
+                }
                 _ => goto(self, 3),
             },
             3 if age >= Duration::from_millis(800) => {
