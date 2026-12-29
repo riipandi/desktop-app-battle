@@ -633,7 +633,7 @@ impl MainView {
         if self.shared.read(cx).fonts_window.is_some() {
             return;
         }
-        let bounds = Bounds::centered(None, size(px(620.), px(500.)), cx);
+        let bounds = Bounds::centered(None, size(px(720.), px(560.)), cx);
         let shared = self.shared.clone();
         open_window_then(
             cx,
@@ -674,7 +674,7 @@ impl MainView {
                 .ok();
             return;
         }
-        let bounds = Bounds::centered(None, size(px(820.), px(620.)), cx);
+        let bounds = Bounds::centered(None, size(px(900.), px(680.)), cx);
         let shared = self.shared.clone();
         open_window_then(
             cx,
@@ -727,7 +727,7 @@ impl MainView {
                     title: Some(crate::charts::ChartsView::title()),
                     ..Default::default()
                 }),
-                window_min_size: Some(size(px(640.), px(480.))),
+                window_min_size: Some(size(px(640.), px(560.))),
                 ..Default::default()
             },
             |window, cx| {
@@ -772,7 +772,7 @@ impl MainView {
                     title: Some("Web View".into()),
                     ..Default::default()
                 }),
-                window_min_size: Some(size(px(480.), px(360.))),
+                window_min_size: Some(size(px(640.), px(420.))),
                 ..Default::default()
             },
             |window, cx| {
@@ -821,7 +821,7 @@ impl MainView {
                     title: Some("Terminal".into()),
                     ..Default::default()
                 }),
-                window_min_size: Some(size(px(360.), px(240.))),
+                window_min_size: Some(size(px(480.), px(300.))),
                 ..Default::default()
             },
             |window, cx| {
@@ -872,7 +872,7 @@ impl MainView {
                 .ok();
             return;
         }
-        let bounds = Bounds::centered(None, size(px(820.), px(620.)), cx);
+        let bounds = Bounds::centered(None, size(px(900.), px(640.)), cx);
         let shared = self.shared.clone();
         open_window_then(
             cx,
@@ -882,7 +882,7 @@ impl MainView {
                     title: Some("Images".into()),
                     ..Default::default()
                 }),
-                window_min_size: Some(size(px(360.), px(280.))),
+                window_min_size: Some(size(px(480.), px(360.))),
                 ..Default::default()
             },
             |window, cx| {
