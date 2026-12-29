@@ -4,7 +4,8 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=Cargo.toml");
-    println!("cargo:rerun-if-changed=../../.git/HEAD");
+    // A commit appends to the HEAD reflog; `.git/HEAD` itself changes only on a branch switch.
+    println!("cargo:rerun-if-changed=../../.git/logs/HEAD");
 
     let git = Command::new("git")
         .args(["rev-parse", "--short=9", "HEAD"])
