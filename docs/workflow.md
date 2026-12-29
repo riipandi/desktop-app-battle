@@ -59,6 +59,7 @@ runs one framework at a time, never in parallel with builds or other measurement
 | Package `.app` and `.dmg`     | `make bundles` (into `dist/`; builds first unless `SKIP_BUILD=1`)           |
 | Update flow end to end        | `make update-e2e APP=gpui`                                                  |
 | Data for an installed app     | `make install-data APP=gpui`                                                |
+| Fast static checks            | `make check-static` (no cargo; also the Stop hook and CI)                   |
 | Check shared source copies    | `make check-shared`                                                         |
 | Check Mermaid diagrams        | `make check-diagrams`                                                       |
 | Parity across the apps        | `make parity`                                                               |
