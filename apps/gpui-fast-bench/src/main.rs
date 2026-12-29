@@ -18,6 +18,7 @@ mod grid;
 mod highlight;
 mod images;
 mod integration;
+mod launch_events;
 mod layout_demo;
 mod markdown;
 mod motion;
@@ -253,6 +254,14 @@ fn main() {
         let first = cli.open_url.clone().unwrap_or_else(|| "focus".into());
         match integration::claim_instance(&integration::socket_path(), &first) {
             Ok(integration::Instance::Secondary) => {
+                // The system may have started this copy for a link or a file: pass it on.
+                for item in launch_events::take() {
+                    if let Err(error) =
+                        integration::claim_instance(&integration::socket_path(), &item.url)
+                    {
+                        log::warn!("cannot pass on {}: {error}", item.url);
+                    }
+                }
                 println!("ALREADY_RUNNING: told the running instance");
                 return;
             }
