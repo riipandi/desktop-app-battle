@@ -3235,48 +3235,36 @@ impl Bench {
             return;
         };
         let mut copy = false;
-        let mut open_window = false;
         let mut back = false;
+        let can_go_back = self.router.can_go_back();
         ui.column().fill().p(16).gap(12).children(|ui| {
-            ui.heading(format_args!("Item {id}"));
-            ui.card().gap(8).children(|ui| {
-                for (label, value) in [
-                    ("Name", row.name().to_string()),
-                    ("Category", row.category().to_string()),
-                    ("Price", format!("{:.2}", row.price)),
-                    (
-                        "Created",
-                        grid::format_created(row.created_at()).into_owned(),
-                    ),
-                ] {
-                    ui.row().w_fill().gap(12).children(|ui| {
-                        ui.text(label).muted().w(90);
-                        ui.text(value.as_str());
-                    });
-                }
+            ui.row().gap(12).items_center().children(|ui| {
+                back = ui.button("Back").disabled(!can_go_back).clicked();
+                ui.heading(format_args!("Item {id}"));
             });
-            ui.row().gap(8).children(|ui| {
-                if ui.button("Back to Items").clicked() {
-                    back = true;
-                }
-                if ui.button("Open in Window").clicked() {
-                    open_window = true;
-                }
-                if ui.button("Copy as JSON").clicked() {
-                    copy = true;
-                }
-            });
+            for (label, value) in [
+                ("ID", row.id.to_string()),
+                ("Name", row.name().to_string()),
+                ("Category", row.category().to_string()),
+                ("Price", format!("{:.2}", row.price)),
+                (
+                    "Created",
+                    grid::format_created(row.created_at()).into_owned(),
+                ),
+            ] {
+                ui.row().w_fill().gap(12).children(|ui| {
+                    ui.text(label).muted().w(90);
+                    ui.text(value.as_str());
+                });
+            }
+            ui.row()
+                .children(|ui| copy = ui.button("Copy as JSON").clicked());
         });
         if copy {
             ui.copy_text(row.json());
         }
-        if open_window && let Some(n) = next_free_child(|window| ui.is_window_open(window)) {
-            self.child_rows[n as usize - 1] = Some((row.id, row.line()));
-            self.note_child_open(n);
-            ui.open_window(child_window(n), child_options(n));
-        }
         if back {
-            self.navigate(Route::Home);
+            self.go_back();
         }
     }
 

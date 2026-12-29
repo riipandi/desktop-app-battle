@@ -781,6 +781,9 @@ fn the_detail_route_shows_the_row_or_an_empty_state() {
     harness.frame();
     assert!(harness.has_label("Item 7"));
     assert!(harness.has_label("placeholder item 7"));
+    harness.click(Role::Button, "Copy as JSON");
+    harness.click(Role::Button, "Back");
+    assert_eq!(harness.app.router.current(), Route::Home);
     harness.app.navigate(Route::Item(20_000));
     harness.frame();
     assert!(harness.has_label("Item 20000 is not loaded"));
