@@ -16,7 +16,7 @@ use crate::ui::{button, label, muted, theme_for, title};
 use rune_kit::ScrollBar;
 
 pub const TITLE: &str = "About Battle Rune";
-const SIZE: (f32, f32) = (380.0, 560.0);
+const SIZE: (f32, f32) = (460.0, 580.0);
 const RUNE_URL: &str = "https://github.com/anomalyco/rune";
 const REPO_URL: &str = "https://github.com/riipandi/desktop-app-battle";
 pub const ICON: &[u8] = include_bytes!("../../../assets/icon/icon-256.png");

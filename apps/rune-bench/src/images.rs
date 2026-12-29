@@ -146,8 +146,8 @@ impl State {
             return;
         }
         self.images.window_open = true;
-        let spec = SharedWindowSpec::new("images", "Images", (760.0, 600.0), images_view)
-            .min_size((320.0, 260.0))
+        let spec = SharedWindowSpec::new("images", "Images", (900.0, 640.0), images_view)
+            .min_size((480.0, 360.0))
             .chrome(rune::Chrome {
                 full_size_content: false,
                 ..rune::Chrome::DEFAULT

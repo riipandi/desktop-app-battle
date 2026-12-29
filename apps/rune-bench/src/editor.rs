@@ -183,7 +183,7 @@ impl State {
         }
         self.editor.window_open = true;
         let spec = SharedWindowSpec::new("editor", "Editor", (900.0, 640.0), editor_view)
-            .min_size((420.0, 320.0))
+            .min_size((480.0, 320.0))
             .chrome(rune::Chrome {
                 full_size_content: false,
                 ..rune::Chrome::DEFAULT

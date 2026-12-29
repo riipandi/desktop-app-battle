@@ -323,8 +323,8 @@ impl State {
         }
         self.charts.window_open = true;
         self.reset_live();
-        let spec = SharedWindowSpec::new("charts", "Charts", (940.0, 720.0), charts_view)
-            .min_size((560.0, 420.0))
+        let spec = SharedWindowSpec::new("charts", "Charts", (980.0, 760.0), charts_view)
+            .min_size((640.0, 560.0))
             .chrome(rune::Chrome {
                 full_size_content: false,
                 ..rune::Chrome::DEFAULT

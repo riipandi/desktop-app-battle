@@ -291,8 +291,8 @@ impl State {
         if self.terminal.engine.is_none() && self.terminal.pending.is_none() {
             self.terminal.pending = Some(Command::Shell);
         }
-        let spec = SharedWindowSpec::new("terminal", "Terminal", (860.0, 560.0), terminal_view)
-            .min_size((360.0, 240.0))
+        let spec = SharedWindowSpec::new("terminal", "Terminal", (900.0, 600.0), terminal_view)
+            .min_size((480.0, 300.0))
             .chrome(rune::Chrome {
                 full_size_content: false,
                 ..rune::Chrome::DEFAULT

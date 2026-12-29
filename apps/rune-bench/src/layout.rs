@@ -26,8 +26,8 @@ impl State {
             return;
         }
         self.layout_open = true;
-        let spec = SharedWindowSpec::new("layout", "Layout Demo", (760.0, 600.0), layout_view)
-            .min_size((420.0, 360.0))
+        let spec = SharedWindowSpec::new("layout", "Layout Demo", (900.0, 680.0), layout_view)
+            .min_size((480.0, 360.0))
             .chrome(rune::Chrome {
                 full_size_content: false,
                 ..rune::Chrome::DEFAULT

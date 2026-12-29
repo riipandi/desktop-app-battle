@@ -17,8 +17,8 @@ impl State {
             return;
         }
         self.web.window_open = true;
-        let spec = SharedWindowSpec::new("webview", "Web View", (960.0, 700.0), web_view)
-            .min_size((480.0, 320.0))
+        let spec = SharedWindowSpec::new("webview", "Web View", (1000.0, 720.0), web_view)
+            .min_size((640.0, 420.0))
             .chrome(rune::Chrome {
                 full_size_content: false,
                 ..rune::Chrome::DEFAULT
