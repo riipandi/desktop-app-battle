@@ -23,6 +23,8 @@ const WATCH_WRITES: usize = 20;
 const WATCH_PAUSE: Duration = Duration::from_millis(250);
 /// Column the CSV scenarios sort (`score`, a float).
 const SORT_COLUMN: usize = 5;
+/// The column `--state=files-csv` sorts by: `name`, which is on screen.
+const NAME_COLUMN: usize = 2;
 
 impl Bench {
     /// The path of a fixture file, or the scenario fails with the script to run.
@@ -310,7 +312,7 @@ impl Bench {
             let path = self.files_fixture(if csv { "data.csv" } else { "doc.md" });
             self.open_in_files(ui, path);
             if csv {
-                self.files.csv.sort = Some(Sort::ascending(SORT_COLUMN));
+                self.files.csv.sort = Some(Sort::ascending(NAME_COLUMN));
             }
             return false;
         }

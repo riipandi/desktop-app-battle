@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use cpui::{
     Align, App, AppControl, Appearance, Color, FontWeight, Frame, IconName, Keymap, Motion,
-    Options, Rect, Sort, TableColumn, TextScale, Ui, Waker, Window,
+    Options, Rect, Sizing, Sort, TableColumn, TextScale, Ui, Waker, Window,
 };
 
 use crate::about;
@@ -96,6 +96,8 @@ pub fn next_free_child(is_open: impl Fn(Window) -> bool) -> Option<u32> {
     (1..=MAX_CHILDREN).find(|n| !is_open(child_window(*n)))
 }
 
+/// `font_size.lg` of the tokens: window and section titles.
+const FONT_LG: f32 = 18.0;
 pub const MAIN_TITLE: &str = about::APP_NAME;
 
 pub fn editor_window() -> Window {
@@ -554,10 +556,10 @@ pub struct Bench {
     sort_tx: Sender<grid::Sorted>,
     sort_rx: Receiver<grid::Sorted>,
     pub sort_track: Option<SortTrack>,
-    /// Widths of the resizable columns (negative: the declared width).
-    pub col_widths: Vec<f32>,
     /// A new order arrived: the next frame scrolls the list to its first row.
     sorted_to_top: bool,
+    /// Widths of the resizable columns (negative: the declared width).
+    pub col_widths: Vec<f32>,
     chord: Option<Instant>,
     focus_search: bool,
     pending_theme: Option<ThemeChoice>,
@@ -747,9 +749,9 @@ impl Bench {
             sort_tx,
             sort_rx,
             sort_track: None,
+            sorted_to_top: false,
             col_widths: Vec::new(),
             chord: None,
-            sorted_to_top: false,
             focus_search: false,
             pending_theme: None,
             theme_choice: ThemeChoice::System,
@@ -2201,9 +2203,9 @@ impl Bench {
         };
         track.done_at = Some(sorted.at);
         self.order = Some(sorted.order);
+        self.sorted_to_top = true;
     }
 
-        self.sorted_to_top = true;
     /// Opens the selected row in the first free child window.
     pub fn open_selected_row(&mut self, host: &mut dyn Host) {
         let Some(row) = self.selected.and_then(|view| self.row_at(view)) else {
@@ -2689,11 +2691,11 @@ impl Bench {
                                                                     )
                                                                 });
                                                             });
-                                                        self.table_rect =
-                                                            Some(table.response().rect());
                                                         if std::mem::take(&mut self.sorted_to_top) {
                                                             ui.scroll_to_row(&table.response(), 0);
                                                         }
+                                                        self.table_rect =
+                                                            Some(table.response().rect());
                                                         self.selected_seen = self.selected;
                                                         if built.0 != usize::MAX
                                                             && self.home_restore.is_none()
@@ -3024,17 +3026,8 @@ impl Bench {
                     .items_center()
                     .drag_window()
                     .children(|ui| {
-                        if ui
-                            .button("Close Window")
-                            .icon(IconName::Close)
-                            .icon_only()
-                            .ghost()
-                            .small()
-                            .tooltip("Close")
-                            .clicked()
-                        {
-                            ui.close_window();
-                        }
+                        ui.text(child_title(n)).font_bold();
+                        ui.spacer();
                         if ui
                             .button("Minimize Window")
                             .icon(IconName::Minus)
@@ -3046,14 +3039,24 @@ impl Bench {
                         {
                             platform::minimize(&child_title(n));
                         }
-                        ui.spacer();
-                        ui.text(child_title(n)).font_medium();
-                        ui.spacer();
+                        if ui
+                            .button("Close Window")
+                            .icon(IconName::Close)
+                            .icon_only()
+                            .ghost()
+                            .small()
+                            .tooltip("Close")
+                            .clicked()
+                        {
+                            ui.close_window();
+                        }
                         // Invisible marker: its paint callback is this window's first frame.
                         ui.custom_area(CHILD_TAG + n - 1, 1, 1);
                     });
                 ui.column().fill().p(16).gap(8).children(|ui| {
-                    ui.heading(format_args!("Window {n} of {MAX_CHILDREN}"));
+                    ui.text(format_args!("Window {n} of {MAX_CHILDREN}"))
+                        .text_size(FONT_LG)
+                        .font_bold();
                     match opened {
                         Some(ms) => ui.text(format_args!("Opened in {} ms", ms.round() as u64)),
                         None => ui.text("Opening…"),
@@ -3376,7 +3379,7 @@ impl Bench {
         }
     }
 
-    /// The About content: the window (`window`) closes with Esc and Cmd+W and has a Close button.
+    /// The About content: the window (`window`) closes with Esc and Cmd+W.
     fn about_ui(&mut self, ui: &mut Ui<'_>, window: bool) {
         if window && (ui.action(Command::CloseChild) || ui.action(Command::CloseWindow)) {
             ui.close_window();
@@ -3389,58 +3392,59 @@ impl Bench {
         let icon = icon.clone();
         let mut open: Option<&'static str> = None;
         let mut copy = false;
-        ui.column().fill().p(20).gap(12).children(|ui| {
-            ui.row().w_fill().gap(16).items_center().children(|ui| {
+        let theme = ui.theme();
+        ui.column()
+            .fill()
+            .p(16)
+            .gap(8)
+            .items_center()
+            .children(|ui| {
                 ui.image(&icon).size(72, 72).alt("Battle CPUI app icon");
-                ui.column().gap(2).children(|ui| {
-                    ui.heading(about::APP_NAME);
-                    ui.text(format_args!("Version {}", about::version()));
-                    ui.text(format_args!("Build {}", about::build())).muted();
-                });
-            });
-            ui.text(format_args!(
-                "Built with {} {}",
-                about::FRAMEWORK,
-                about::FRAMEWORK_VERSION
-            ));
-            ui.text(format_args!("Pinned version {}", about::FRAMEWORK_VERSION))
-                .muted()
-                .mono()
-                .text_size(11);
-            let clicked = ui
-                .rich_text(|t| {
-                    t.link("CPUI on GitHub", about::FRAMEWORK_URL);
-                    t.text("   ");
-                    t.link("CPUI documentation", about::DOCS_URL);
-                    t.text("   ");
-                    t.link("This project", about::PROJECT_URL);
-                })
-                .clicked_key();
-            if let Some(url) = clicked {
-                open = Some(url);
-            }
-            ui.text("Credits and licenses").font_medium();
-            let credits = about::credits();
-            let border = ui.theme().border;
-            ui.scroll()
-                .w_fill()
-                .h_fill()
-                .p(10)
-                .border(1, border)
-                .rounded(6)
-                .children(|ui| {
-                    ui.text(&credits).mono().text_size(11);
-                });
-            ui.row().w_fill().gap(8).children(|ui| {
-                if ui.button("Copy Version Info").primary().clicked() {
+                ui.text(about::APP_NAME).text_size(FONT_LG).font_bold();
+                ui.text(format_args!(
+                    "Version {} ({})",
+                    about::version(),
+                    env!("BENCH_GIT")
+                ));
+                ui.text(about::framework_label()).muted();
+                let clicked = ui
+                    .rich_text(|t| {
+                        t.link("Documentation", about::DOCS_URL);
+                        t.text("    ");
+                        t.link("Source", about::PROJECT_URL);
+                    })
+                    .w(Sizing::Fit)
+                    .clicked_key();
+                if let Some(url) = clicked {
+                    open = Some(url);
+                }
+                if ui.button("Copy Version Info").clicked() {
                     copy = true;
                 }
-                ui.spacer();
-                if window && ui.button("Close").clicked() {
-                    ui.close_window();
-                }
+                ui.scroll()
+                    .w_fill()
+                    .h_fill()
+                    .p(12)
+                    .gap(4)
+                    .bg(theme.surface)
+                    .border(1, theme.border)
+                    .rounded(theme.radius)
+                    .children(|ui| {
+                        ui.text("Credits and licenses").font_bold();
+                        for (name, license) in about::CREDITS {
+                            ui.row().w_fill().children(|ui| {
+                                ui.text(*name);
+                                ui.spacer();
+                                ui.text(*license).muted();
+                            });
+                        }
+                        ui.text("SIL Open Font License 1.1").font_bold();
+                        for (name, license) in about::FONT_LICENSES {
+                            ui.text(name).text_sm();
+                            ui.text(license).muted().text_sm();
+                        }
+                    });
             });
-        });
         if let Some(url) = open {
             let _ = std::process::Command::new("open").arg(url).spawn();
         }
@@ -3463,26 +3467,23 @@ impl Bench {
             ("Medium", FontWeight::MEDIUM),
             ("Bold", FontWeight::BOLD),
         ];
-        ui.column().fill().p(16).gap(2).children(|ui| {
-            ui.heading("Fonts");
-            ui.scroll().w_fill().h_fill().gap(2).children(|ui| {
-                ui.text("Mixed scripts").muted().text_sm();
-                ui.text(fonts::MIXED_SCRIPTS).text_size(15);
-                for (family, kind, available) in families {
-                    for (weight_name, weight) in weights {
-                        let label = if available {
-                            format!("{family} {weight_name}")
-                        } else {
-                            format!("{family} {weight_name} (system font, not embedded)")
-                        };
-                        ui.text(label).muted().text_sm();
-                        ui.text("The quick brown fox jumps over the lazy dog 0123456789")
-                            .font(kind)
-                            .font_weight(weight)
-                            .text_size(15);
-                    }
+        ui.scroll().fill().p(16).gap(8).children(|ui| {
+            ui.text("Mixed scripts").muted().text_sm();
+            ui.text(fonts::MIXED_SCRIPTS).text_size(FONT_LG);
+            for (family, kind, available) in families {
+                for (weight_name, weight) in weights {
+                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                        ui.text(format_args!("{family} {weight_name}"))
+                            .muted()
+                            .text_sm()
+                            .w(150);
+                        ui.text(fonts::SAMPLE).font(kind).font_weight(weight);
+                        if !available {
+                            ui.text("(system font, not embedded)").muted().text_sm();
+                        }
+                    });
                 }
-            });
+            }
         });
     }
 }

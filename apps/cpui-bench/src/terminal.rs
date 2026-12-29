@@ -36,7 +36,6 @@ pub const SCROLLBACK: usize = 10_000;
 pub struct Listener {
     damaged: Arc<AtomicBool>,
     exited: Arc<Mutex<Option<Instant>>>,
-    title: Arc<Mutex<Option<String>>>,
     /// Bytes written to the PTY by the engine itself (answers to queries such as cursor position).
     waker: Waker,
     events: Arc<AtomicU64>,
@@ -48,12 +47,6 @@ impl EventListener for Listener {
         match event {
             RioEvent::TerminalDamaged(_) | RioEvent::Render => {
                 self.damaged.store(true, Ordering::Release);
-                self.waker.wake();
-            }
-            RioEvent::Title(_, title) => {
-                if let Ok(mut slot) = self.title.lock() {
-                    *slot = Some(title);
-                }
                 self.waker.wake();
             }
             RioEvent::ChildExited(..) | RioEvent::CloseTerminal(_) => {
@@ -126,7 +119,6 @@ impl Term {
         let listener = Listener {
             damaged: Arc::new(AtomicBool::new(true)),
             exited: Arc::new(Mutex::new(None)),
-            title: Arc::new(Mutex::new(None)),
             waker,
             events: Arc::new(AtomicU64::new(0)),
         };
@@ -207,14 +199,6 @@ impl Term {
     /// When the child process ended (its output is all parsed by then).
     pub fn exited_at(&self) -> Option<Instant> {
         self.listener.exited.lock().ok().and_then(|slot| *slot)
-    }
-
-    pub fn title(&self) -> Option<String> {
-        self.listener
-            .title
-            .lock()
-            .ok()
-            .and_then(|slot| slot.clone())
     }
 
     /// Takes the damage the reader raised, copies the rows that changed and says which they are.
@@ -383,10 +367,6 @@ impl Term {
     pub fn has_selection_text(&self) -> bool {
         self.selection
             .is_some_and(|(start, end)| start != end || self.selected_text().is_some())
-    }
-
-    pub fn has_selection(&self) -> bool {
-        self.selection.is_some()
     }
 
     pub fn selected_text(&self) -> Option<String> {
@@ -590,7 +570,7 @@ mod tests {
         term.start_selection(0, 0, false, false);
         term.update_selection(0, 4, true);
         term.refresh(false);
-        assert!(term.has_selection());
+        assert!(term.has_selection_text());
         let copied = term.selected_text().unwrap();
         assert!(copied.starts_with("line"), "{copied:?}");
         term.clear_selection();

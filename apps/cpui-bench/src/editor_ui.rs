@@ -577,22 +577,14 @@ fn code_view(ui: &mut Ui<'_>, state: &mut EditorState) {
     }
     // Status line.
     let position = state.position_text();
-    let syntax = state
-        .highlighter
-        .as_ref()
-        .map_or("", Highlighter::syntax_name)
-        .to_string();
     ui.row()
         .w_fill()
         .h(28)
         .px(16)
         .items_center()
         .children(|ui| {
-            ui.text(format!(
-                "{position} \u{b7} {} lines \u{b7} {syntax}",
-                thousands(lines)
-            ))
-            .muted()
-            .text_sm();
+            ui.text(format!("{position} \u{b7} {} lines", thousands(lines)))
+                .muted()
+                .text_sm();
         });
 }

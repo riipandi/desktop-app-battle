@@ -7,7 +7,6 @@ pub const APP_NAME: &str = "Battle CPUI";
 pub const WINDOW_TITLE: &str = "About Battle CPUI";
 pub const COPYRIGHT: &str = "desktop-app-battle";
 pub const FRAMEWORK: &str = "CPUI";
-pub const FRAMEWORK_URL: &str = "https://github.com/DEEIX-AI/cpui";
 pub const DOCS_URL: &str = "https://cpui.io";
 pub const PROJECT_URL: &str = "https://github.com/riipandi/desktop-app-battle";
 
@@ -40,38 +39,34 @@ pub fn version_text() -> String {
     )
 }
 
-/// Libraries and their licenses, as declared by each crate.
-const CRATES: &[(&str, &str)] = &[
-    ("cpui (UI framework)", "Apache-2.0"),
-    (
-        "rusqlite and bundled SQLite",
-        "MIT, SQLite is public domain",
-    ),
-    ("ureq and rustls", "MIT or Apache-2.0, ISC and others"),
-    ("cargo-packager-updater", "MIT or Apache-2.0"),
-    ("tray-icon, muda, global-hotkey", "MIT or Apache-2.0"),
-    ("objc2", "MIT"),
-    ("png", "MIT or Apache-2.0"),
-    ("serde, serde_json", "MIT or Apache-2.0"),
-    ("libc", "MIT or Apache-2.0"),
+/// What the app is built with: name and version, and the license each project declares.
+pub const CREDITS: &[(&str, &str)] = &[
+    ("CPUI 0.4.3", "Apache-2.0"),
+    ("rusqlite (bundled SQLite) 0.44.0", "MIT"),
+    ("ureq 3.6.1", "MIT or Apache-2.0"),
+    ("cargo-packager-updater 0.2.3", "MIT or Apache-2.0"),
+    ("tray-icon 0.29.0", "MIT or Apache-2.0"),
+    ("global-hotkey 0.11.0", "MIT or Apache-2.0"),
+    ("wry 0.58.2", "MIT or Apache-2.0"),
+    ("rio-vt 0.6.0", "MIT"),
+    ("objc2 0.6.5", "MIT"),
+    ("png 0.18.1", "MIT or Apache-2.0"),
+    ("csv 1.4.0", "MIT or Unlicense"),
+    ("notify 9.0.1", "CC0-1.0"),
+    ("syntect 5.3.0", "MIT"),
+    ("serde and serde_json 1.0", "MIT or Apache-2.0"),
+    ("Allo (UI font) 1.2.3", "SIL OFL 1.1"),
+    ("Obel Mono (monospace font) 1.004", "SIL OFL 1.1"),
 ];
 
-/// The scrollable credits: the framework, the libraries, and the two embedded fonts with their
-/// full OFL 1.1 texts.
-pub fn credits() -> String {
-    let mut text = format!(
-        "Built with {FRAMEWORK}, an immediate-mode, CPU-rendered Rust GUI framework \
-         (Apache-2.0), pinned at {FRAMEWORK_VERSION}.\n\nLibraries\n"
-    );
-    for (name, license) in CRATES {
-        text.push_str(&format!("  {name}: {license}\n"));
-    }
-    text.push_str("\nFonts, both under the SIL Open Font License 1.1\n\nAllo (interface text)\n\n");
-    text.push_str(include_str!("../../../assets/fonts/allo/OFL.txt"));
-    text.push_str("\n\nObel Mono (monospace text)\n\n");
-    text.push_str(include_str!("../../../assets/fonts/obel-mono/OFL.txt"));
-    text
-}
+/// The license texts of the two embedded fonts.
+pub const FONT_LICENSES: [(&str, &str); 2] = [
+    ("Allo", include_str!("../../../assets/fonts/allo/OFL.txt")),
+    (
+        "Obel Mono",
+        include_str!("../../../assets/fonts/obel-mono/OFL.txt"),
+    ),
+];
 
 /// The app icon (256 px master of `assets/icon`) for the About window.
 pub fn icon() -> Option<Bitmap> {

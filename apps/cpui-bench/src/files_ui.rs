@@ -33,7 +33,7 @@ pub fn show(ui: &mut Ui<'_>, files: &mut FilesState, left: f32, commands: &mut V
         .path
         .as_ref()
         .and_then(|p| p.file_name())
-        .map_or("Files".to_string(), |n| n.to_string_lossy().into_owned());
+        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
     let status = if hovering {
         "Release to open the file".to_string()
     } else {
@@ -49,25 +49,17 @@ pub fn show(ui: &mut Ui<'_>, files: &mut FilesState, left: f32, commands: &mut V
             .items_center()
             .bg(theme.surface)
             .children(|ui| {
-                ui.text(name.as_str()).font_bold();
-                if let Some(kind) = files.kind {
-                    ui.text(match kind {
-                        Kind::Csv => "CSV",
-                        Kind::Markdown => "Markdown",
-                    })
-                    .muted()
-                    .text_sm();
+                if ui.button("Open File\u{2026}").clicked() {
+                    commands.push(Cmd::OpenFile);
                 }
+                ui.text(name.as_str()).font_medium();
                 ui.spacer();
+                if files.loading() && ui.button("Cancel").clicked() {
+                    files.cancel_load();
+                }
                 let mut watch = files.watch;
                 if ui.switch(&mut watch, "Watch").changed() {
                     files.set_watch(watch);
-                }
-                if files.loading() && ui.button("Cancel").small().clicked() {
-                    files.cancel_load();
-                }
-                if ui.button("Open File\u{2026}").small().clicked() {
-                    commands.push(Cmd::OpenFile);
                 }
             });
         ui.separator();
@@ -159,7 +151,6 @@ fn body(
                         commands.push(Cmd::OpenFile);
                     }
                 });
-    let to_top = std::mem::take(&mut files.csv.to_top);
         }
     }
 }
@@ -168,6 +159,7 @@ fn csv_view(ui: &mut Ui<'_>, files: &mut FilesState, left: f32) {
     let mut sort = files.csv.sort;
     let mut widths = std::mem::take(&mut files.csv.col_widths);
     let mut selected = files.csv.selected;
+    let to_top = std::mem::take(&mut files.csv.to_top);
     let csv = &files.csv;
     let count = csv.headers.len();
     let columns: Vec<TableColumn> = csv
@@ -223,9 +215,6 @@ fn csv_view(ui: &mut Ui<'_>, files: &mut FilesState, left: f32) {
                     };
                     for col in 0..count {
                         let text = csv.cell(row, col);
-            if to_top {
-                ui.scroll_to_row(&table.response(), 0);
-            }
                         if text.contains('\n') {
                             cells.text(text.replace('\n', " "));
                         } else {
@@ -234,6 +223,9 @@ fn csv_view(ui: &mut Ui<'_>, files: &mut FilesState, left: f32) {
                     }
                 });
             sort_changed = table.sort_changed();
+            if to_top {
+                ui.scroll_to_row(&table.response(), 0);
+            }
         });
     });
     files.csv.col_widths = widths;

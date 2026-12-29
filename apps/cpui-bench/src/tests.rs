@@ -404,9 +404,15 @@ fn hide_from_dock_toggles_and_tray_only_starts_hidden() {
 #[test]
 fn about_content_names_the_pinned_framework_and_the_fonts() {
     use crate::about;
-    let credits = about::credits();
-    assert!(credits.contains("SIL OPEN FONT LICENSE"));
-    assert!(credits.contains("Allo") && credits.contains("Obel Mono"));
+    for (name, license) in about::FONT_LICENSES {
+        assert!(license.contains("SIL OPEN FONT LICENSE"));
+        assert!(
+            about::CREDITS
+                .iter()
+                .any(|(credit, _)| credit.starts_with(name))
+        );
+    }
+    assert_eq!(about::CREDITS[0].0, about::framework_label());
     assert!(
         include_str!("../Cargo.toml").contains(&format!(
             "cpui = {{ version = \"={}\"",
@@ -420,7 +426,7 @@ fn about_content_names_the_pinned_framework_and_the_fonts() {
 }
 
 #[test]
-fn about_window_copies_version_info_and_closes() {
+fn about_window_copies_version_info() {
     use crate::app::about_window;
     let mut harness = Harness::new(bench(None));
     harness
@@ -430,8 +436,6 @@ fn about_window_copies_version_info_and_closes() {
     assert!(harness.has_label("Battle CPUI"));
     let copied = harness.click(Role::Button, "Copy Version Info");
     assert_eq!(copied.clipboard, Some(crate::about::version_text()));
-    let closed = harness.click(Role::Button, "Close");
-    assert!(closed.close_window);
 }
 
 #[test]
@@ -1996,7 +2000,7 @@ fn the_charts_read_the_seed_tables_off_the_ui_thread() {
     // Series 2 reads 20 + t % 7 (new rows have pushed the oldest ones out by now).
     assert!(charts.live[2].iter().all(|v| (20.0..27.0).contains(v)));
     assert_eq!(charts.live[0].len(), HISTORY);
-    assert!(harness.has_label("Charts") && harness.has_label("Items per category"));
+    assert!(harness.has_label("Live Metrics") && harness.has_label("Items per Category"));
 }
 
 #[test]
@@ -2048,7 +2052,7 @@ fn hovering_a_point_shows_a_tooltip_and_the_view_zooms_and_pans() {
         app.charts.scatter.is_some() && app.charts.rects[2].is_some()
     });
     let rect = harness.app.charts.rects[2].unwrap();
-    let plot = crate::charts_ui::plot_of(rect);
+    let plot = rect;
     let data = harness.app.charts.scatter.clone().unwrap();
     let at = harness
         .app
@@ -2077,7 +2081,7 @@ fn hovering_a_point_shows_a_tooltip_and_the_view_zooms_and_pans() {
     // The Zoom In button halves the view; Reset brings it back.
     harness.click(Role::Button, "Zoom In");
     assert!((harness.app.charts.view.width() - 50.0).abs() < 1e-3);
-    harness.click(Role::Button, "Reset");
+    harness.click(Role::Button, "Reset View");
     assert_eq!(harness.app.charts.view, crate::charts::View::FULL);
 }
 
@@ -2159,7 +2163,6 @@ fn the_terminal_window_runs_a_command_and_paints_only_the_rows_that_changed() {
         "{changed} rows got a new revision"
     );
     assert_eq!(after.len(), before.len());
-    assert!(harness.has_label("Terminal"));
 }
 
 #[test]
@@ -2220,9 +2223,19 @@ fn dragging_selects_cells_and_copy_puts_them_on_the_clipboard() {
     harness.frame();
     harness.ctx.input.released = false;
     harness.frame();
-    assert!(harness.app.terminal.term.as_ref().unwrap().has_selection());
-    // The Copy button in the header copies the selected cells.
-    let out = harness.click(Role::Button, "Copy");
+    assert!(
+        harness
+            .app
+            .terminal
+            .term
+            .as_ref()
+            .unwrap()
+            .has_selection_text()
+    );
+    // Cmd+C copies the selected cells.
+    harness.ctx.input.keys.push(cpui::Key::Copy);
+    let out = harness.frame();
+    harness.ctx.input.keys.clear();
     assert_eq!(out.clipboard.as_deref(), Some("select"));
 }
 

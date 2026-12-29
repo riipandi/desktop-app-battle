@@ -13,7 +13,7 @@ use crate::term_input::{
     self as ti, Mods, MouseButton, MouseEvent, MouseKind, encode_key, encode_mouse, encode_paste,
     encode_text,
 };
-use crate::terminal::{Cell, SCROLLBACK, Term, resolve};
+use crate::terminal::{Cell, Term, resolve};
 use rio_vt::crosswords::square::Wide;
 use rio_vt::crosswords::style::StyleFlags;
 
@@ -26,7 +26,6 @@ pub const FONT_SIZE: f32 = 13.0;
 pub const CELL_HEIGHT: f32 = 18.0;
 const BASELINE: f32 = 13.5;
 const PAD: f32 = 8.0;
-const HEADER: f32 = 44.0;
 const MIN_COLS: usize = 20;
 const MIN_ROWS: usize = 4;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -195,7 +194,7 @@ fn mods_of(shortcut: &Shortcut, shift: bool) -> Mods {
     }
 }
 
-/// The window or page: a header, the grid, and the keyboard and mouse handling.
+/// The window or page: the grid, and the keyboard and mouse handling.
 pub fn show(ui: &mut Ui<'_>, state: &mut TerminalState, left: f32, commands: &mut Vec<Cmd>) {
     state.waker.get_or_insert_with(|| ui.waker());
     let theme = ui.theme();
@@ -215,10 +214,7 @@ pub fn show(ui: &mut Ui<'_>, state: &mut TerminalState, left: f32, commands: &mu
         .font_system()
         .measure(Font::mono(FONT_SIZE), "M")
         .max(1.0);
-    let (cols, lines) = state.grid_for(
-        window_w - left - 2.0 * PAD,
-        window_h - HEADER - 1.0 - 2.0 * PAD,
-    );
+    let (cols, lines) = state.grid_for(window_w - left - 2.0 * PAD, window_h - 2.0 * PAD);
     // Start the program once the size is known; follow the window afterwards.
     if state.term.is_none() && state.error.is_none() {
         let command = state
@@ -274,47 +270,9 @@ pub fn show(ui: &mut Ui<'_>, state: &mut TerminalState, left: f32, commands: &mu
                 .is_some_and(|m| (0..term.lines).any(|y| term.row_text(y).contains(m.as_str())));
         }
     }
-    let title = state
-        .term
-        .as_ref()
-        .and_then(Term::title)
-        .unwrap_or_else(|| "Terminal".to_string());
-    let status = match (&state.error, &state.term) {
-        (Some(error), _) => format!("Could not start the shell: {error}"),
-        (None, Some(term)) => format!(
-            "{} \u{d7} {} \u{b7} {} lines of scrollback",
-            term.cols,
-            term.lines,
-            crate::app::thousands(SCROLLBACK)
-        ),
-        _ => String::new(),
-    };
     let rows = state.row_rev.clone();
     let bg = Color::hex(state.palette.bg);
-    let mut copy = false;
     ui.column().fill().children(|ui| {
-        ui.row()
-            .w_fill()
-            .h(HEADER)
-            .px(16)
-            .gap(12)
-            .items_center()
-            .bg(theme.surface)
-            .children(|ui| {
-                ui.text(title.as_str()).font_bold();
-                ui.spacer();
-                ui.text(status.as_str()).muted().text_sm();
-                if ui
-                    .button("Copy")
-                    .icon(IconName::Copy)
-                    .small()
-                    .disabled(!state.term.as_ref().is_some_and(Term::has_selection))
-                    .clicked()
-                {
-                    copy = true;
-                }
-            });
-        ui.separator();
         if state.term.is_none() {
             ui.empty("No terminal")
                 .icon(IconName::Alert)
@@ -343,9 +301,6 @@ pub fn show(ui: &mut Ui<'_>, state: &mut TerminalState, left: f32, commands: &mu
         });
     });
     scrollback_bar(ui, state, &theme);
-    if copy {
-        copy_selection(ui, state);
-    }
     let _ = commands;
 }
 

@@ -544,8 +544,8 @@ mod mac {
     }
 
     /// Top-left position (screen points, y down) for child window `n` (1-based) of size `w` x `h`:
-    /// 24 pt right and down of the previous one, starting inside the main window and kept on its
-    /// screen. `None` off the main thread or when the main window is not open.
+    /// the first is centered over the main window, each next one is 24 pt right and down, and all
+    /// stay on its screen. `None` off the main thread or when the main window is not open.
     pub fn cascade(main: &str, n: u32, w: f64, h: f64) -> Option<(f64, f64)> {
         // SAFETY: documented AppKit calls; every object is null-checked, and the thread is checked.
         unsafe {
@@ -564,10 +564,10 @@ mod mac {
             let primary: *mut AnyObject = msg_send![screens, objectAtIndex: 0usize];
             let primary_frame: Rect = msg_send![primary, frame];
             let step = 24.0 * f64::from(n.saturating_sub(1));
-            let x = (frame.origin.x + 48.0 + step)
+            let x = (frame.origin.x + (frame.size.w - w) / 2.0 + step)
                 .min(visible.origin.x + visible.size.w - w)
                 .max(visible.origin.x);
-            let top = (frame.origin.y + frame.size.h - 88.0 - step)
+            let top = (frame.origin.y + (frame.size.h + h) / 2.0 - step)
                 .min(visible.origin.y + visible.size.h)
                 .max(visible.origin.y + h);
             Some((x, primary_frame.size.h - top))

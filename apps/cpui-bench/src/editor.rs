@@ -547,7 +547,8 @@ impl Highlighter {
         self.cache.iter_mut().for_each(|line| *line = None);
     }
 
-    pub fn syntax_name(&self) -> &str {
+    #[cfg(test)]
+    fn syntax_name(&self) -> &str {
         &self.syntaxes.syntaxes()[self.syntax].name
     }
 

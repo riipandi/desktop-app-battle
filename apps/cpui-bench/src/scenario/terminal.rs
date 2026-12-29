@@ -250,8 +250,10 @@ impl Bench {
             "/bin/sh".into(),
             vec![
                 "-c".into(),
-                "ls -la --color=always / 2>/dev/null || ls -laG /; printf '\\033[31mred\\033[0m \
-                 \\033[1;32mbold green\\033[0m \\033[4munderline\\033[0m \\033[38;2;255;140;0mtruecolor\\033[0m\\n'"
+                // The same in every app: a listing with colors, text styles, ANSI colors, a prompt.
+                "CLICOLOR_FORCE=1 ls -laG /usr; \
+                 printf '\\033[38;2;255;100;0mtrue color\\033[0m \\033[1mbold\\033[0m \\033[4munderline\\033[0m \\033[7minverse\\033[0m\\n'; \
+                 printf 'ansi:'; for c in 1 2 3 4 5 6; do printf ' \\033[3%sm%s\\033[0m' $c color$c; done; printf '\\n$ '; exec cat"
                     .into(),
             ],
         )

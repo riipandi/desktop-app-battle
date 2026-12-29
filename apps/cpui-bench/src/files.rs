@@ -679,7 +679,6 @@ impl FilesState {
 
     pub fn status(&self) -> String {
         use crate::app::{format_duration, thousands};
-        let bytes = |n: u64| format!("{:.1} MB", n as f64 / 1_048_576.0);
         let mut parts = Vec::new();
         match &self.phase {
             Phase::Empty => return String::new(),
@@ -703,6 +702,13 @@ impl FilesState {
                 }
                 if let Some(ms) = self.parse_ms() {
                     parts.push(format!("Opened in {}", format_duration(ms)));
+                }
+                if let Some(track) = &self.sort_track
+                    && let Some(done) = track.done_at
+                    && let Some(name) = self.csv.headers.get(track.column)
+                {
+                    let ms = done.duration_since(track.requested).as_secs_f64() * 1000.0;
+                    parts.push(format!("Sorted by {name} in {}", format_duration(ms)));
                 }
             }
         }

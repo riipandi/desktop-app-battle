@@ -121,7 +121,6 @@ impl View {
 pub struct Palette {
     pub series: [Color; SERIES],
     pub categories: [Color; CATEGORIES],
-    pub text: Color,
     pub muted: Color,
     pub grid: Color,
     pub surface: Color,
@@ -138,7 +137,6 @@ impl Palette {
         Palette {
             series,
             categories,
-            text: theme.foreground,
             muted: theme.muted_foreground,
             grid: theme.border,
             surface: theme.surface,

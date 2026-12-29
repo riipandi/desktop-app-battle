@@ -7,7 +7,7 @@
 //! no right-to-left mirroring (it is on the roadmap): the RTL toggle below flips the order and
 //! alignment of the demo's rows by hand. Text itself is shaped and ordered by cpui (bidi).
 
-use cpui::{Color, Place, Sizing, Ui};
+use cpui::{Align, Color, Place, Sizing, Ui};
 
 /// Items of a row in reading order: reversed when the layout is right-to-left.
 fn order(count: usize, rtl: bool) -> Vec<usize> {
@@ -18,207 +18,132 @@ fn order(count: usize, rtl: bool) -> Vec<usize> {
     items
 }
 
-fn swatch(ui: &mut Ui<'_>, label: &str, color: Color) {
+const PARAGRAPH: &str = "Layout is computed by flexbox rules: this paragraph wraps inside a box \
+with a minimum and a maximum width, and the box grows with its text.";
+
+/// A filled box with a caption, as wide as `width` asks.
+fn boxed(ui: &mut Ui<'_>, width: impl Into<Sizing>, rtl: bool, caption: &str) {
+    let theme = ui.theme();
     ui.row()
-        .px(12)
-        .py(8)
-        .rounded_md()
-        .bg(color)
-        .items_center()
+        .w(width)
+        .p(8)
+        .rounded(theme.radius)
+        .bg(theme.muted)
+        .when(rtl, |row| row.justify_end())
         .children(|ui| {
-            ui.text(label).text_sm();
+            ui.text(caption);
         });
 }
-
-fn section(ui: &mut Ui<'_>, rtl: bool, title: &str, body: impl FnOnce(&mut Ui<'_>)) {
-    ui.column().w_fill().gap(8).children(|ui| {
-        ui.row()
-            .w_fill()
-            .when(rtl, |row| row.justify_end())
-            .children(|ui| {
-                ui.text(title).font_medium();
-            });
-        body(ui);
-    });
-}
-
-const PARAGRAPH: &str = "Flexible boxes share the room they are given. Text wraps at the width \
-of its container, and a container with a maximum width keeps long lines short however wide the \
-window is.";
-const PARAGRAPH_AR: &str = "تتقاسم الصناديق المرنة المساحة المتاحة لها. يلتف النص عند عرض \
-الحاوية، والحاوية ذات الحد الأقصى للعرض تحافظ على قِصَر الأسطر مهما اتسعت النافذة.";
 
 /// The demo: nested flex, a grid with spans, wrapping text, min and max limits and an overlay.
 pub fn demo(ui: &mut Ui<'_>, rtl: &mut bool) {
     let theme = ui.theme();
-    let window = ui.window_size();
-    let tint = [
-        theme.accent.alpha(0.25),
-        theme.success.alpha(0.25),
-        theme.warning.alpha(0.25),
-        theme.danger.alpha(0.25),
-    ];
     let mirrored = *rtl;
     ui.scroll().fill().p(16).gap(16).children(|ui| {
         ui.row().w_fill().items_center().gap(12).children(|ui| {
-            ui.heading("Layout Demo");
-            ui.spacer();
-            ui.switch(rtl, "Right to left");
-        });
-
-        section(ui, mirrored, "Nested rows and columns", |ui| {
-            ui.row().w_fill().gap(12).children(|ui| {
-                for column in order(3, mirrored) {
-                    // 1 : 2 : 1 of the width, whatever the window is.
-                    let weight = if column == 1 { 2.0 } else { 1.0 };
-                    ui.column()
-                        .w(Sizing::Grow(weight))
-                        .gap(8)
-                        .p(8)
-                        .rounded_md()
-                        .bg_muted()
-                        .children(|ui| {
-                            ui.text(format!("Column {}", column + 1)).text_sm().muted();
-                            for row in 0..2 {
-                                ui.row().w_fill().gap(6).children(|ui| {
-                                    for cell in order(column + 2, mirrored) {
-                                        swatch(
-                                            ui,
-                                            &format!("{}.{}", row + 1, cell + 1),
-                                            tint[cell % 4],
-                                        );
-                                    }
-                                });
-                            }
-                        });
-                }
-            });
-        });
-
-        section(ui, mirrored, "Grid, 1 : 2 : 1 with spans", |ui| {
-            // cpui's grid has equal columns only; a span of two gives the middle column twice
-            // the width.
-            ui.grid_cols(4).gap(8).children(|ui| {
-                let cells: [(&str, u32); 6] = [
-                    ("1fr", 1),
-                    ("2fr", 2),
-                    ("1fr", 1),
-                    ("4fr, a full row", 4),
-                    ("2fr", 2),
-                    ("2fr", 2),
-                ];
-                let indexes = if mirrored {
-                    // Mirror within each row of the grid: [0 1 2] [3] [4 5] -> [2 1 0] [3] [5 4].
-                    vec![2, 1, 0, 3, 5, 4]
-                } else {
-                    vec![0, 1, 2, 3, 4, 5]
-                };
-                for index in indexes {
-                    let (label, span) = cells[index];
-                    ui.row()
-                        .px(12)
-                        .py(8)
-                        .rounded_md()
-                        .bg(tint[index % 4])
-                        .col_span(span)
-                        .children(|ui| {
-                            ui.text(label).text_sm();
-                        });
-                }
-            });
-        });
-
-        section(ui, mirrored, "Wrapping text", |ui| {
-            ui.row()
-                .w_fill()
-                .when(mirrored, |row| row.justify_end())
-                .children(|ui| {
-                    ui.column()
-                        .max_w(360)
-                        .p(12)
-                        .rounded_md()
-                        .bg_muted()
-                        .children(|ui| {
-                            ui.text(if mirrored { PARAGRAPH_AR } else { PARAGRAPH });
-                        });
-                });
-        });
-
-        section(
-            ui,
-            mirrored,
-            "Minimum, maximum and percentage sizes",
-            |ui| {
-                ui.row().w_fill().gap(8).children(|ui| {
-                    for index in order(3, mirrored) {
-                        match index {
-                            0 => ui
-                                .row()
-                                .w_fill()
-                                .min_w(120)
-                                .max_w(240)
-                                .p(8)
-                                .rounded_md()
-                                .bg(tint[0])
-                                .children(|ui| {
-                                    ui.text("min 120, max 240").text_sm();
-                                }),
-                            1 => ui
-                                .row()
-                                .w(Sizing::Percent(0.25))
-                                .p(8)
-                                .rounded_md()
-                                .bg(tint[1])
-                                .children(|ui| {
-                                    ui.text("25%").text_sm();
-                                }),
-                            _ => ui
-                                .row()
-                                .w_fill()
-                                .p(8)
-                                .rounded_md()
-                                .bg(tint[2])
-                                .children(|ui| {
-                                    ui.text("the rest").text_sm();
-                                }),
+            for item in order(3, mirrored) {
+                match item {
+                    0 => {
+                        ui.heading("Layout Demo");
+                    }
+                    1 => {
+                        ui.spacer();
+                    }
+                    _ => {
+                        let caption = if mirrored {
+                            "Left to Right"
+                        } else {
+                            "Right to Left"
+                        };
+                        if ui.button(caption).clicked() {
+                            *rtl = !mirrored;
                         }
                     }
-                });
-            },
-        );
-
-        section(ui, mirrored, "Items wrap onto the next line", |ui| {
-            ui.flow().w_fill().gap(8).children(|ui| {
-                for (n, name) in ["flex", "grid", "stack", "flow", "overlay", "scroll", "wrap"]
-                    .into_iter()
-                    .enumerate()
-                {
-                    swatch(ui, name, tint[n % 4]);
                 }
-            });
+            }
+        });
+
+        // Nested rows and columns: three equal columns, each a box above a row of two.
+        ui.row().w_fill().gap(12).children(|ui| {
+            for column in order(3, mirrored) {
+                ui.column()
+                    .w(Sizing::Grow(1.0))
+                    .gap(8)
+                    .p(8)
+                    .border(1, theme.border)
+                    .rounded(theme.radius)
+                    .children(|ui| {
+                        let name = ["Sidebar", "Content", "Inspector"][column];
+                        boxed(ui, Sizing::FILL, mirrored, name);
+                        ui.row().w_fill().gap(4).children(|ui| {
+                            for cell in order(2, mirrored) {
+                                boxed(ui, Sizing::Grow(1.0), mirrored, ["A", "B"][cell]);
+                            }
+                        });
+                    });
+            }
+        });
+
+        // cpui's grid has equal columns only: four tracks, the cells span 1, 2, 1 and then 2, 2.
+        ui.grid_cols(4).gap(8).children(|ui| {
+            for row in [&[("1fr", 1), ("2fr", 2), ("1fr", 1)][..], &[("2fr", 2); 2]] {
+                for cell in order(row.len(), mirrored) {
+                    let (caption, span) = row[cell];
+                    ui.row()
+                        .p(8)
+                        .rounded(theme.radius)
+                        .bg(theme.muted)
+                        .col_span(span)
+                        .when(mirrored, |row| row.justify_end())
+                        .children(|ui| {
+                            ui.text(caption);
+                        });
+                }
+            }
+        });
+
+        // A box with a minimum and a maximum width around wrapping text, and a pinned badge.
+        ui.row().w_fill().gap(12).items_start().children(|ui| {
+            for item in order(2, mirrored) {
+                if item == 0 {
+                    ui.column()
+                        .w_fill()
+                        .min_w(160)
+                        .max_w(260)
+                        .p(8)
+                        .rounded(theme.radius)
+                        .bg(theme.muted)
+                        .children(|ui| {
+                            ui.text(PARAGRAPH).text_align(if mirrored {
+                                Align::End
+                            } else {
+                                Align::Start
+                            });
+                        });
+                } else {
+                    // No absolute position inside a container: the badge is aligned to the corner.
+                    ui.row()
+                        .w_fill()
+                        .h(96)
+                        .items_start()
+                        .p(8)
+                        .rounded(theme.radius)
+                        .bg(theme.surface)
+                        .border(1, theme.border)
+                        .when(!mirrored, |row| row.justify_end())
+                        .children(|ui| {
+                            ui.row()
+                                .px(8)
+                                .rounded(theme.radius)
+                                .bg(theme.accent)
+                                .children(|ui| {
+                                    ui.text("Overlay").text_color(Color::hex(0xFFFFFF));
+                                });
+                        });
+                }
+            }
         });
     });
-
-    // An overlay takes no room in the layout; it is placed at a window position, mirrored for RTL.
-    let width = 150.0;
-    let x = if mirrored {
-        16.0
-    } else {
-        window.0 - width - 16.0
-    };
-    ui.overlay(Place::At(x, 56.0))
-        .w(width)
-        .p(8)
-        .bg_surface()
-        .bordered()
-        .rounded_md()
-        .shadow_sm()
-        .children(|ui| {
-            ui.text("Overlay").font_medium().text_sm();
-            ui.text("Placed at a window position, above the content.")
-                .muted()
-                .text_sm();
-        });
 }
 
 /// A deterministic tree of exactly `budget` nodes: nested containers that alternate between

@@ -12,7 +12,6 @@ use serde_json::{Map, Value, json};
 use super::{SETTLE, fail, insert_percentiles, run_stage_age};
 use crate::app::Bench;
 use crate::charts::{self, DOMAIN, HoverProbe, POINTS_PER_S, SERIES, View};
-use crate::charts_ui::plot_of;
 use crate::cli::Scenario;
 use crate::metrics::{self, ms};
 
@@ -113,7 +112,7 @@ impl Bench {
                 let at = self
                     .charts
                     .view
-                    .to_screen(plot_of(rect), data.xs[point], data.ys[point]);
+                    .to_screen(rect, data.xs[point], data.ys[point]);
                 self.charts.pointer_override = Some(at);
                 self.charts.probe = Some(HoverProbe {
                     at: Instant::now(),
