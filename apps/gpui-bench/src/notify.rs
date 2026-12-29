@@ -1,7 +1,8 @@
 //! System notifications: when "Insert 10,000 Rows" finishes, a notification with a `Show`
-//! action brings the main window to the front. GPUI 0.2.2 has no notification API, so this is
-//! the `notify-rust` crate (macOS: `NSUserNotificationCenter`, which works unbundled and has no
-//! permission prompt; other platforms are not wired).
+//! action brings the main window to the front. GPUI's `App::show_system_notification` does
+//! nothing outside an app bundle, so this is the `notify-rust` crate (macOS:
+//! `NSUserNotificationCenter`, which works unbundled and has no permission prompt; other platforms
+//! are not wired).
 
 use std::sync::Arc;
 

@@ -1,5 +1,5 @@
 //! The editor: a plain textarea and a code editor with syntax highlighting, both on the same
-//! hand-built core (`buffer.rs`, `highlight.rs`). GPUI 0.2.2 has no multi-line text widget:
+//! hand-built core (`buffer.rs`, `highlight.rs`). GPUI has no multi-line text widget:
 //! this is a virtualized list of lines (`uniform_list`) plus an input handler for the platform
 //! text input (IME). Used in the Editor route and in the Editor window (File > Open Editor).
 //!

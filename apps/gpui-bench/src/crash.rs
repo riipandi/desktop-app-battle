@@ -1,7 +1,7 @@
 //! Crash handling: a panic on a background thread is caught by a panic hook, which reports it
 //! to the UI instead of letting it vanish. The UI thread keeps running (a panic on another
 //! thread never unwinds into it) and shows an error banner. A panic on the main thread is left
-//! to the default hook (the app quits). GPUI 0.2.2 has no crash reporter of its own.
+//! to the default hook (the app quits). GPUI has no crash reporter of its own.
 
 use std::sync::OnceLock;
 

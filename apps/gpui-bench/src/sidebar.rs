@@ -90,7 +90,7 @@ impl Sidebar {
     }
 }
 
-/// A one-line tooltip (GPUI 0.2.2 has no ready tooltip view).
+/// A one-line tooltip (GPUI has no ready tooltip view).
 struct TooltipText(SharedString);
 
 impl Render for TooltipText {

@@ -31,8 +31,9 @@ pub const HISTORY: usize = 10_000;
 pub const SERIES_LEN: usize = 20_000;
 /// New points per second, per series.
 pub const POINTS_PER_SECOND: f64 = 60.0;
-/// A stroked path holds at most 65,535 vertices (lyon's `u16` index buffer in GPUI 0.2.2), so a
-/// series is drawn in pieces of this many points.
+/// A series is drawn in pieces of this many points. GPUI 0.2.2 needed that (a stroked path held
+/// at most 65,535 vertices); GPUI now keeps paths as curves without that limit, and the pieces
+/// stay until the chart is measured without them.
 const PATH_PIECE: usize = 1_500;
 /// Points and sparkline length of the data grid column.
 pub const SPARK_POINTS: usize = 32;

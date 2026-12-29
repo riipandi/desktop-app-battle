@@ -1,4 +1,4 @@
-//! macOS-style scrollbars (docs/design.md "Scrollbars"). GPUI 0.2.2 draws none: it only exposes
+//! macOS-style scrollbars (docs/design.md "Scrollbars"). GPUI draws none: it only exposes
 //! the numbers (`ScrollHandle::offset`/`max_offset`, `ListState::*_for_scrollbar`), so the bar is
 //! a `canvas` that reads them and handles the mouse itself.
 //!

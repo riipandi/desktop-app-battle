@@ -419,7 +419,7 @@ impl MainView {
     }
 }
 
-/// Mouse navigation buttons and trackpad swipes: GPUI 0.2.2 turns a two-finger swipe (and the
+/// Mouse navigation buttons and trackpad swipes: GPUI turns a two-finger swipe (and the
 /// back/forward buttons of a mouse) into `MouseButton::Navigate` presses.
 pub fn on_navigation_buttons(
     root: gpui::Stateful<Div>,

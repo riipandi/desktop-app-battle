@@ -1,5 +1,5 @@
 //! `--theme-file=<file.json>`: design tokens loaded from a file and reloaded when it changes.
-//! The watcher is `notify` (FSEvents on macOS); GPUI 0.2.2 has no file watching of its own.
+//! The watcher is `notify` (FSEvents on macOS); GPUI has no file watching of its own.
 
 use std::path::{Path, PathBuf};
 

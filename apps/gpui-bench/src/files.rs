@@ -278,7 +278,7 @@ impl FilesView {
         }
     }
 
-    /// The native open panel, then `open`. The panel has no type filter in GPUI 0.2.2, so
+    /// The native open panel, then `open`. The panel has no type filter in GPUI, so
     /// another file type is refused after it is chosen.
     pub fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog_task.is_some() {

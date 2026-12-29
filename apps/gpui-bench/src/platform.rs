@@ -1,6 +1,6 @@
-//! Platform code GPUI 0.2.2 does not offer: hiding the native traffic lights of a frameless
-//! window and starting a native window drag from a custom titlebar. macOS only; other
-//! platforms use `Window::start_window_move` or have nothing to do.
+//! AppKit calls through `objc2`, macOS only. Written for GPUI 0.2.2; 0.3.0 has its own API for two
+//! of them, not adopted here: `Window::set_native_titlebar_visibility` (traffic lights of a
+//! frameless window) and `Window::start_window_move` (drag from a custom titlebar).
 
 use gpui::Window;
 
@@ -397,7 +397,8 @@ mod mac {
     }
 
     /// Registers the submenu titled "Help" as NSApp's help menu, which makes AppKit add the
-    /// system search field to it. GPUI 0.2.2 only does this kind of registration for "Window".
+    /// system search field to it. GPUI registers only the
+    /// "Window" and Services menus.
     pub fn set_help_menu() {
         let Some(application) = AnyClass::get(c"NSApplication") else {
             return;
@@ -616,7 +617,7 @@ pub fn reduce_motion() -> bool {
 
 /// Whether scroll bars stay visible (System Settings "Show scroll bars" is "Always", or a mouse
 /// is connected and it is "Automatic"). Read again at most once a second, so changing the
-/// setting while the app runs is picked up without a notification (GPUI 0.2.2 has none).
+/// setting while the app runs is picked up without a notification (GPUI has none).
 ///
 /// `BATTLE_SCROLLBARS=always` or `overlay` overrides the system (screenshots and tests need a
 /// fixed look).

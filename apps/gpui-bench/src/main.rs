@@ -195,7 +195,7 @@ fn main() {
     };
     println!("PID={}", std::process::id());
     crash::install_hook();
-    // GPUI 0.2.2 has no folder API and installs no logger: both come from app_log.
+    // GPUI has no folder API and installs no logger: both come from app_log.
     let folders = app_log::resolve("dev.battle.gpui", None);
     match app_log::init(&folders, "gpui-bench", "gpui_bench") {
         Ok(path) => log::info!(

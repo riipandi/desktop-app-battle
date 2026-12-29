@@ -1,4 +1,4 @@
-//! The data grid of the main window, built from GPUI's list and layout primitives (GPUI 0.2.2
+//! The data grid of the main window, built from GPUI's list and layout primitives (GPUI
 //! ships no table widget): a sticky header row, a `uniform_list` of rows, sorting that runs on
 //! the background executor, and column resizing by dragging the header borders.
 //!
