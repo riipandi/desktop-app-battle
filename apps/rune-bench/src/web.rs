@@ -310,9 +310,11 @@ impl WebState {
 mod mac {
     use std::sync::mpsc::Sender;
 
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
     use rune::{Waker, WindowHandle};
     use wry::dpi::{LogicalPosition, LogicalSize, Position, Size};
-    use wry::{PageLoadEvent, WebView, WebViewBuilder};
+    use wry::{PageLoadEvent, WebView, WebViewBuilder, WebViewExtMacOS};
 
     use super::{Event, INIT_SCRIPT, allowed_url};
 
@@ -373,12 +375,30 @@ mod mac {
             });
         // Rune lends the window's raw handle for the length of the call; wry takes the content
         // view from it and keeps its own reference.
-        host.with_raw_handle(|handle| {
-            builder
-                .build_as_child(&handle)
-                .map_err(|e| Failed::Wry(e.to_string()))
-        })
-        .map_err(|_| Failed::NotReady)?
+        let view = host
+            .with_raw_handle(|handle| {
+                builder
+                    .build_as_child(&handle)
+                    .map_err(|e| Failed::Wry(e.to_string()))
+            })
+            .map_err(|_| Failed::NotReady)??;
+        raise_layer(&view);
+        Ok(view)
+    }
+
+    /// Rune's content layer has `zPosition` 1, so a plain subview (0) is drawn below it and stays
+    /// invisible. 2 is the value Rune gives the native views it hosts itself.
+    fn raise_layer(view: &WebView) {
+        let view = view.webview();
+        // SAFETY: a live `NSView` on the UI thread; `layer` may be nil, and a message to nil is
+        // skipped by the check.
+        unsafe {
+            let (): () = msg_send![&*view, setWantsLayer: true];
+            let layer: *mut AnyObject = msg_send![&*view, layer];
+            if let Some(layer) = layer.as_ref() {
+                let (): () = msg_send![layer, setZPosition: 2.0_f64];
+            }
+        }
     }
 }
 
