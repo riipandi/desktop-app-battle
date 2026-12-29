@@ -380,10 +380,9 @@ fn main() -> ExitCode {
     } else if let Some(theme) = theme {
         application = application.color_scheme(theme.scheme());
     }
-    if config.tray_only {
-        // macOS: start with the accessory activation policy (no Dock icon, not in Cmd+Tab).
-        application = application.accessory();
-    }
+    // `--tray-only` does not use `Application::accessory`: Rune then never builds its default menus
+    // (Hide, Quit, Window). The app starts with a window, so it is regular anyway; `sync_policy`
+    // makes it an accessory app when the last window closes.
     let handle = application.handle();
 
     for item in app::menu_items(

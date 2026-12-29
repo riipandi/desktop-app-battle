@@ -331,7 +331,7 @@ impl State {
             hide_dock,
             keep_running,
             main_shown: true,
-            policy_regular: !hide_dock,
+            policy_regular: true,
             about: None,
             about_icon: None,
             about_copied: false,

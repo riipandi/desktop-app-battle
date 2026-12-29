@@ -649,7 +649,10 @@ fn a_tray_only_app_shows_the_dock_and_menu_bar_only_while_a_window_is_open() {
         tray_only: true,
         ..Config::default()
     };
-    assert!(!State::new(Arc::new(tray_only), None).policy_regular);
+    assert!(
+        State::new(Arc::new(tray_only), None).policy_regular,
+        "starts with a window"
+    );
 }
 
 #[test]

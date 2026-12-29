@@ -77,7 +77,7 @@ pub fn focus(window: &rune::WindowHandle) {
 /// passed to the second process is not forwarded. Only for a process started from a bundle.
 #[cfg(target_os = "macos")]
 pub fn activate_other_instance(bundle_id: &str) -> bool {
-    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    use objc2_app_kit::NSRunningApplication;
     use objc2_foundation::NSString;
     let bundled =
         std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"));
@@ -91,8 +91,18 @@ pub fn activate_other_instance(bundle_id: &str) -> bool {
     let Some(other) = apps.iter().find(|a| a.processIdentifier() != me) else {
         return false;
     };
-    #[allow(deprecated)]
-    other.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    // macOS ignores `activateWithOptions` from this process, which is not active yet, and `open`
+    // would find this process instead of the other one. So `open` runs once this process is gone;
+    // it brings the other one forward and sends it a reopen event.
+    if let Some(path) = other.bundleURL().and_then(|url| url.path()) {
+        let script = "while kill -0 \"$0\" 2>/dev/null; do sleep 0.05; done; exec open -a \"$1\"";
+        let spawned = std::process::Command::new("/bin/sh")
+            .args(["-c", script, &me.to_string(), &path.to_string()])
+            .spawn();
+        if let Err(error) = spawned {
+            log::warn!("cannot bring the running app forward: {error}");
+        }
+    }
     true
 }
 
