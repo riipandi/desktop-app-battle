@@ -1126,7 +1126,7 @@ impl State {
         tx.set_color_scheme(self.scheme);
     }
 
-    fn note_recent(&mut self, label: &str) {
+    pub fn note_recent(&mut self, label: &str) {
         self.recent.retain(|r| r != label);
         self.recent.insert(0, label.to_string());
         self.recent.truncate(3);

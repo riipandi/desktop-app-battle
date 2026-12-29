@@ -1947,8 +1947,13 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
             s.open_editor(tx);
         }
         // Native menus and the tray menu cannot be opened from app code: the state is the main
-        // window ready, and the script clicks the menu bar / tray item.
-        "menu-app" | "menu-file" | "tray" => settle = Duration::from_millis(600),
+        // window ready (File > Recent has entries), and the script clicks the menu bar / tray item.
+        "menu-app" | "menu-file" | "tray" => {
+            for label in ["New Window", "Load from DB", "Fetch from HTTP"] {
+                s.note_recent(label);
+            }
+            settle = Duration::from_millis(600);
+        }
         _ => {}
     }
     s.state_run = Some(StateRun {
