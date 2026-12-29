@@ -98,6 +98,45 @@ The other windows have a native titlebar. Sizes are the content area, without th
 | Fonts       | 720×560  | not set       |
 | About       | 460×580  | not resizable |
 
+## Window contents
+
+What each window shows, top to bottom, so the apps match beyond the size. Text in backticks is
+word for word.
+
+- **Child window.** Opens centered over the main window; the next one opens 24 px right and down of
+  the one before. Drag area: title `Window <n>` on the left, then minimize and close on the right.
+  Content: `Window <n> of 5` (`font_size.lg`, semibold), `Opened in <time>` (secondary), the row's
+  detail if it was opened from a row, and `Close` at the bottom right.
+- **Editor.** Tabs `Plain Text` and `Code`, then the editor, then a status line at the bottom left:
+  `Ln <n>, Col <n> · 10,000 lines`. An editor whose framework does not report the caret shows only
+  the line count.
+- **Files page.** Header: `Open File…`, the file name, then on the right `Cancel` (only while
+  loading) and the switch `Watch`. Then the table or document. Status bar at the bottom:
+  `<n> rows · <n> columns · Opened in <time>`, then `· Sorted by <column> in <time>` once sorted.
+  Sorting shows the first row of the new order at the top.
+- **Layout Demo.** Title `Layout Demo` with the button `Right to Left` / `Left to Right` at the end
+  of the row. Three equal columns (`Sidebar`, `Content`, `Inspector`), each a box above a row of
+  `A` and `B`. A grid with `1fr` `2fr` `1fr`, then `2fr` `2fr`. A box between 160 and 260 px wide
+  with `Layout is computed by flexbox rules: this paragraph wraps inside a box with a minimum and a
+  maximum width, and the box grows with its text.`, next to a 96 px high area with the badge
+  `Overlay` pinned to its top end corner.
+- **Charts.** Three panels (`surface`, 1 px `border`, `radius.md`, `spacing.md` padding, semibold
+  title). `Live Metrics`: caption `4 series · 10,000 points each · 60 points per second` on the
+  right, the legend, and the line chart, 190 px high, 1.5 px lines on a fixed 0 to 100 scale with
+  labels at 0, 25, 50, 75, and 100. Below it, filling the window: `Items per Category`, 300 px
+  wide, with one horizontal bar per category in the accent color (name, bar, count) and `Reload`;
+  and `Scatter`, with the caption `100,000 points · <zoom>×`, 2 px points in the four series colors
+  (categories 5 to 8 at 55% opacity), and `Reset View` with a line that names the gestures. An app
+  whose framework has no pinch event adds zoom buttons.
+- **Terminal.** The grid only, edge to edge with padding; no header.
+- **Fonts.** The label `Mixed scripts` above its line (`font_size.lg`), then one row per font and
+  weight: the label in a 150 px column (secondary) and `Hamburgefonstiv 0123 äöü 漢字 🙂`
+  (`font_size.md`).
+- **About.** Centered: the app icon (72 px), the product name, `Version <v> (<hash>)`, the framework
+  label, the links `Documentation` and `Source`, and `Copy Version Info`. Then the scrollable
+  panel, which fills the window: `Credits and licenses`, one row per library (name and version on
+  the left, license on the right), and the font licenses.
+
 ## Motion
 
 Small, fast animations that confirm an action without slowing the user down. Durations and easing

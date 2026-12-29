@@ -280,6 +280,10 @@ The report shows the same screens for every app, light and dark. Two tools, by j
 
 Both need Screen Recording permission for the app that captures (granted by the user once).
 
+States that show the main window load 100,000 rows. The `terminal` state runs `ls -laG /usr` and
+prints a line of text styles and a line of ANSI colors, then a prompt, so it does not depend on the
+user's shell. The windows' contents are in [design.md](design.md#window-contents).
+
 | State            | What is on screen                                                    |
 | ---------------- | -------------------------------------------------------------------- |
 | `main`           | Main window with custom titlebar, list loaded from SQLite            |
@@ -293,8 +297,9 @@ Both need Screen Recording permission for the app that captures (granted by the 
 | `context`        | Context menu on a list row                                           |
 | `about`          | Custom About window                                                  |
 | `editor`         | Code editor tab with `sample.rs` (phase 2)                           |
-| `layout`         | Layout demo, LTR and RTL (phase 2)                                   |
-| `files-csv`      | CSV table sorted by a column (phase 2)                               |
+| `layout`         | Layout demo (phase 2)                                                |
+| `layout-rtl`     | Layout demo, right to left (phase 2)                                 |
+| `files-csv`      | CSV table sorted by `name`, ascending (phase 2)                      |
 | `files-md`       | Markdown document rendered (phase 2)                                 |
 | `webview`        | Web view on `https://browserleaks.com/webgl` (phase 2)               |
 | `charts`         | Charts window with the live chart running (phase 2)                  |
