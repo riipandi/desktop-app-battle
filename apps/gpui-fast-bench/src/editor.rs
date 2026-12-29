@@ -22,7 +22,7 @@ use gpui::{
     canvas, div, font, img, point, prelude::*, px, uniform_list,
 };
 
-use crate::actions::{Redo, Undo};
+use crate::actions::{Redo, UiState, Undo};
 use crate::buffer::{Buffer, Pos};
 use crate::fonts::Fonts;
 use crate::highlight::HighlightCache;
@@ -1042,6 +1042,11 @@ impl Render for EditorPanel {
             .flex_col()
             .flex_1()
             .min_w_0()
+            // The same base style as the main window: in the editor window this is the root.
+            .bg(theme.background)
+            .text_color(theme.text)
+            .font_family(cx.global::<Fonts>().sans.clone())
+            .text_size(px(theme.font_md * cx.global::<UiState>().zoom()))
             .p(px(theme.spacing_lg))
             .gap(px(theme.spacing_md))
             .child(

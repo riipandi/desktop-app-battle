@@ -537,7 +537,9 @@ pub fn register_global_handlers(cx: &mut App) {
         }
     });
     cx.on_action(move |_: &OpenEditor, cx| {
-        on_main(cx, |view, _, cx| view.open_editor_window(cx));
+        on_main(cx, |view, _, cx| {
+            view.open_editor_window(crate::editor::Kind::Plain, cx)
+        });
         note_recent(cx, "Open Editor");
     });
     cx.on_action(move |_: &ShowLayout, cx| {
