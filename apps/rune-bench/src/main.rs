@@ -23,6 +23,7 @@ mod http;
 mod images;
 mod interop;
 mod keymap;
+mod launch_events;
 mod layout;
 mod motion;
 mod platform;

@@ -73,8 +73,8 @@ pub fn focus(window: &rune::WindowHandle) {
 
 /// macOS: `open -n` starts a second process of a bundled app, which Launch Services does not
 /// prevent and `rune::single_instance` leaves alone for bundles. If another process with the
-/// same bundle id runs, bring it to the front and say so (the caller then exits). A link or file
-/// passed to the second process is not forwarded. Only for a process started from a bundle.
+/// same bundle id runs, bring it to the front, with the links and files this launch was for,
+/// and say so (the caller then exits). Only for a process started from a bundle.
 #[cfg(target_os = "macos")]
 pub fn activate_other_instance(bundle_id: &str) -> bool {
     use objc2_app_kit::NSRunningApplication;
@@ -95,9 +95,14 @@ pub fn activate_other_instance(bundle_id: &str) -> bool {
     // would find this process instead of the other one. So `open` runs once this process is gone;
     // it brings the other one forward and sends it a reopen event.
     if let Some(path) = other.bundleURL().and_then(|url| url.path()) {
-        let script = "while kill -0 \"$0\" 2>/dev/null; do sleep 0.05; done; exec open -a \"$1\"";
+        let script = "while kill -0 \"$0\" 2>/dev/null; do sleep 0.05; done; exec open -a \"$@\"";
         let spawned = std::process::Command::new("/bin/sh")
             .args(["-c", script, &me.to_string(), &path.to_string()])
+            .args(
+                crate::launch_events::take()
+                    .into_iter()
+                    .map(|item| item.url),
+            )
             .spawn();
         if let Err(error) = spawned {
             log::warn!("cannot bring the running app forward: {error}");
