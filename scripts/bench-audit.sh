@@ -116,7 +116,7 @@ AUDIT_JSON="$(jq -c '
 # ---- cargo deny --------------------------------------------------------------
 info "$KEY: cargo deny check ($(basename "$DENY_CONFIG"))"
 DENY_RC=0
-(cd "$DIR" && cargo deny --format json --manifest-path Cargo.toml --config "$DENY_CONFIG" check \
+(cd "$DIR" && cargo deny --format json --manifest-path "$PWD/Cargo.toml" --config "$DENY_CONFIG" check \
   >"$WORK/deny.stdout" 2>"$WORK/deny.stderr") || DENY_RC=$?
 # Diagnostics are JSON lines on stderr; keep only the JSON objects.
 jq -cR 'fromjson? | select(type == "object")' "$WORK/deny.stderr" >"$RAW_DENY" || true
@@ -150,8 +150,10 @@ GEIGER_JSON='{"skipped":true,"reason":"cargo-geiger not installed or --skip-geig
 if [[ $HAVE_GEIGER -eq 1 ]]; then
   info "$KEY: cargo geiger (this can take a few minutes)"
   GEIGER_RC=0
-  (cd "$DIR" && cargo geiger --output-format Json --manifest-path Cargo.toml \
+  (cd "$DIR" && cargo geiger --output-format Json --manifest-path "$PWD/Cargo.toml" \
     >"$RAW_GEIGER" 2>"$WORK/geiger.err") || GEIGER_RC=$?
+  # geiger writes absolute paths; keep the home folder out of the committed file.
+  sed "s|$HOME|~|g" "$RAW_GEIGER" >"$WORK/geiger.json" && cp "$WORK/geiger.json" "$RAW_GEIGER"
   if jq -e 'type == "object" and has("packages")' "$RAW_GEIGER" >/dev/null 2>&1; then
     # "used" counts code the build actually reaches; "unused" is the rest of the scanned files.
     GEIGER_JSON="$(jq -c --argjson rc "$GEIGER_RC" '
