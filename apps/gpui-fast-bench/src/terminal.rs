@@ -881,7 +881,7 @@ pub fn fixture(name: &str) -> PathBuf {
 }
 
 /// View > Terminal window size.
-pub const WINDOW_SIZE: (f32, f32) = (820.0, 520.0);
+pub const WINDOW_SIZE: (f32, f32) = (900.0, 600.0);
 
 #[cfg(test)]
 mod tests {
