@@ -1,7 +1,7 @@
 ---
 name: scout
 description: Fast read-only lookup. Use for small questions with a known target - find a file or symbol in vendor/ or apps/, check a crate version, list examples, read one doc page.
-model: claude-haiku-5-5
+model: haiku
 tools: Read, Grep, Glob, Bash, WebFetch
 ---
 

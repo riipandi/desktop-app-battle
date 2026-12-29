@@ -115,15 +115,15 @@ Several agents share this working tree and its index.
 
 ## Agents and skills
 
-Subagents in `.claude/agents/`:
+Subagents in `.claude/agents/` (each file sets its model):
 
-| Agent        | Model      | Use for                                                   |
-| ------------ | ---------- | --------------------------------------------------------- |
-| `researcher` | Sonnet 5.5 | Reading framework source and docs, filling research notes |
-| `executor`   | Sonnet 5.5 | Writing bench apps, scripts, and fixes                    |
-| `tester`     | Sonnet 5.5 | Running builds and benchmarks, recording results          |
-| `scout`      | Haiku 5.5  | Quick lookups: a file, symbol, or version                 |
-| `scribe`     | Haiku 5.5  | Small edits: formatting, tables, typos                    |
+| Agent        | Use for                                                   |
+| ------------ | --------------------------------------------------------- |
+| `researcher` | Reading framework source and docs, filling research notes |
+| `executor`   | Writing bench apps, scripts, and fixes                    |
+| `tester`     | Running builds and benchmarks, recording results          |
+| `scout`      | Quick lookups: a file, symbol, or version                 |
+| `scribe`     | Small edits: formatting, tables, typos                    |
 
 Skills in `.agents/skills/` (`.claude/skills` is a symlink to that folder):
 

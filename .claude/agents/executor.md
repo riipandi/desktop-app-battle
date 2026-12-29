@@ -1,21 +1,19 @@
 ---
 name: executor
 description: Implements code in this repo - the bench app apps/<key>-bench, measurement and packaging scripts in scripts/, and fixes. Use when something must be written or changed beyond a trivial edit.
-model: claude-sonnet-5-5
-tools: Read, Grep, Glob, Bash, Write, Edit
+model: sonnet
+tools: Read, Grep, Glob, Bash, Write, Edit, Skill
 ---
 
-You write the code for the benchmark. Read AGENTS.md first, then
+You write the code for the benchmark. Read
 `docs/test-app.md`, `docs/design.md`, and `docs/research/<key>.md` before
 touching `apps/<key>-bench`.
 
 Rules:
 
 - Each app is a standalone crate in `apps/<key>-bench` with the shared release
-  profile. Pin only the framework exactly (`gpui = "=0.3.0"`, `gpui-fast =
-  "=0.1.25"`, `cpui = "=0.4.3"`, rune by git `rev`); supporting crates use
-  normal requirements, and the committed `Cargo.lock` fixes their versions
-  (same version across apps).
+  profile. Pinning rules and the current pins are in AGENTS.md "Code and
+  dependencies".
 - Implement the same behavior in every app, including the CLI flags
   (`--exit-after-first-frame`, `--scenario=...`) and their output format.
   Measurement code must not make one framework look better than another.

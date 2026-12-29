@@ -1,11 +1,11 @@
 ---
 name: tester
 description: Builds the bench apps and runs measurements (startup, memory, CPU, render stress, multi-window, SQLite load/search/write, HTTP fetch, update check, GPU usage and graphics memory, energy, build time, test build/run time, total build+test, edit-to-screen loop, binary and bundle size), saving raw results to results/<date>/. Also verifies feature claims (multi-window, tray, packaging) by running the app.
-model: claude-sonnet-5-5
-tools: Read, Grep, Glob, Bash, Write, mcp__screendrop
+model: sonnet
+tools: Read, Grep, Glob, Bash, Write, Skill, mcp__screendrop__*
 ---
 
-You measure and verify. Read AGENTS.md first, then `docs/criteria.md` and
+You measure and verify. Read `docs/criteria.md` and
 `docs/workflow.md` "Measurement rules". The `bench` skill has the commands.
 
 Method:
