@@ -646,12 +646,12 @@ impl FilesView {
                 let time = format::duration(self.parse_ms.unwrap_or(0.0));
                 let mut text = match &self.content {
                     Content::Csv(csv) => format!(
-                        "{} rows \u{b7} {} columns \u{b7} Parsed in {time}",
+                        "{} rows \u{b7} {} columns \u{b7} Opened in {time}",
                         format::count(csv.table.rows()),
                         csv.table.columns()
                     ),
                     Content::Markdown(markdown) => format!(
-                        "{} blocks \u{b7} Rendered in {time}",
+                        "{} blocks \u{b7} Opened in {time}",
                         format::count(markdown.blocks.len())
                     ),
                     Content::None => String::new(),
@@ -729,19 +729,16 @@ impl FilesView {
                     .cursor_pointer()
                     .child(
                         div()
-                            .size(px(16.0))
+                            .w(px(28.0))
+                            .h(px(16.0))
+                            .p(px(2.0))
                             .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(if watch { theme.accent } else { theme.border })
-                            .bg(if watch { theme.accent } else { theme.surface })
-                            .text_size(px(theme.font_sm))
-                            .text_color(theme.background)
-                            .child(if watch { "\u{2713}" } else { "" }),
+                            .when(watch, |track| track.justify_end())
+                            .rounded_full()
+                            .bg(if watch { theme.accent } else { theme.border })
+                            .child(div().size(px(12.0)).rounded_full().bg(theme.text)),
                     )
-                    .child("Watch for Changes")
+                    .child("Watch")
                     .on_click(cx.listener(|this, _, window, cx| {
                         let on = !this.watch;
                         this.set_watch(on, window, cx)

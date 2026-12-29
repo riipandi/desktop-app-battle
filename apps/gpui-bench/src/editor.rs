@@ -159,7 +159,7 @@ impl Kind {
     fn label(self) -> &'static str {
         match self {
             Kind::Plain => "Plain Text",
-            Kind::Code => "Rust",
+            Kind::Code => "Code",
         }
     }
 }
