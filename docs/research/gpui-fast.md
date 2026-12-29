@@ -1097,15 +1097,15 @@ Every name below prints one JSON line that passes `scripts/check-schema.sh`, wit
       `editor-scroll`, `input-latency`, `layout-stress`, `resize`, `images`, `panic-bg`,
       `csv-load`, `csv-sort`, `md-load`, `md-scroll`, `file-watch`, `chart-stream`,
       `chart-interact`, `term-flood`, `term-echo`, `term-resize`, `webview`
-- [ ] Packaging: `update-install` (driven by `scripts/update-e2e.sh`)
+- [x] Packaging: `update-install` (driven by `scripts/update-e2e.sh`)
 - [ ] "Visible" and frame times are stamped at the presented frame, as schema.md defines; if the
       framework cannot report presentation, say so in `notes` (see KI-140)
 
 ### Packaging (test-app.md "Packaging stage")
 
 - [ ] `make bundles APP=<key>`: `.app` and `.dmg`, ad-hoc signature valid, DMG layout correct
-- [ ] `battle-<key>://` scheme and `.csv`, `.md`, `.json` file types registered
-- [ ] `make update-e2e APP=<key>` passes, tampered update rejected
+- [x] `battle-<key>://` scheme and `.csv`, `.md`, `.json` file types registered
+- [x] `make update-e2e APP=<key>` passes, tampered update rejected
 
 ### Screenshots (test-app.md "Screenshots")
 
@@ -1277,10 +1277,12 @@ hot-reload trial.
 ## Next steps
 
 1. Decide the two open questions below.
-2. Parity and packaging (phase 5): `make bundles APP=gpui-fast` and `make update-e2e APP=gpui-fast`
-   (the bundle id, file types, and `battle-gpui-fast://` are in the code and untested), the
-   hands-on checks of `docs/VERIFY.md`, `--state` screenshots light and dark, and a comparison of
-   every state with and without `GPUI_VIEW_RETENTION=0` to catch stale frames.
+2. Packaging is done (2026-12-30, 0.1.25): `make bundles`, `make update-e2e` (tampered update
+   rejected), and, from the bundle with `open -a`, `battle-gpui-fast://route/files` cold,
+   `battle-gpui-fast://row/12`, `data.csv`, and `doc.md` warm; `open -n` left one process. A link
+   clicked in a browser was not tried. Still to do: the hands-on checks of `docs/VERIFY.md`,
+   `--state` screenshots light and dark, and a comparison of every state with and without
+   `GPUI_VIEW_RETENTION=0` to catch stale frames.
 3. The headline run (phase 6): retention and scroll layers on, as shipped; add a labeled
    `GPUI_VIEW_RETENTION=0` run. Check first whether the `scroll` scenario engages scroll layers
    (`scroll_to_item` once per frame may not count as a scroll).

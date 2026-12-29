@@ -36,8 +36,15 @@ flowchart LR
 - The full benchmark has not run for any app. A quick run on 2026-12-06
   (`results/2026-12-06-quick/`) covers CPUI fully and Rune partly (startup, idle, scroll); it
   stopped when Rune's scenarios timed out with its window covered (KI-074). GPUI's startup hung
-  under `hyperfine` in the same session. Plan two hours or more per app for phase 5, with the
-  screen left free.
+  under `hyperfine` in the same session (likely cause found and launches
+  time-limited on 2026-12-30, KI-154). Plan two
+  hours or more per app for phase 5, with the screen left free.
+
+## Update (2026-12-30)
+
+- GPUI Fast is packaged and passes `make update-e2e` (phase 3). Its screenshots are still to do.
+- Order decided by the user: full parity of the four apps first, `VERIFY.md` once for all four apps,
+  then the full benchmark.
 
 ## How to resume
 
@@ -66,16 +73,16 @@ each new scenario passes `scripts/check-schema.sh`.
 
 ## Phase 2: batch C
 
-| Item                                      | Needs first                                                                                       | Scenarios                                                    |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| 9 Single instance and deep link           | Bundled `.app` for URL scheme registration (phase 3)                                              | none                                                         |
-| 10 Dock badge, Dock menu, launch at login |                                                                                                   | none                                                         |
-| 11 Keychain                               |                                                                                                   | none                                                         |
-| 12 Animation                              |                                                                                                   | none                                                         |
-| 13 Web view (`browserleaks.com/webgl`)    | Internet                                                                                          | `webview`                                                    |
-| 16 Files window (CSV, Markdown, watch)    | `scripts/file-fixtures.sh`                                                                        | `csv-load`, `csv-sort`, `md-load`, `md-scroll`, `file-watch` |
-| 18 Charts window                          | Seed tables `metrics`, `points`                                                                   | `chart-stream`, `chart-interact`                             |
-| 19 Terminal window                        | [`research/terminal-engine.md`](research/terminal-engine.md): `rio-vt` 0.5.32, shared key encoder | `term-flood`, `term-echo`, `term-resize`                     |
+| Item                                      | Needs first                                                                                      | Scenarios                                                    |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| 9 Single instance and deep link           | Bundled `.app` for URL scheme registration (phase 3)                                             | none                                                         |
+| 10 Dock badge, Dock menu, launch at login |                                                                                                  | none                                                         |
+| 11 Keychain                               |                                                                                                  | none                                                         |
+| 12 Animation                              |                                                                                                  | none                                                         |
+| 13 Web view (`browserleaks.com/webgl`)    | Internet                                                                                         | `webview`                                                    |
+| 16 Files window (CSV, Markdown, watch)    | `scripts/file-fixtures.sh`                                                                       | `csv-load`, `csv-sort`, `md-load`, `md-scroll`, `file-watch` |
+| 18 Charts window                          | Seed tables `metrics`, `points`                                                                  | `chart-stream`, `chart-interact`                             |
+| 19 Terminal window                        | [`research/terminal-engine.md`](research/terminal-engine.md): `rio-vt` 0.6.0, shared key encoder | `term-flood`, `term-echo`, `term-resize`                     |
 
 Item 19 uses the shared encoder in `shared/term_input.rs` (done, `c9f433c`): copy it unchanged into
 each app's `src/`; `make check-shared` verifies the copies match.
