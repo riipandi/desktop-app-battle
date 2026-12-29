@@ -1,4 +1,4 @@
-//! The terminal engine without any UI: `rio-vt` 0.5.32 (grid, parser, scrollback, selection,
+//! The terminal engine without any UI: `rio-vt` 0.6.0 (grid, parser, scrollback, selection,
 //! reflow, and the PTY with its reader thread). Follows `docs/research/terminal-engine.md`.
 //! The reader thread parses PTY output into the grid and tells the UI through `Wake`; the UI
 //! takes a snapshot of the rows that changed (`sync`) and draws them.

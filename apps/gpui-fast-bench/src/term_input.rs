@@ -1,6 +1,6 @@
 //! Terminal input encoder shared by the three bench apps (`rune`, `cpui`, `gpui`).
 //!
-//! `rio-vt` 0.5.32 parses PTY output but has no key, mouse, or paste encoders (KI-026). This file
+//! `rio-vt` 0.6.0 parses PTY output but has no key or mouse encoders (KI-026). This file
 //! turns plain input events into the bytes a terminal program expects on its stdin. It depends on
 //! `std` only and defines its own event types, so every app copies it **unchanged** into
 //! `apps/<key>-bench/src/term_input.rs` (`scripts/check-shared.sh` compares SHA-256 sums).

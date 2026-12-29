@@ -1469,7 +1469,7 @@ pub async fn run(
                 json!(r2(elapsed_ms(started, last.max(visible)))),
             );
             notes.push(
-                "/bin/cat of term-10mb.txt through a PTY into rio-vt 0.5.32 (Machine reader \
+                "/bin/cat of term-10mb.txt through a PTY into rio-vt 0.6.0 (Machine reader \
                  thread); drain_done_ms ends when the reader thread reports the child exited, \
                  after it parsed everything; drain_visible_ms ends at a presented frame after \
                  that, whose paint synced the grid; rows are shaped again only when the engine \
