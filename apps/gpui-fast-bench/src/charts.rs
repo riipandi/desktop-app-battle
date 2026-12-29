@@ -168,11 +168,16 @@ pub struct Viewport {
 
 impl Viewport {
     pub const FULL: Viewport = Viewport {
-        x0: -2.0,
-        x1: 102.0,
-        y0: -2.0,
-        y1: 102.0,
+        x0: 0.0,
+        x1: 100.0,
+        y0: 0.0,
+        y1: 100.0,
     };
+
+    /// How far the view is zoomed in: 1 shows the full range.
+    pub fn zoom_factor(self) -> f32 {
+        (Self::FULL.x1 - Self::FULL.x0) / (self.x1 - self.x0)
+    }
 
     /// Data to pixels inside a plot `width` x `height` (y grows upward in the data).
     pub fn to_screen(self, x: f32, y: f32, width: f32, height: f32) -> (f32, f32) {
@@ -520,6 +525,13 @@ impl ChartsView {
         cx.notify();
     }
 
+    /// Shows the full range again.
+    pub fn reset_view(&mut self, cx: &mut Context<Self>) {
+        self.view.set(Viewport::FULL);
+        self.hover = None;
+        cx.notify();
+    }
+
     /// Moves the scatter by a drag of `(dx, dy)` pixels.
     pub fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         let (width, height) = self.plot_size();
@@ -538,7 +550,7 @@ impl ChartsView {
         Some(bounds.origin + gpui::point(px(x), px(y)))
     }
 
-    fn card(&self, theme: Theme, title: &str) -> gpui::Div {
+    fn card(&self, theme: Theme, title: &str, caption: String) -> gpui::Div {
         div()
             .flex()
             .flex_col()
@@ -550,9 +562,21 @@ impl ChartsView {
             .bg(theme.surface)
             .child(
                 div()
-                    .text_size(px(theme.font_md))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title.to_string()),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(theme.font_md))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title.to_string()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme.font_sm))
+                            .text_color(theme.text_muted)
+                            .child(caption),
+                    ),
             )
     }
 
@@ -605,44 +629,44 @@ impl ChartsView {
         .size_full()
     }
 
+    /// Growth of the bars after a (re)load, 0 to 1: fast first, slow at the end.
+    fn bar_growth(&self) -> f32 {
+        let progress = self.bars.borrow().1.map_or(1.0, |at| {
+            (at.elapsed().as_secs_f64() * 1000.0 / BAR_MS).min(1.0)
+        });
+        (1.0 - (1.0 - progress).powi(3)) as f32
+    }
+
+    /// One row per category: name, bar, count.
     fn bar_chart(&self, theme: Theme) -> impl IntoElement {
-        let bars = self.bars.clone();
-        let window_started = self.started;
-        let _ = window_started;
-        canvas(
-            |bounds, _, _| bounds,
-            move |bounds, _, window, _| {
-                window.paint_quad(fill(bounds, theme.background));
-                let bars = bars.borrow();
-                let (items, started) = &*bars;
-                if items.is_empty() {
-                    return;
-                }
-                let progress = started.map_or(1.0, |at| {
-                    (at.elapsed().as_secs_f64() * 1000.0 / BAR_MS).min(1.0)
-                });
-                // Ease out: fast first, slow at the end.
-                let eased = 1.0 - (1.0 - progress).powi(3);
-                let top = items.iter().map(|item| item.1).max().unwrap_or(1).max(1) as f32;
-                let slot = f32::from(bounds.size.width) / items.len() as f32;
-                let plot_height = f32::from(bounds.size.height) - 18.0;
-                for (index, (_, count)) in items.iter().enumerate() {
-                    let height = plot_height * (*count as f32 / top) * eased as f32;
-                    let rect = Bounds::new(
-                        point(
-                            bounds.left() + px(index as f32 * slot + slot * 0.18),
-                            bounds.top() + px(plot_height - height),
+        let growth = self.bar_growth();
+        let bars = self.bars.borrow();
+        let top = bars.0.iter().map(|bar| bar.1).max().unwrap_or(1).max(1) as f32;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme.spacing_xs))
+            .text_size(px(theme.font_sm))
+            .text_color(theme.text_muted)
+            .children(bars.0.iter().map(|(name, count)| {
+                let share = *count as f32 / top * growth;
+                let shown = (*count as f32 * growth).round() as usize;
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme.spacing_sm))
+                    .child(div().w(px(64.0)).flex_none().child(name.clone()))
+                    .child(
+                        div().flex_1().h(px(14.0)).child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(share))
+                                .rounded(px(3.0))
+                                .bg(theme.accent),
                         ),
-                        size(px(slot * 0.64), px(height)),
-                    );
-                    window.paint_quad(fill(rect, theme.accent).corner_radii(px(3.0)));
-                }
-                if progress < 1.0 {
-                    window.request_animation_frame();
-                }
-            },
-        )
-        .size_full()
+                    )
+                    .child(div().w(px(46.0)).flex_none().child(format::count(shown)))
+            }))
     }
 
     fn scatter_chart(&self, theme: Theme) -> impl IntoElement {
@@ -687,19 +711,14 @@ impl ChartsView {
     }
 }
 
-/// Eight category colors from the theme's accent: hue steps, same saturation.
+/// Eight category colors: the four series colors, then the same at 55% opacity.
 fn category_colors(theme: &Theme) -> Vec<Rgba> {
+    let series = series_colors(theme);
     (0..8)
         .map(|index| {
-            let hue = (index as f32 / 8.0 + 0.58) % 1.0;
-            let color: Rgba = gpui::hsla(
-                hue,
-                0.65,
-                if theme.is_dark_theme() { 0.62 } else { 0.5 },
-                1.0,
-            )
-            .into();
-            color
+            let color = series[index % SERIES];
+            let a = if index < SERIES { color.a } else { 0.55 };
+            Rgba { a, ..color }
         })
         .collect()
 }
@@ -839,60 +858,67 @@ impl Render for ChartsView {
                 };
                 this.zoom_at(1.0 + lines * 0.08, local, cx);
             }));
-        let top = self.card(theme, "Live Metrics").child(legend).child(
-            div()
-                .when(self.show == Show::All, |chart| chart.h(px(190.0)))
-                .when(self.show != Show::All, |chart| chart.flex_1().min_h_0())
-                .child(self.line_chart(theme)),
-        );
-        let bars = self
-            .card(theme, "Items per Category")
-            // Wide enough that the longest category name ("groceries") fits its slot.
-            .w(px(420.0))
+        let labels = div()
+            .flex()
+            .flex_col()
+            .justify_between()
             .flex_none()
+            .text_size(px(theme.font_sm))
+            .text_color(theme.text_muted)
+            .children(["100", "75", "50", "25", "0"]);
+        let live_caption = format!(
+            "{SERIES} series \u{b7} {} points each \u{b7} {POINTS_PER_SECOND:.0} points per second",
+            format::count(HISTORY)
+        );
+        let top = self
+            .card(theme, "Live Metrics", live_caption)
+            .child(legend)
             .child(
                 div()
-                    .flex_1()
-                    .min_h_0()
-                    .relative()
-                    .child(self.bar_chart(theme))
-                    .child(
-                        // The category names sit in the 18 px the bars leave at the bottom.
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(18.0))
-                            .flex()
-                            .text_size(px(theme.font_sm - 2.0))
-                            .text_color(theme.text_muted)
-                            .children(self.bars.borrow().0.iter().map(|(name, _)| {
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .justify_center()
-                                    .overflow_hidden()
-                                    .child(name.clone())
-                            })),
-                    ),
-            )
+                    .flex()
+                    .gap(px(theme.spacing_sm))
+                    .when(self.show == Show::All, |chart| chart.h(px(190.0)))
+                    .when(self.show != Show::All, |chart| chart.flex_1().min_h_0())
+                    .child(labels)
+                    .child(div().flex_1().min_w_0().child(self.line_chart(theme))),
+            );
+        let bars = self
+            .card(theme, "Items per Category", String::new())
+            .w(px(300.0))
+            .flex_none()
+            .child(self.bar_chart(theme))
             .child(reload);
+        let reset = crate::ui::enabled_when(
+            crate::ui::button("scatter-reset", "Reset View", 104.0, 41, theme),
+            self.view.get() != Viewport::FULL,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx)));
         let scatter_card = self
-            .card(theme, "Scatter")
+            .card(
+                theme,
+                "Scatter",
+                format!(
+                    "{} points \u{b7} {:.1}\u{d7}",
+                    format::count(points),
+                    self.view.get().zoom_factor()
+                ),
+            )
             .flex_1()
             .min_w_0()
+            .child(scatter)
             .child(
                 div()
-                    .text_size(px(theme.font_sm))
-                    .text_color(theme.text_muted)
-                    .child(format!(
-                        "{} points \u{b7} scroll to zoom, drag to pan",
-                        format::count(points)
-                    )),
-            )
-            .child(scatter);
+                    .flex()
+                    .items_center()
+                    .gap(px(theme.spacing_md))
+                    .child(reset)
+                    .child(
+                        div()
+                            .text_size(px(theme.font_sm))
+                            .text_color(theme.text_muted)
+                            .child("Scroll to zoom, drag to pan."),
+                    ),
+            );
         match self.show {
             Show::All => root
                 .child(top)

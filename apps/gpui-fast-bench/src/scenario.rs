@@ -2014,7 +2014,7 @@ fn visible_ms(report: &OpReport) -> f64 {
     elapsed_ms(report.started, report.done_visible)
 }
 
-pub const STATES: [&str; 17] = [
+pub const STATES: [&str; 18] = [
     "editor",
     "webview",
     "terminal",
@@ -2022,6 +2022,7 @@ pub const STATES: [&str; 17] = [
     "files-csv",
     "files-md",
     "layout",
+    "layout-rtl",
     "images",
     "main",
     "main-native",
@@ -2047,12 +2048,11 @@ pub async fn prepare_state(
     this: WeakEntity<MainView>,
     cx: &mut AsyncWindowContext,
 ) -> Result<()> {
+    if has_db {
+        run_op(&this, cx, |view, window, cx| view.start_load(window, cx)).await?;
+    }
     match name {
-        "main" | "main-native" => {
-            if has_db {
-                run_op(&this, cx, |view, window, cx| view.start_load(window, cx)).await?;
-            }
-        }
+        "main" | "main-native" => {}
         "children" => {
             let receivers = this.update_in(cx, |view, _, cx| {
                 (0..3)
@@ -2074,8 +2074,9 @@ pub async fn prepare_state(
             })?;
             sleep(cx, 1.0).await;
         }
-        "layout" => {
-            this.update(cx, |view, cx| view.open_layout_window(cx))?;
+        "layout" | "layout-rtl" => {
+            let rtl = name == "layout-rtl";
+            this.update(cx, |view, cx| view.open_layout_window(rtl, cx))?;
         }
         "files-csv" | "files-md" => {
             let csv = name == "files-csv";

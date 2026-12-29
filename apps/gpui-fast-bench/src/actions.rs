@@ -543,7 +543,7 @@ pub fn register_global_handlers(cx: &mut App) {
         note_recent(cx, "Open Editor");
     });
     cx.on_action(move |_: &ShowLayout, cx| {
-        on_main(cx, |view, _, cx| view.open_layout_window(cx));
+        on_main(cx, |view, _, cx| view.open_layout_window(false, cx));
     });
     cx.on_action(move |_: &ToggleSidebar, cx| {
         on_main(cx, |view, _, cx| view.toggle_sidebar(cx));

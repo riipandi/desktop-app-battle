@@ -372,6 +372,8 @@ pub struct MainView {
     pub(crate) context_menu: Option<(usize, Point<Pixels>)>,
     root_focus: FocusHandle,
     pub(crate) list_focus: FocusHandle,
+    /// Where the main window is on screen: the first child opens centered over it.
+    window_bounds: Bounds<Pixels>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -389,6 +391,9 @@ impl MainView {
                 // The Dock badge counts the open child windows.
                 platform::set_dock_badge(shared.read(cx).children.len());
                 cx.notify();
+            }),
+            cx.observe_window_bounds(window, |view, window, _| {
+                view.window_bounds = window.bounds();
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 actions::sync_system_appearance(cx, Theme::is_dark_appearance(window.appearance()));
@@ -473,6 +478,7 @@ impl MainView {
             context_menu: None,
             root_focus: cx.focus_handle(),
             list_focus: cx.focus_handle().tab_index(20).tab_stop(true),
+            window_bounds: window.bounds(),
             _subscriptions: subscriptions,
         };
         // The grid starts with the first rows of the database, loaded off the UI thread.
@@ -528,7 +534,7 @@ impl MainView {
             return None;
         }
         let shared = self.shared.clone();
-        let mut bounds = Bounds::centered(None, size(px(400.), px(300.)), cx);
+        let mut bounds = Bounds::centered_at(self.window_bounds.center(), size(px(400.), px(300.)));
         if let Some(last) = last_origin {
             // Cascade 24 px right and down from the previous child; start over when the next
             // one would leave the display.
@@ -663,8 +669,8 @@ impl MainView {
         );
     }
 
-    /// View > Layout Demo (one instance).
-    pub fn open_layout_window(&mut self, cx: &mut Context<Self>) {
+    /// View > Layout Demo (one instance); `rtl` is the direction it starts in.
+    pub fn open_layout_window(&mut self, rtl: bool, cx: &mut Context<Self>) {
         if let Some(id) = self.shared.read(cx).layout_window
             && let Some(existing) = cx.windows().into_iter().find(|w| w.window_id() == id)
         {
@@ -686,12 +692,12 @@ impl MainView {
                 window_min_size: Some(size(px(480.), px(360.))),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 platform::announce_window(window, cx, "layout");
                 cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
-                    crate::layout_demo::LayoutView::new()
+                    crate::layout_demo::LayoutView::new(rtl)
                 })
             },
             move |handle, cx| {
@@ -2047,6 +2053,8 @@ impl Render for ChildView {
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_h_0()
                         .gap(px(theme.spacing_sm))
                         .p(px(theme.spacing_lg))
                         .child(
@@ -2071,9 +2079,12 @@ impl Render for ChildView {
                                 .clone()
                                 .map(|detail| div().truncate().child(detail)),
                         )
+                        .child(div().flex_1())
                         .child(
-                            button("close-window", "Close", 80.0, 2, theme)
-                                .on_click(|_, window, _| window.remove_window()),
+                            div().flex().justify_end().child(
+                                button("close-window", "Close", 80.0, 2, theme)
+                                    .on_click(|_, window, _| window.remove_window()),
+                            ),
                         ),
                 ),
             )

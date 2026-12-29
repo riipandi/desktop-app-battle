@@ -22,8 +22,8 @@ pub struct LayoutView {
 }
 
 impl LayoutView {
-    pub fn new() -> Self {
-        Self { rtl: false }
+    pub fn new(rtl: bool) -> Self {
+        Self { rtl }
     }
 }
 
@@ -68,6 +68,7 @@ impl Render for LayoutView {
                     .items_center()
                     .gap(px(theme.spacing_md))
                     .child(title("Layout Demo"))
+                    .child(div().flex_1())
                     .child(
                         button(
                             "layout-rtl",
