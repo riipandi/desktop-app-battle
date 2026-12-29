@@ -575,6 +575,11 @@ pub fn register_global_handlers(cx: &mut App) {
         on_main(cx, |view, window, cx| view.start_load(window, cx));
         note_recent(cx, "Load from DB");
     });
+    cx.on_action(move |_: &InsertRows, cx| {
+        if !cx.global::<UiState>().writing {
+            on_main(cx, |view, window, cx| view.start_insert(window, cx));
+        }
+    });
     cx.on_action(move |_: &FetchHttp, cx| {
         on_main(cx, |view, window, cx| {
             view.start_http_fetch(None, window, cx)

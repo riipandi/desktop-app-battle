@@ -1861,7 +1861,6 @@ impl MainView {
     fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let zoom = cx.global::<UiState>().zoom();
-        let writing = cx.global::<UiState>().writing;
         let fonts = cx.global::<Fonts>().clone();
         let query = self.search.read(cx).content().trim().to_string();
 
@@ -1891,11 +1890,6 @@ impl MainView {
                     }
                 }),
             )
-            .when(!writing, |root| {
-                root.on_action(cx.listener(|this, _: &actions::InsertRows, window, cx| {
-                    this.start_insert(window, cx)
-                }))
-            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
