@@ -440,7 +440,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         self.selecting = true;
         let pos = self.pos_for_point(event.position, window);
         self.move_to(pos, event.modifiers.shift, false, cx);
@@ -786,7 +786,7 @@ impl Render for EditorView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .size_full();
         let mut root = div()
             .id("editor")

@@ -280,7 +280,7 @@ pub fn begin_work(cx: &mut App) -> Arc<AtomicU8> {
                     .timer(next.saturating_duration_since(Instant::now()))
                     .await;
                 next += FRAME_INTERVAL;
-                if !cx.update(tick).unwrap_or(false) {
+                if !cx.update(tick) {
                     break;
                 }
             }

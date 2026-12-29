@@ -354,7 +354,7 @@ impl Render for ImagesView {
                                 .collect::<Vec<_>>()
                         }),
                     )
-                    .track_scroll(self.scroll.clone())
+                    .track_scroll(&self.scroll)
                     .h_full(),
                 )
                 .child(crate::scrollbar::scrollbar(
@@ -368,7 +368,7 @@ impl Render for ImagesView {
                 .into_any_element()
         };
         let progress = (self.state == State::Decoding && self.total > 0)
-            .then(|| self.loaded as f32 / self.total as f32);
+            .then_some(self.loaded as f32 / self.total as f32);
         div()
             .flex()
             .flex_col()
@@ -464,16 +464,14 @@ mod tests {
             cx.set_global(crate::fonts::Fonts::system());
             cx.set_global(crate::actions::UiState::default());
         });
-        let window = cx.update(|cx| {
-            cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+        let window =
+            crate::tests::open_window_in(cx, gpui::WindowOptions::default(), move |window, cx| {
                 cx.new(|cx| {
                     let mut view = ImagesView::new(dir, 0.0);
                     view.start(window, cx);
                     view
                 })
-            })
-            .expect("open window")
-        });
+            });
         let visual = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
         visual.run_until_parked();
         (window, visual)

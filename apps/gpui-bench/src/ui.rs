@@ -9,8 +9,8 @@ use gpui::{
     FocusHandle, FontWeight, Global, MouseButton, Pixels, Point, Render, ScrollStrategy,
     SharedString, Stateful, Subscription, Task, TitlebarOptions, UniformListScrollHandle, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowId,
-    WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*, px, rgb, size,
-    uniform_list,
+    WindowKind, WindowOptions, accesskit::Role, anchored, deferred, div, point, prelude::*, px,
+    rgb, size, uniform_list,
 };
 
 use crate::actions::{self, CHILD_CONTEXT, LIST_CONTEXT, UiState};
@@ -142,6 +142,9 @@ pub struct Shared {
     pub child_numbers: Vec<(WindowId, usize)>,
     /// Where the last child window was placed; the next one cascades from it.
     pub child_origin: Option<Point<Pixels>>,
+    /// Numbers of children being opened: a window opens a turn of the main loop after the
+    /// request (`open_window_then`), so a second request in the same turn must not reuse them.
+    pub pending_children: Vec<usize>,
     pub tray_clicks: u32,
 }
 
@@ -225,12 +228,35 @@ pub struct ResizeAnim {
 /// happened by then. Sends the `Instant` taken in the inner callback.
 pub fn frame_presented(window: &mut Window) -> async_channel::Receiver<Instant> {
     let (sender, receiver) = async_channel::bounded(1);
+    frame_presented_into(window, sender);
+    receiver
+}
+
+/// `frame_presented` with the channel supplied by the caller (for a window that does not exist
+/// yet when the receiver is needed).
+pub fn frame_presented_into(window: &mut Window, sender: async_channel::Sender<Instant>) {
     window.on_next_frame(move |window, _cx| {
         window.on_next_frame(move |_window, _cx| {
             sender.try_send(Instant::now()).ok();
         });
     });
-    receiver
+}
+
+/// `App::open_window` is asynchronous in GPUI 0.3: it returns a `Task` and the window exists a
+/// turn of the main loop later. Runs `done` with the handle once the window is open (or the
+/// request failed).
+pub fn open_window_then<V: Render + 'static>(
+    cx: &mut App,
+    options: WindowOptions,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    done: impl FnOnce(anyhow::Result<WindowHandle<V>>, &mut App) + 'static,
+) {
+    let task = cx.open_window(options, build);
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| done(result, cx));
+    })
+    .detach();
 }
 
 /// GPUI 0.2.2 cannot report the display refresh interval, so it is measured: the macOS
@@ -487,9 +513,16 @@ impl MainView {
         let (number, count, last_origin) = {
             let shared = self.shared.read(cx);
             let number = (1..=MAX_CHILDREN)
-                .find(|number| shared.child_numbers.iter().all(|(_, used)| used != number))
+                .find(|number| {
+                    !shared.pending_children.contains(number)
+                        && shared.child_numbers.iter().all(|(_, used)| used != number)
+                })
                 .unwrap_or(MAX_CHILDREN);
-            (number, shared.children.len(), shared.child_origin)
+            (
+                number,
+                shared.children.len() + shared.pending_children.len(),
+                shared.child_origin,
+            )
         };
         if count >= MAX_CHILDREN {
             return None;
@@ -508,9 +541,19 @@ impl MainView {
             }
         }
         let index = number - 1;
-        let mut first_frame = None;
+        self.shared.update(cx, |shared, _| {
+            shared.pending_children.push(number);
+            shared.child_origin = Some(bounds.origin);
+        });
+        // The window opens a turn of the main loop later (see `open_window_then`), so the
+        // presented-frame channel is made first and handed to the build closure.
+        let (presented_tx, first_frame) = async_channel::bounded(1);
+        let presented_rx = first_frame.clone();
         let requested = Instant::now();
-        let handle = cx.open_window(
+        let handle_shared = shared.clone();
+        let this = cx.weak_entity();
+        open_window_then(
+            cx,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 // Frameless: no titlebar options at all; the view draws its own controls.
@@ -520,25 +563,23 @@ impl MainView {
                 is_resizable: false,
                 ..Default::default()
             },
-            |window, cx| {
-                first_frame = Some(frame_presented(window));
+            move |window, cx| {
+                frame_presented_into(window, presented_tx);
                 platform::hide_traffic_lights(window);
                 platform::announce_window(window, cx, &format!("child-{}", index + 1));
-                cx.new(|cx| ChildView::new(index, detail, shared.clone(), window, cx))
+                cx.new(|cx| ChildView::new(index, detail, shared, window, cx))
             },
-        );
-        match handle {
-            Ok(handle) => {
-                self.shared.update(cx, |shared, cx| {
-                    shared.children.push(handle.window_id());
-                    shared.child_numbers.push((handle.window_id(), number));
-                    shared.child_origin = Some(bounds.origin);
-                    cx.notify();
-                });
-                // The child shows how long it took to get its first frame on screen.
-                if let Some(presented) = first_frame.clone() {
-                    cx.spawn(async move |_, cx| {
-                        if let Ok(at) = presented.recv().await {
+            move |handle, cx| match handle {
+                Ok(handle) => {
+                    handle_shared.update(cx, |shared, cx| {
+                        shared.pending_children.retain(|pending| *pending != number);
+                        shared.children.push(handle.window_id());
+                        shared.child_numbers.push((handle.window_id(), number));
+                        cx.notify();
+                    });
+                    // The child shows how long it took to get its first frame on screen.
+                    cx.spawn(async move |cx| {
+                        if let Ok(at) = presented_rx.recv().await {
                             let ms = crate::bench::ms(at.duration_since(requested));
                             handle
                                 .update(cx, |view, _, cx| {
@@ -550,14 +591,19 @@ impl MainView {
                     })
                     .detach();
                 }
-                first_frame
-            }
-            Err(error) => {
-                self.status = format!("open child failed: {error:#}").into();
-                cx.notify();
-                None
-            }
-        }
+                Err(error) => {
+                    handle_shared.update(cx, |shared, _| {
+                        shared.pending_children.retain(|pending| *pending != number);
+                    });
+                    this.update(cx, |view, cx| {
+                        view.status = format!("open child failed: {error:#}").into();
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            },
+        );
+        Some(first_frame)
     }
 
     /// "Choose Database…": a native open panel, then a reload from the chosen file.
@@ -587,7 +633,9 @@ impl MainView {
             return;
         }
         let bounds = Bounds::centered(None, size(px(620.), px(500.)), cx);
-        let handle = cx.open_window(
+        let shared = self.shared.clone();
+        open_window_then(
+            cx,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -605,12 +653,14 @@ impl MainView {
                     FontsView
                 })
             },
+            move |handle, cx| {
+                if let Ok(handle) = handle {
+                    shared.update(cx, |shared, _| {
+                        shared.fonts_window = Some(handle.window_id());
+                    });
+                }
+            },
         );
-        if let Ok(handle) = handle {
-            self.shared.update(cx, |shared, _| {
-                shared.fonts_window = Some(handle.window_id());
-            });
-        }
     }
 
     /// View > Layout Demo (one instance).
@@ -624,7 +674,9 @@ impl MainView {
             return;
         }
         let bounds = Bounds::centered(None, size(px(820.), px(620.)), cx);
-        let handle = cx.open_window(
+        let shared = self.shared.clone();
+        open_window_then(
+            cx,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -642,12 +694,14 @@ impl MainView {
                     crate::layout_demo::LayoutView::new()
                 })
             },
+            move |handle, cx| {
+                if let Ok(handle) = handle {
+                    shared.update(cx, |shared, _| {
+                        shared.layout_window = Some(handle.window_id());
+                    });
+                }
+            },
         );
-        if let Ok(handle) = handle {
-            self.shared.update(cx, |shared, _| {
-                shared.layout_window = Some(handle.window_id());
-            });
-        }
     }
 
     /// View > Charts (one instance): the live chart, the bar chart and the scatter plot.
@@ -663,7 +717,9 @@ impl MainView {
         let (width, height) = crate::charts::WINDOW_SIZE;
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let db = self.endpoints.db.clone();
-        let handle = cx.open_window(
+        let shared = self.shared.clone();
+        open_window_then(
+            cx,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -683,12 +739,14 @@ impl MainView {
                     view
                 })
             },
+            move |handle, cx| {
+                if let Ok(handle) = handle {
+                    shared.update(cx, |shared, _| {
+                        shared.charts_window = Some(handle.window_id());
+                    });
+                }
+            },
         );
-        if let Ok(handle) = handle {
-            self.shared.update(cx, |shared, _| {
-                shared.charts_window = Some(handle.window_id());
-            });
-        }
     }
 
     /// View > Web View (one instance): `browserleaks.com/webgl` in an embedded web view under a
@@ -704,7 +762,9 @@ impl MainView {
         }
         let (width, height) = crate::webview::WINDOW_SIZE;
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-        let handle = cx.open_window(
+        let shared = self.shared.clone();
+        open_window_then(
+            cx,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -724,12 +784,14 @@ impl MainView {
                     view
                 })
             },
+            move |handle, cx| {
+                if let Ok(handle) = handle {
+                    shared.update(cx, |shared, _| {
+                        shared.webview_window = Some(handle.window_id());
+                    });
+                }
+            },
         );
-        if let Ok(handle) = handle {
-            self.shared.update(cx, |shared, _| {
-                shared.webview_window = Some(handle.window_id());
-            });
-        }
     }
 
     /// View > Terminal (one instance): `command` (a program and its arguments) or, with `None`,
@@ -749,7 +811,9 @@ impl MainView {
         }
         let (width, height) = crate::terminal::WINDOW_SIZE;
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-        let handle = cx.open_window(
+        let shared = self.shared.clone();
+        open_window_then(
+            cx,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -769,12 +833,14 @@ impl MainView {
                     view
                 })
             },
+            move |handle, cx| {
+                if let Ok(handle) = handle {
+                    shared.update(cx, |shared, _| {
+                        shared.terminal_window = Some(handle.window_id());
+                    });
+                }
+            },
         );
-        if let Ok(handle) = handle {
-            self.shared.update(cx, |shared, _| {
-                shared.terminal_window = Some(handle.window_id());
-            });
-        }
     }
 
     /// Reads the `metrics` table once for the sparkline column of the grid.
@@ -806,7 +872,9 @@ impl MainView {
             return;
         }
         let bounds = Bounds::centered(None, size(px(820.), px(620.)), cx);
-        let handle = cx.open_window(
+        let shared = self.shared.clone();
+        open_window_then(
+            cx,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -827,12 +895,14 @@ impl MainView {
                     view
                 })
             },
+            move |handle, cx| {
+                if let Ok(handle) = handle {
+                    shared.update(cx, |shared, _| {
+                        shared.images_window = Some(handle.window_id());
+                    });
+                }
+            },
         );
-        if let Ok(handle) = handle {
-            self.shared.update(cx, |shared, _| {
-                shared.images_window = Some(handle.window_id());
-            });
-        }
     }
 
     /// File > Open Editor: the editor in its own window (one instance; a second request
@@ -847,7 +917,9 @@ impl MainView {
             return;
         }
         let bounds = Bounds::centered(None, size(px(900.), px(640.)), cx);
-        let handle = cx.open_window(
+        let shared = self.shared.clone();
+        open_window_then(
+            cx,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -865,16 +937,19 @@ impl MainView {
                     crate::editor::EditorPanel::new(crate::editor::Kind::Plain, cx)
                 });
                 if let Some(editor) = panel.read(cx).current() {
-                    window.focus(editor.read(cx).focus_handle_ref());
+                    let focus = editor.read(cx).focus_handle_ref().clone();
+                    window.focus(&focus, cx);
                 }
                 panel
             },
+            move |handle, cx| {
+                if let Ok(handle) = handle {
+                    shared.update(cx, |shared, _| {
+                        shared.editor_window = Some(handle.window_id());
+                    });
+                }
+            },
         );
-        if let Ok(handle) = handle {
-            self.shared.update(cx, |shared, _| {
-                shared.editor_window = Some(handle.window_id());
-            });
-        }
     }
 
     /// Opens the custom About window, or brings it to the front when it is already open.
@@ -895,7 +970,9 @@ impl MainView {
             ),
             cx,
         );
-        let handle = cx.open_window(
+        let shared = self.shared.clone();
+        open_window_then(
+            cx,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
@@ -909,12 +986,14 @@ impl MainView {
                 platform::announce_window(window, cx, "about");
                 cx.new(|cx| crate::about::AboutView::new(window, cx, false))
             },
+            move |handle, cx| {
+                if let Ok(handle) = handle {
+                    shared.update(cx, |shared, _| {
+                        shared.about_window = Some(handle.window_id());
+                    });
+                }
+            },
         );
-        if let Ok(handle) = handle {
-            self.shared.update(cx, |shared, _| {
-                shared.about_window = Some(handle.window_id());
-            });
-        }
     }
 
     pub fn begin_recording(
@@ -1123,6 +1202,8 @@ impl MainView {
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .role(Role::MenuItem)
+                .aria_label(label)
                 .px_3()
                 .py_1()
                 .cursor_pointer()
@@ -1161,7 +1242,7 @@ impl MainView {
                     this.confirm_delete_row(window, cx);
                 }),
             ));
-        // GPUI 0.2.2 has no context-menu widget: `deferred` + `anchored` place this div on top
+        // GPUI 0.3 has no context-menu widget: `deferred` + `anchored` place this div on top
         // of everything at the click position.
         Some(
             deferred(anchored().position(position).child(menu))
@@ -1180,8 +1261,11 @@ pub fn button(
     tab_index: isize,
     theme: Theme,
 ) -> Stateful<Div> {
+    let label: SharedString = label.into();
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
         .tab_index(tab_index)
         .border_2()
         .border_color(theme.surface_alt)
@@ -1199,7 +1283,7 @@ pub fn button(
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(move |style| style.bg(theme.border))
-        .child(label.into())
+        .child(label)
 }
 
 /// Dims a button and ignores its clicks while its work runs.
@@ -1654,6 +1738,8 @@ impl MainView {
             .child(
                 div()
                     .id("list")
+                    .role(Role::List)
+                    .aria_label("Items")
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -1742,7 +1828,7 @@ impl MainView {
                                                         .collect::<Vec<_>>()
                                                 }),
                                             )
-                                            .track_scroll(self.scroll.clone())
+                                            .track_scroll(&self.scroll)
                                             .h_full(),
                                         )
                                         .into_any_element(),
@@ -1880,7 +1966,7 @@ impl ChildView {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
         ];
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         Self {
             index,
             opened_ms: None,
@@ -1895,6 +1981,8 @@ impl ChildView {
 fn control_button(id: &'static str, label: &'static str, theme: Theme) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(if id == "close" { "Close" } else { "Minimize" })
         .w(px(28.0))
         .h(px(24.0))
         .flex()
@@ -2096,24 +2184,31 @@ pub fn main_handle(cx: &App) -> WindowHandle<MainView> {
     cx.global::<MainWindow>().handle
 }
 
-/// The main window, opened again if tray-only mode closed it.
-pub fn ensure_main(cx: &mut App) -> anyhow::Result<WindowHandle<MainView>> {
+/// The main window, opened again if tray-only mode closed it. `done` runs with the handle: at
+/// once when main is open, otherwise when the new window exists (GPUI 0.3 opens windows a turn
+/// of the main loop later).
+pub fn ensure_main(cx: &mut App, done: impl FnOnce(WindowHandle<MainView>, &mut App) + 'static) {
     let main = main_handle(cx);
     if cx
         .windows()
         .iter()
         .any(|w| w.window_id() == main.window_id())
     {
-        return Ok(main);
+        done(main, cx);
+        return;
     }
     let window = cx.global::<MainWindow>();
     let (shared, endpoints) = (window.shared.clone(), window.endpoints.clone());
-    let handle = open_main_window(cx, shared, endpoints)?;
-    cx.update_global::<UiState, _>(|state, _| state.hidden = false);
-    if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
-        tray.set_hidden(false);
-    }
-    Ok(handle)
+    open_main_window(cx, shared, endpoints, move |result, cx| {
+        let Ok(handle) = result else {
+            return;
+        };
+        cx.update_global::<UiState, _>(|state, _| state.hidden = false);
+        if let Some(tray) = cx.try_global::<crate::tray::Tray>() {
+            tray.set_hidden(false);
+        }
+        done(handle, cx);
+    });
 }
 
 /// What closing the main window or choosing Quit does (docs/test-app.md "Closing and quitting").
@@ -2180,7 +2275,8 @@ pub fn open_main_window(
     cx: &mut App,
     shared: Entity<Shared>,
     endpoints: Endpoints,
-) -> anyhow::Result<WindowHandle<MainView>> {
+    done: impl FnOnce(anyhow::Result<WindowHandle<MainView>>, &mut App) + 'static,
+) {
     let bounds = Bounds::centered(
         None,
         size(px(layout::WINDOW_WIDTH), px(layout::WINDOW_HEIGHT)),
@@ -2202,7 +2298,8 @@ pub fn open_main_window(
             traffic_light_position: Some(point(px(14.0), px((layout::TITLEBAR - 14.0) / 2.0))),
         }
     };
-    let handle = cx.open_window(
+    open_window_then(
+        cx,
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(layout::MIN_WIDTH), px(layout::MIN_HEIGHT))),
@@ -2213,7 +2310,23 @@ pub fn open_main_window(
             platform::announce_window(window, cx, "main");
             cx.new(|cx| MainView::new(view_shared, window_endpoints, window, cx))
         },
-    )?;
+        move |result, cx| match result {
+            Ok(handle) => {
+                register_main(cx, handle, shared, endpoints);
+                done(Ok(handle), cx);
+            }
+            Err(error) => done(Err(error), cx),
+        },
+    );
+}
+
+/// Records the opened main window and, the first time, installs the close handler.
+fn register_main(
+    cx: &mut App,
+    handle: WindowHandle<MainView>,
+    shared: Entity<Shared>,
+    endpoints: Endpoints,
+) {
     // One observer for the whole run: it reads the current main id, so a recreated main works.
     let first = !cx.has_global::<MainWindow>();
     cx.set_global(MainWindow {
@@ -2222,10 +2335,11 @@ pub fn open_main_window(
         endpoints,
     });
     if !first {
-        return Ok(handle);
+        return;
     }
-    // GPUI 0.2.2 reports no window id to this callback, so compare against the live windows.
-    cx.on_window_closed(move |cx| {
+    // The callback also gets the id of the closed window; comparing against the live windows
+    // keeps the logic the same as in the other GPUI app.
+    cx.on_window_closed(move |cx, _closed| {
         let main_id = main_handle(cx).window_id();
         log::info!("window closed");
         let mut open: Vec<WindowId> = cx
@@ -2256,7 +2370,7 @@ pub fn open_main_window(
             shared
                 .child_numbers
                 .retain(|(child, _)| open.contains(child));
-            if shared.children.is_empty() {
+            if shared.children.is_empty() && shared.pending_children.is_empty() {
                 shared.child_origin = None;
             }
             if shared.fonts_window.is_some_and(|id| !open.contains(&id)) {
@@ -2287,5 +2401,4 @@ pub fn open_main_window(
         });
     })
     .detach();
-    Ok(handle)
 }

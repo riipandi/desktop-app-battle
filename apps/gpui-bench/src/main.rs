@@ -48,7 +48,7 @@ mod tests;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use gpui::{App, AppContext as _, Application, BorrowAppContext as _};
+use gpui::{App, AppContext as _, BorrowAppContext as _, WindowHandle};
 
 use crate::bench::{ms, since_process_start_ms};
 use crate::fonts::Fonts;
@@ -199,7 +199,7 @@ fn main() {
     let folders = app_log::resolve("dev.battle.gpui", None);
     match app_log::init(&folders, "gpui-bench", "gpui_bench") {
         Ok(path) => log::info!(
-            "gpui-bench {} (gpui =0.2.2) pid={} args={:?} data={} logs={} file={}",
+            "gpui-bench {} (gpui =0.3.0) pid={} args={:?} data={} logs={} file={}",
             env!("CARGO_PKG_VERSION"),
             std::process::id(),
             std::env::args().skip(1).collect::<Vec<_>>(),
@@ -263,7 +263,7 @@ fn main() {
             Err(error) => log::warn!("single instance is off: {error}"),
         }
     }
-    let app = Application::new();
+    let app = gpui_platform::application();
     let url_tx = message_tx.clone();
     // macOS hands URLs of the registered scheme (a bundle's Info.plist) to the running app.
     app.on_open_urls(move |urls| {
@@ -277,11 +277,11 @@ fn main() {
         if !cx.has_global::<ui::MainWindow>() {
             return;
         }
-        if let Ok(main) = ui::ensure_main(cx) {
+        ui::ensure_main(cx, |main, cx| {
             cx.activate(true);
             main.update(cx, |_, window, _| window.activate_window())
                 .ok();
-        }
+        });
     });
     app.run(move |cx: &mut App| {
         #[cfg(feature = "hotpatch")]
@@ -362,16 +362,47 @@ fn launch(
     };
 
     let shared = cx.new(|_| Shared::default());
-    let main = match open_main_window(cx, shared.clone(), endpoints) {
-        Ok(handle) => handle,
+    // GPUI 0.3 opens windows a turn of the main loop later: the rest of the startup runs once
+    // the main window exists.
+    let rest = Launch {
+        tray_only: cli.tray_only,
+        theme_file: cli.theme_file,
+        startup,
+        has_db,
+        entry,
+        messages,
+    };
+    open_main_window(cx, shared, endpoints, move |result, cx| match result {
+        Ok(main) => finish_launch(cx, main, rest),
         Err(error) => {
             log::error!("failed to open the main window: {error:#}");
             eprintln!("failed to open the main window: {error:#}");
             std::process::exit(1);
         }
-    };
+    });
+}
+
+/// What `launch` hands to `finish_launch`.
+struct Launch {
+    tray_only: bool,
+    theme_file: Option<PathBuf>,
+    startup: Startup,
+    has_db: bool,
+    entry: Instant,
+    messages: async_channel::Receiver<String>,
+}
+
+fn finish_launch(cx: &mut App, main: WindowHandle<ui::MainView>, launch: Launch) {
+    let Launch {
+        tray_only,
+        theme_file,
+        startup,
+        has_db,
+        entry,
+        messages,
+    } = launch;
     cx.activate(true);
-    if cli.tray_only {
+    if tray_only {
         // Started tray-only with the main window shown: Regular until it closes.
         platform::announce_activation_policy();
     }
@@ -383,7 +414,7 @@ fn launch(
         .unwrap_or(false);
     actions::sync_system_appearance(cx, dark);
     actions::refresh_system_settings(cx);
-    if let Some(path) = cli.theme_file.clone()
+    if let Some(path) = theme_file
         && let Err(error) = theme_file::watch(cx, path, None)
     {
         log::warn!("theme file is not watched: {error}");
@@ -393,26 +424,22 @@ fn launch(
     cx.spawn(async move |cx| {
         while let Ok(message) = messages.recv().await {
             log::info!("link or second launch: {message}");
-            let handled = cx.update(|cx| {
+            cx.update(|cx| {
                 cx.activate(true);
-                let Ok(main) = ui::ensure_main(cx) else {
-                    return;
-                };
-                main.update(cx, |view, window, cx| {
-                    window.activate_window();
-                    if let Some(link) = integration::parse_deep_link(&message) {
-                        view.open_deep_link(link, window, cx);
-                    } else if let Some(path) = integration::file_from_url(&message) {
-                        view.open_in_files(path, window, cx);
-                    }
-                    // For scripts: what the link or file did.
-                    println!("OPENED={message} ROUTE={}", view.router.current().path());
-                })
-                .ok();
+                ui::ensure_main(cx, move |main, cx| {
+                    main.update(cx, |view, window, cx| {
+                        window.activate_window();
+                        if let Some(link) = integration::parse_deep_link(&message) {
+                            view.open_deep_link(link, window, cx);
+                        } else if let Some(path) = integration::file_from_url(&message) {
+                            view.open_in_files(path, window, cx);
+                        }
+                        // For scripts: what the link or file did.
+                        println!("OPENED={message} ROUTE={}", view.router.current().path());
+                    })
+                    .ok();
+                });
             });
-            if handled.is_err() {
-                break;
-            }
         }
     })
     .detach();
@@ -424,7 +451,7 @@ fn launch(
     actions::apply_menus(cx);
     platform::set_help_menu();
 
-    setup_tray(cx, cli.tray_only);
+    setup_tray(cx, tray_only);
     // Scenarios must not post a notification per run.
     if matches!(startup, Startup::Interactive) {
         setup_notifications(cx);
@@ -432,12 +459,11 @@ fn launch(
     let reports = crash::reports();
     cx.spawn(async move |cx| {
         while let Ok(report) = reports.recv().await {
-            let shown = cx.update(|cx| {
-                ui::main_handle(cx).update(cx, |view, _, cx| view.show_crash(report, cx))
+            cx.update(|cx| {
+                ui::main_handle(cx)
+                    .update(cx, |view, _, cx| view.show_crash(report, cx))
+                    .ok();
             });
-            if shown.is_err() {
-                break;
-            }
         }
     })
     .detach();
@@ -509,16 +535,13 @@ fn setup_notifications(cx: &mut App) {
     cx.set_global(notify::Notifier::system(sender));
     cx.spawn(async move |cx| {
         while receiver.recv().await.is_ok() {
-            let shown = cx.update(|cx| {
+            cx.update(|cx| {
                 cx.activate(true);
-                if let Ok(main) = ui::ensure_main(cx) {
+                ui::ensure_main(cx, |main, cx| {
                     main.update(cx, |_, window, _| window.activate_window())
                         .ok();
-                }
+                });
             });
-            if shown.is_err() {
-                break;
-            }
         }
     })
     .detach();
@@ -565,10 +588,7 @@ fn setup_tray(cx: &mut App, hide_from_dock: bool) {
     }
     cx.spawn(async move |cx| {
         while let Ok(command) = receiver.recv().await {
-            let handled = cx.update(|cx| handle_tray_command(cx, command));
-            if handled.is_err() {
-                break;
-            }
+            cx.update(|cx| handle_tray_command(cx, command));
         }
     })
     .detach();
@@ -578,18 +598,18 @@ fn handle_tray_command(cx: &mut App, command: TrayCommand) {
     let main = ui::main_handle(cx);
     match command {
         TrayCommand::OpenChild => {
-            if let Ok(main) = ui::ensure_main(cx) {
+            ui::ensure_main(cx, |main, cx| {
                 main.update(cx, |view, _, cx| {
                     view.open_child(cx);
                 })
                 .ok();
-            }
+            });
         }
         TrayCommand::CheckUpdates => {
-            if let Ok(main) = ui::ensure_main(cx) {
+            ui::ensure_main(cx, |main, cx| {
                 main.update(cx, |view, window, cx| view.start_update_check(window, cx))
                     .ok();
-            }
+            });
         }
         TrayCommand::ToggleHideFromDock => actions::toggle_hide_from_dock(cx),
         TrayCommand::ToggleKeepRunning => actions::toggle_keep_running(cx),
@@ -604,8 +624,13 @@ fn handle_tray_command(cx: &mut App, command: TrayCommand) {
         }
         TrayCommand::ToggleVisibility => {
             // Tray-only mode closed main: Show opens it again.
-            if ui::ensure_main(cx).is_ok_and(|opened| opened != main) {
-                cx.activate(true);
+            let open = cx
+                .windows()
+                .iter()
+                .any(|window| window.window_id() == main.window_id());
+            if !open {
+                // Tray-only mode closed main: Show opens it (and brings it forward).
+                ui::ensure_main(cx, |_, cx| cx.activate(true));
                 return;
             }
             let hide = !cx.global::<actions::UiState>().hidden;
@@ -644,9 +669,7 @@ fn install_hotpatch(cx: &mut App) {
     dioxus_devtools::connect_subsecond();
     cx.spawn(async move |cx| {
         while receiver.recv().await.is_ok() {
-            if cx.update(|cx| cx.refresh_windows()).is_err() {
-                break;
-            }
+            cx.update(|cx| cx.refresh_windows());
         }
     })
     .detach();

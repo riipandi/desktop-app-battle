@@ -137,15 +137,28 @@ type Entry = (
     &'static str,
     &'static str,
     Option<&'static str>,
-    fn(&str, Option<&str>) -> KeyBinding,
+    fn(&str, Option<&str>, &App) -> KeyBinding,
 );
 
 macro_rules! entry {
     ($name:literal, $default:literal, $context:expr, $action:expr) => {
-        ($name, $default, $context, |keys, context| {
-            KeyBinding::new(keys, $action, context)
+        ($name, $default, $context, |keys, context, cx| {
+            binding(keys, Box::new($action), context, cx)
         })
     };
+}
+
+/// `KeyBinding::new` only takes `&'static str`; `load` takes the user's keymap text.
+fn binding(
+    keys: &str,
+    action: Box<dyn gpui::Action>,
+    context: Option<&str>,
+    cx: &App,
+) -> KeyBinding {
+    let predicate = context.map(|context| {
+        std::rc::Rc::new(gpui::KeyBindingContextPredicate::parse(context).expect("key context"))
+    });
+    KeyBinding::load(keys, action, predicate, false, None, cx).expect("valid keystrokes")
 }
 
 fn table() -> Vec<Entry> {
@@ -236,7 +249,7 @@ pub fn bind_keys(cx: &mut App, overrides: &HashMap<String, String>) {
         .into_iter()
         .filter_map(|(name, default, context, build)| {
             let keys = overrides.get(name).map_or(default, String::as_str);
-            (!keys.is_empty()).then(|| build(&platform_keys(keys), context))
+            (!keys.is_empty()).then(|| build(&platform_keys(keys), context, cx))
         })
         .collect();
     cx.bind_keys(bindings);
@@ -246,8 +259,7 @@ fn menu_item(name: impl Into<gpui::SharedString>, action: impl gpui::Action) -> 
     MenuItem::action(name, action)
 }
 
-/// Builds the menu bar. GPUI 0.2.2 menu items have no checkmark or enabled flag, so the
-/// dark-mode state is shown as a text prefix and the menu is rebuilt whenever it changes.
+/// Builds the menu bar. Theme, dark mode and Hide from Dock use native checkmarks.
 pub fn menus(state: &UiState) -> Vec<Menu> {
     let mut app_menu = vec![
         menu_item(format!("About {APP_NAME}"), About),
@@ -269,13 +281,14 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         menu_item("Open File\u{2026}", OpenFile),
         menu_item("Load from DB", LoadFromDb),
         menu_item("Fetch from HTTP", FetchHttp),
-        // Enabled only while the main window handles `InsertRows`, which it stops doing
-        // during a write: GPUI derives menu enablement from action availability.
-        menu_item("Insert 10k", InsertRows),
+        // Disabled while a write runs; the global handler below keeps it enabled otherwise,
+        // whichever element has the focus.
+        menu_item("Insert 10k", InsertRows).disabled(state.writing),
         menu_item("Import\u{2026}", ImportFile),
         menu_item("Export\u{2026}", ExportFile),
         MenuItem::separator(),
         MenuItem::submenu(Menu {
+            disabled: false,
             name: "Recent".into(),
             items: if state.recent.is_empty() {
                 vec![menu_item("(none)", Noop)]
@@ -303,48 +316,39 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         help.push(menu_item("Check for Updates\u{2026}", CheckUpdates));
         app_menu.clear();
     }
+    // Native checkmarks. A theme file leaves all four unchecked.
     let theme_items = ThemeChoice::ALL
         .into_iter()
         .map(|choice| {
-            // No radio items in 0.2.2 menus: the chosen entry gets a check prefix. A theme
-            // file leaves all four unchecked.
             let checked = state.file_theme.is_none() && state.theme == choice;
-            let label = format!(
-                "{}{}",
-                if checked { "\u{2713} " } else { "    " },
-                choice.label()
-            );
+            let label = choice.label();
             match choice {
                 ThemeChoice::System => menu_item(label, ThemeSystem),
                 ThemeChoice::Light => menu_item(label, ThemeLight),
                 ThemeChoice::Dark => menu_item(label, ThemeDark),
                 ThemeChoice::HighContrast => menu_item(label, ThemeHighContrast),
             }
+            .checked(checked)
         })
         .collect();
-    let dark_label = if state.is_dark() {
-        "\u{2713} Toggle Dark Mode"
-    } else {
-        "    Toggle Dark Mode"
-    };
-    let dock_label = if state.hide_from_dock {
-        "\u{2713} Hide from Dock"
-    } else {
-        "    Hide from Dock"
-    };
+    let dark_item = menu_item("Toggle Dark Mode", ToggleDarkMode).checked(state.is_dark());
+    let dock_item = menu_item("Hide from Dock", ToggleHideFromDock).checked(state.hide_from_dock);
     let mut menus = Vec::new();
     if cfg!(target_os = "macos") {
         menus.push(Menu {
+            disabled: false,
             name: APP_NAME.into(),
             items: app_menu,
         });
     }
     menus.extend([
         Menu {
+            disabled: false,
             name: "File".into(),
             items: file,
         },
         Menu {
+            disabled: false,
             name: "Edit".into(),
             items: vec![
                 MenuItem::os_action("Undo", Undo, OsAction::Undo),
@@ -359,6 +363,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
             ],
         },
         Menu {
+            disabled: false,
             name: "View".into(),
             items: vec![
                 menu_item(
@@ -371,11 +376,12 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
                 ),
                 MenuItem::separator(),
                 MenuItem::submenu(Menu {
+                    disabled: false,
                     name: "Theme".into(),
                     items: theme_items,
                 }),
-                menu_item(dark_label, ToggleDarkMode),
-                menu_item(dock_label, ToggleHideFromDock),
+                dark_item,
+                dock_item,
                 menu_item("Show Fonts Window", ShowFonts),
                 menu_item("Layout Demo", ShowLayout),
                 menu_item("Images", ShowImages),
@@ -393,6 +399,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
         },
         // GPUI marks the menu named "Window" as NSApp's windows menu (window list).
         Menu {
+            disabled: false,
             name: "Window".into(),
             items: vec![
                 menu_item("Minimize", MinimizeWindow),
@@ -402,6 +409,7 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
             ],
         },
         Menu {
+            disabled: false,
             name: "Help".into(),
             items: help,
         },
@@ -473,12 +481,16 @@ pub fn register_global_handlers(cx: &mut App) {
 
     cx.on_action(|_: &FocusNext, cx| {
         if let Some(window) = cx.active_window() {
-            window.update(cx, |_, window, _| window.focus_next()).ok();
+            window
+                .update(cx, |_, window, cx| window.focus_next(cx))
+                .ok();
         }
     });
     cx.on_action(|_: &FocusPrev, cx| {
         if let Some(window) = cx.active_window() {
-            window.update(cx, |_, window, _| window.focus_prev()).ok();
+            window
+                .update(cx, |_, window, cx| window.focus_prev(cx))
+                .ok();
         }
     });
     cx.on_action(|_: &CloseWindow, cx| {
@@ -591,7 +603,7 @@ pub fn register_global_handlers(cx: &mut App) {
             view.navigate(crate::router::Route::Home, window, cx);
             window.activate_window();
             let handle = view.search.read(cx).focus_handle_ref().clone();
-            window.focus(&handle);
+            window.focus(&handle, cx);
         });
     });
 }
@@ -645,8 +657,12 @@ pub fn sync_activation_policy(cx: &mut App, open_windows: usize, reason: &str) {
     if crate::platform::is_hidden_from_dock() == accessory {
         return;
     }
-    if !crate::platform::set_hide_from_dock(accessory) && cfg!(target_os = "macos") && !cfg!(test) {
-        log::warn!("setActivationPolicy was refused");
+    crate::platform::set_hide_from_dock(cx, accessory);
+    if crate::platform::is_hidden_from_dock() != accessory
+        && cfg!(target_os = "macos")
+        && !cfg!(test)
+    {
+        log::warn!("the activation policy did not change");
     }
     log::info!(
         "activation policy: {} ({reason})",

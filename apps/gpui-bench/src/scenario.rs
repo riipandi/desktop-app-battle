@@ -792,9 +792,9 @@ pub async fn run(
             let lines = editor.update(cx, |editor, cx| {
                 editor.set_cursor(Pos::new(5_000, 0), cx);
                 editor.line_count()
-            })?;
-            let focus = editor.update(cx, |editor, _| editor.focus_handle_ref().clone())?;
-            this.update_in(cx, |_, window, _| window.focus(&focus))?;
+            });
+            let focus = editor.update(cx, |editor, _| editor.focus_handle_ref().clone());
+            this.update_in(cx, |_, window, cx| window.focus(&focus, cx))?;
             sleep(cx, SETTLE_SECONDS).await;
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let each = type_keys(&this, cx, &editor).await?;
@@ -823,7 +823,7 @@ pub async fn run(
                     &editor,
                 )
                 .await?;
-                let restored = editor.update(cx, |editor, _| editor.line_count())?;
+                let restored = editor.update(cx, |editor, _| editor.line_count());
                 extra.insert("bulk_delete_visible_ms".into(), json!(r2(delete)));
                 extra.insert("bulk_undo_visible_ms".into(), json!(r2(undo)));
                 if restored != lines {
@@ -841,7 +841,7 @@ pub async fn run(
         Scenario::EditorOpen => {
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let (editor, done_ms, visible_ms) = open_editor(&this, cx, Kind::Code).await?;
-            let lines = editor.update(cx, |editor, _| editor.line_count())?;
+            let lines = editor.update(cx, |editor, _| editor.line_count());
             extra.insert("lines".into(), json!(lines));
             extra.insert("open_done_ms".into(), json!(r2(done_ms)));
             extra.insert("open_visible_ms".into(), json!(r2(visible_ms)));
@@ -854,7 +854,7 @@ pub async fn run(
         }
         Scenario::EditorScroll => {
             let (editor, ..) = open_editor(&this, cx, Kind::Code).await?;
-            let lines = editor.update(cx, |editor, _| editor.line_count())?;
+            let lines = editor.update(cx, |editor, _| editor.line_count());
             sleep(cx, SETTLE_SECONDS).await;
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::EditorScroll)?;
             sleep(cx, duration_seconds).await;
@@ -1344,10 +1344,10 @@ pub async fn run(
             let charts = show_charts(&this, cx, crate::charts::Show::LiveOnly).await?;
             sleep(cx, SETTLE_SECONDS).await;
             let rss_start = rss_bytes();
-            charts.update(cx, |charts, _| charts.restart_clock())?;
+            charts.update(cx, |charts, _| charts.restart_clock());
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::ChartStream)?;
             sleep(cx, duration_seconds).await;
-            let appended = charts.read_with(cx, |charts, _| charts.appended())?;
+            let appended = charts.read_with(cx, |charts, _| charts.appended());
             let measured = probe.end(&this, cx)?;
             extra.insert("series".into(), json!(crate::charts::SERIES));
             extra.insert("history_points".into(), json!(crate::charts::HISTORY));
@@ -1380,7 +1380,7 @@ pub async fn run(
         Scenario::ChartInteract => {
             let charts = show_charts(&this, cx, crate::charts::Show::ScatterOnly).await?;
             sleep(cx, SETTLE_SECONDS).await;
-            let points = charts.read_with(cx, |charts, _| charts.points_len())?;
+            let points = charts.read_with(cx, |charts, _| charts.points_len());
             let mut visible = Vec::new();
             let mut missed = 0;
             for probe in 0..HOVER_PROBES {
@@ -1404,7 +1404,7 @@ pub async fn run(
                 }
                 sleep(cx, 0.1).await;
             }
-            charts.update(cx, |charts, cx| charts.zoom_at(1.0, (0.0, 0.0), cx))?;
+            charts.update(cx, |charts, cx| charts.zoom_at(1.0, (0.0, 0.0), cx));
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::ChartInteract)?;
             sleep(cx, 2.0).await;
             extra.insert("points".into(), json!(points));
@@ -1446,16 +1446,16 @@ pub async fn run(
             sleep(cx, SETTLE_SECONDS).await;
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let started = Instant::now();
-            terminal.read_with(cx, |terminal, _| terminal.send(b"\n".to_vec()))?;
+            terminal.read_with(cx, |terminal, _| terminal.send(b"\n".to_vec()));
             let crate::terminal::Event::ChildExited(done_at) =
                 recv_within(cx, &exits, 120.0, "the flood did not finish").await?;
             let presented =
                 this.update_in(cx, |_, window, _| crate::ui::frame_presented(window))?;
             // A frame that follows the last byte: the grid is synced during that paint.
-            terminal.update(cx, |_, cx| cx.notify())?;
+            terminal.update(cx, |_, cx| cx.notify());
             let visible = presented.recv().await.context("no frame")?;
             let last = presented_after(&this, cx).await?;
-            let (history, _) = terminal.read_with(cx, |terminal, _| terminal.history())?;
+            let (history, _) = terminal.read_with(cx, |terminal, _| terminal.history());
             extra.insert("bytes".into(), json!(bytes));
             extra.insert("scrollback_lines".into(), json!(crate::term::SCROLLBACK));
             extra.insert("history_lines".into(), json!(history));
@@ -1485,15 +1485,15 @@ pub async fn run(
             for index in 0..ECHO_KEYS {
                 // One unique glyph per key: the grid must show one more glyph than before.
                 let glyph = char::from(b'a' + (index % 26) as u8).to_string();
-                let before = terminal.read_with(cx, |terminal, _| terminal.painted_glyphs())?;
+                let before = terminal.read_with(cx, |terminal, _| terminal.painted_glyphs());
                 let started = Instant::now();
-                terminal.read_with(cx, |terminal, _| terminal.type_text(&glyph))?;
+                terminal.read_with(cx, |terminal, _| terminal.type_text(&glyph));
                 let deadline = Instant::now() + Duration::from_secs(5);
                 loop {
                     let presented =
                         this.update_in(cx, |_, window, _| crate::ui::frame_presented(window))?;
                     let at = presented.recv().await.context("no frame")?;
-                    let now = terminal.read_with(cx, |terminal, _| terminal.painted_glyphs())?;
+                    let now = terminal.read_with(cx, |terminal, _| terminal.painted_glyphs());
                     if now > before {
                         latencies.push(elapsed_ms(started, at));
                         break;
@@ -1522,18 +1522,16 @@ pub async fn run(
             let (terminal, _exits) =
                 show_terminal(&this, cx, Some(("/bin/sh", &["-c", &script]))).await?;
             let deadline = Instant::now() + Duration::from_secs(60);
-            while !terminal
-                .read_with(cx, |terminal, _| terminal.screen_text().contains("FILLED"))?
-            {
+            while !terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("FILLED")) {
                 if Instant::now() > deadline {
                     return Err(anyhow!("the scrollback was not filled"));
                 }
                 sleep(cx, 0.1).await;
             }
             sleep(cx, SETTLE_SECONDS).await;
-            let (history, _) = terminal.read_with(cx, |terminal, _| terminal.history())?;
+            let (history, _) = terminal.read_with(cx, |terminal, _| terminal.history());
             let rss_full = rss_bytes();
-            let (columns, rows) = terminal.read_with(cx, |terminal, _| terminal.grid_size())?;
+            let (columns, rows) = terminal.read_with(cx, |terminal, _| terminal.grid_size());
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::Redraw)?;
             let started = Instant::now();
             let presented = this.update_in(cx, |_, window, _| {
@@ -1548,7 +1546,7 @@ pub async fn run(
             // The reflow happens in the paint after the window changed size.
             let mut resized = None;
             for _ in 0..50 {
-                resized = terminal.read_with(cx, |terminal, _| terminal.last_resize())?;
+                resized = terminal.read_with(cx, |terminal, _| terminal.last_resize());
                 if resized.is_some_and(|(at, _)| at > started) {
                     break;
                 }
@@ -1559,7 +1557,7 @@ pub async fn run(
                 .context("the grid was not resized")?;
             let last = presented_after(&this, cx).await?;
             let (new_columns, new_rows) =
-                terminal.read_with(cx, |terminal, _| terminal.grid_size())?;
+                terminal.read_with(cx, |terminal, _| terminal.grid_size());
             extra.insert("scrollback_lines".into(), json!(history));
             extra.insert("from".into(), json!(format!("{columns}x{rows}")));
             extra.insert("to".into(), json!(format!("{new_columns}x{new_rows}")));
@@ -1636,7 +1634,7 @@ pub async fn run(
             }
             let measured = probe.end(&this, cx)?;
             if let Some(embed_error) =
-                panel.read_with(cx, |panel, _| panel.error().map(str::to_string))?
+                panel.read_with(cx, |panel, _| panel.error().map(str::to_string))
             {
                 error = Some(embed_error);
             }
@@ -1652,7 +1650,7 @@ pub async fn run(
             }
             sleep(cx, SETTLE_SECONDS).await;
             let (processes_after, helpers_rss) = webkit_processes();
-            let renderer = panel.read_with(cx, |panel, _| panel.renderer().map(str::to_string))?;
+            let renderer = panel.read_with(cx, |panel, _| panel.renderer().map(str::to_string));
             extra.insert("url".into(), json!(crate::webview::URL));
             extra.insert("embedded".into(), json!(true));
             extra.insert(
@@ -2078,7 +2076,8 @@ pub async fn prepare_state(
                     .as_ref()
                     .and_then(|panel| panel.read(cx).current())
                 {
-                    window.focus(editor.read(cx).focus_handle_ref());
+                    let focus = editor.read(cx).focus_handle_ref().clone();
+                    window.focus(&focus, cx);
                 }
             })?;
         }

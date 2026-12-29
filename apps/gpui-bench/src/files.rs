@@ -861,7 +861,7 @@ impl FilesView {
                     .collect()
             }),
         )
-        .track_scroll(csv.scroll.clone())
+        .track_scroll(&csv.scroll)
         .h_full();
         let (v_bar, h_bar) = (csv.v_bar.clone(), csv.h_bar.clone());
         let (scroll, h_scroll) = (csv.scroll.clone(), csv.h_scroll.clone());
@@ -1127,16 +1127,14 @@ mod tests {
             cx.set_global(crate::fonts::Fonts::system());
             cx.set_global(crate::actions::UiState::default());
         });
-        let window = cx.update(|cx| {
-            cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+        let window =
+            crate::tests::open_window_in(cx, gpui::WindowOptions::default(), move |window, cx| {
                 cx.new(|cx| {
                     let mut view = FilesView::new();
                     view.open(path, window, cx);
                     view
                 })
-            })
-            .expect("open window")
-        });
+            });
         let visual = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
         visual.run_until_parked();
         (window, visual)

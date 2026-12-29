@@ -59,9 +59,7 @@ pub fn watch(
         while receiver.recv().await.is_ok() {
             match load_file(&path) {
                 Ok(theme) => {
-                    if cx.update(|cx| apply(cx, theme)).is_err() {
-                        break;
-                    }
+                    cx.update(|cx| apply(cx, theme));
                     if let Some(applied) = &applied {
                         applied.try_send(()).ok();
                     }

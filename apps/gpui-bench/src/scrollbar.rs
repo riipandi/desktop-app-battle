@@ -47,7 +47,8 @@ impl ScrollSource for ScrollHandle {
         self.bounds().size
     }
     fn max_offset(&self) -> Size<Pixels> {
-        ScrollHandle::max_offset(self)
+        let offset = ScrollHandle::max_offset(self);
+        size(offset.x, offset.y)
     }
     fn offset(&self) -> Point<Pixels> {
         ScrollHandle::offset(self)
@@ -62,7 +63,8 @@ impl ScrollSource for UniformListScrollHandle {
         self.0.borrow().base_handle.bounds().size
     }
     fn max_offset(&self) -> Size<Pixels> {
-        self.0.borrow().base_handle.max_offset()
+        let offset = self.0.borrow().base_handle.max_offset();
+        size(offset.x, offset.y)
     }
     fn offset(&self) -> Point<Pixels> {
         self.0.borrow().base_handle.offset()
@@ -77,7 +79,8 @@ impl ScrollSource for ListState {
         self.viewport_bounds().size
     }
     fn max_offset(&self) -> Size<Pixels> {
-        self.max_offset_for_scrollbar()
+        let offset = self.max_offset_for_scrollbar();
+        size(offset.x, offset.y)
     }
     fn offset(&self) -> Point<Pixels> {
         self.scroll_px_offset_for_scrollbar()
@@ -438,22 +441,20 @@ mod tests {
     #[gpui::test]
     fn dragging_the_thumb_and_clicking_the_track_scroll_the_content(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, MouseButton};
-        let window = cx.update(|cx| {
-            cx.open_window(gpui::WindowOptions::default(), |_, cx| {
+        let window =
+            crate::tests::open_window_in(cx, gpui::WindowOptions::default(), move |_, cx| {
                 cx.new(|_| Probe {
                     scroll: ScrollHandle::new(),
                     bar: ScrollbarState::default(),
                 })
-            })
-            .expect("open window")
-        });
+            });
         let visual = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
         visual.run_until_parked();
-        visual.update(|window, cx| window.draw(cx).clear());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         let scroll = window
             .read_with(visual, |probe, _| probe.scroll.clone())
             .expect("read");
-        assert_eq!(f32::from(scroll.max_offset().height), 800.0);
+        assert_eq!(f32::from(scroll.max_offset().y), 800.0);
         // The bar is the right 14 px of the 200 px box; the thumb is 40 px long
         // (200 * 200 / 1000), at the top.
         let x = px(300.0 - 5.0);

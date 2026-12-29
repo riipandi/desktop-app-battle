@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnimationExt as _, AnyElement, Context, Div, FontFeatures, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, SharedString, Window, div, prelude::*, px,
+    MouseDownEvent, MouseMoveEvent, SharedString, Window, accesskit::Role, div, prelude::*, px,
 };
 
 use crate::db::Row;
@@ -257,6 +257,8 @@ impl MainView {
                 };
                 cell(column, self.column_width(column), zoom)
                     .id(("header", column.index()))
+                    .role(Role::ColumnHeader)
+                    .aria_label(column.title())
                     .relative()
                     .cursor_pointer()
                     .child(format!("{}{arrow}", column.title()))
@@ -321,8 +323,14 @@ impl MainView {
         } else {
             theme.surface
         };
+        let label = format!(
+            "{}, {}, {}, {}, {}",
+            row.id, row.name, row.category, price, created
+        );
         let row = div()
             .id(ix)
+            .role(Role::ListItem)
+            .aria_label(label)
             .h(height)
             .w_full()
             .flex()
@@ -336,7 +344,7 @@ impl MainView {
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     this.selected = Some(ix);
                     this.context_menu = None;
-                    window.focus(&this.list_focus);
+                    window.focus(&this.list_focus, cx);
                     cx.notify();
                     if let Some(signal) = this.click_signal.take() {
                         signal.try_send(()).ok();
@@ -411,11 +419,7 @@ impl MainView {
 
 /// Tabular (fixed-width) figures for numbers, where the font has them.
 fn tabular(mut element: Div) -> Div {
-    element
-        .style()
-        .text
-        .get_or_insert_with(Default::default)
-        .font_features = Some(FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+    element.style().text.font_features = Some(FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
     element
 }
 

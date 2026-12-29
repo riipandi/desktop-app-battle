@@ -5,6 +5,20 @@ Research date: 2026-12-04. Source: sparse clone of `zed-industries/zed` in `vend
 related crates, plus `script/`). Nothing was built or run: build behavior is marked "unverified"
 where it was not read from source.
 
+## Bump to crates.io 0.3.0 (2026-12-30)
+
+The bench app pins `gpui = "=0.3.0"` and `gpui_platform = "=0.3.0"`. The entry point is
+`gpui_platform::application()`. `open_window` returns a task, so tests open windows through
+`open_window_then` and do not `block_on`.
+
+Adopted from 0.3.0: native menu checkmarks and `disabled`, `App::set_activation_policy`,
+AccessKit roles and `aria_label` on the main window (KI-053 is now a partial gap, like
+GPUI Fast), `ScrollEvent` / `on_scroll`. Still missing: a context-menu widget (KI-013).
+0.3.0 also has pinch, tooltip, system notifications and `start_external_drag`; those are
+not adopted in this bump.
+
+The sections below still describe the 0.2.2 pin unless a later section says otherwise.
+
 ## Summary
 
 | Area            | Verdict                                                  | Short evidence                                                                                                                                                                    |

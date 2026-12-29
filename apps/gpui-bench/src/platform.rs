@@ -69,21 +69,6 @@ mod mac {
         true
     }
 
-    /// `NSApplicationActivationPolicyAccessory` (no Dock icon, not in Cmd+Tab) or `Regular`.
-    #[cfg_attr(test, allow(dead_code))]
-    pub fn set_activation_policy(accessory: bool) -> bool {
-        let Some(application) = AnyClass::get(c"NSApplication") else {
-            return false;
-        };
-        // NSApplicationActivationPolicyRegular = 0, Accessory = 1.
-        let policy: isize = isize::from(accessory);
-        // SAFETY: AppKit call on the main thread (invoked from an action or tray handler).
-        unsafe {
-            let shared: *mut AnyObject = msg_send![application, sharedApplication];
-            msg_send![shared, setActivationPolicy: policy]
-        }
-    }
-
     /// The current `NSApp.activationPolicy`: 0 Regular, 1 Accessory, 2 Prohibited.
     #[cfg_attr(test, allow(dead_code))]
     pub fn activation_policy() -> Option<isize> {
@@ -490,18 +475,15 @@ pub fn start_window_drag(window: &Window) {
 }
 
 /// Runs as an agent app (no Dock icon, not in Cmd+Tab) when `hide` is true, as a regular app
-/// otherwise (macOS `NSApplication` activation policy). Returns false where unsupported or
-/// when AppKit refused. Windows, the tray icon and the global hotkey are not affected.
-pub fn set_hide_from_dock(hide: bool) -> bool {
-    #[cfg(all(target_os = "macos", not(test)))]
-    {
-        mac::set_activation_policy(hide)
-    }
-    #[cfg(any(not(target_os = "macos"), test))]
-    {
-        let _ = hide;
-        false
-    }
+/// otherwise: GPUI's `App::set_activation_policy` (macOS only; ignored elsewhere). Windows,
+/// the tray icon and the global hotkey are not affected. Switching to Regular needs an
+/// `activate` afterwards (the caller does it).
+pub fn set_hide_from_dock(cx: &mut gpui::App, hide: bool) {
+    cx.set_activation_policy(if hide {
+        gpui::ActivationPolicy::Accessory
+    } else {
+        gpui::ActivationPolicy::Regular
+    });
 }
 
 /// True when the app currently runs with the Accessory activation policy.

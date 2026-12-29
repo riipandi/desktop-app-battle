@@ -17,7 +17,7 @@ pub const WINDOW_WIDTH: f32 = 460.0;
 pub const WINDOW_HEIGHT: f32 = 580.0;
 const REPOSITORY_URL: &str = "https://github.com/riipandi/desktop-app-battle";
 /// Pinned `gpui` version; `tests::about_framework_version_matches_cargo_toml` keeps it honest.
-pub const FRAMEWORK_VERSION: &str = "0.2.2";
+pub const FRAMEWORK_VERSION: &str = "0.3.0";
 
 const ICON_PNG: &[u8] = include_bytes!("../../../assets/icon/icon-256.png");
 const ALLO_OFL: &str = include_str!("../../../assets/fonts/allo/OFL.txt");
@@ -26,9 +26,9 @@ const OBEL_MONO_OFL: &str = include_str!("../../../assets/fonts/obel-mono/OFL.tx
 /// `(name, version, license)` of the framework, the main libraries and the embedded fonts.
 const CREDITS: [(&str, &str, &str); 12] = [
     ("GPUI", FRAMEWORK_VERSION, "Apache-2.0"),
-    ("rusqlite (bundled SQLite)", "0.43.0", "MIT"),
-    ("ureq", "3.5.2", "MIT or Apache-2.0"),
-    ("tray-icon", "0.28.0", "MIT or Apache-2.0"),
+    ("rusqlite (bundled SQLite)", "0.44.0", "MIT"),
+    ("ureq", "3.6.1", "MIT or Apache-2.0"),
+    ("tray-icon", "0.29.0", "MIT or Apache-2.0"),
     ("global-hotkey", "0.11.0", "MIT or Apache-2.0"),
     ("cargo-packager-updater", "0.2.3", "MIT or Apache-2.0"),
     ("objc2", "0.6.5", "MIT"),
@@ -74,7 +74,7 @@ impl AboutView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, embedded: bool) -> Self {
         let focus = cx.focus_handle();
         if !embedded {
-            window.focus(&focus);
+            window.focus(&focus, cx);
         }
         Self {
             focus,

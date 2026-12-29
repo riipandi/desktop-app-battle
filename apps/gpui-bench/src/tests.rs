@@ -1,12 +1,14 @@
 //! Tests with GPUI's own harness (`#[gpui::test]`, `TestAppContext`, `VisualTestContext`).
 //! The test platform is headless: no window server or display is needed.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 
 use gpui::{
-    AppContext as _, BorrowAppContext as _, Modifiers, ScrollDelta, ScrollWheelEvent,
-    TestAppContext, TouchPhase, VisualTestContext, WindowHandle, point, px,
+    AppContext as _, BorrowAppContext as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
+    TouchPhase, VisualTestContext, WindowHandle, point, px,
 };
 
 use crate::actions::{self, UiState};
@@ -14,6 +16,27 @@ use crate::db::{self, QueryMessage};
 use crate::fonts::Fonts;
 use crate::net::Fetcher;
 use crate::ui::{Endpoints, MainView, Shared, layout, open_main_window};
+
+/// Opens a window and returns its handle once the request has run. GPUI 0.3's
+/// `App::open_window` returns a `Task` (see `ui::open_window_then`); the test executor finishes
+/// it in `run_until_parked`.
+pub(crate) fn open_window_in<V: gpui::Render + 'static>(
+    cx: &mut TestAppContext,
+    options: gpui::WindowOptions,
+    build: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> gpui::Entity<V> + 'static,
+) -> WindowHandle<V> {
+    let slot = Rc::new(RefCell::new(None));
+    let done = slot.clone();
+    cx.update(|cx| {
+        crate::ui::open_window_then(cx, options, build, move |result, _| {
+            *done.borrow_mut() = Some(result);
+        })
+    });
+    cx.run_until_parked();
+    slot.take()
+        .expect("the open request finished")
+        .expect("open window")
+}
 
 /// Creates a small copy of the benchmark schema with `rows` rows named `<word>-<n>`.
 fn make_db(name: &str, rows: usize) -> PathBuf {
@@ -99,10 +122,19 @@ fn open_main(
         native_titlebar: false,
         start_route: crate::router::Route::Home,
     };
-    let main = cx.update(|cx| {
+    let slot = Rc::new(RefCell::new(None));
+    let done = slot.clone();
+    cx.update(|cx| {
         let shared = cx.new(|_| Shared::default());
-        open_main_window(cx, shared, endpoints).expect("open main window")
+        open_main_window(cx, shared, endpoints, move |result, _| {
+            *done.borrow_mut() = Some(result);
+        });
     });
+    cx.run_until_parked();
+    let main = slot
+        .take()
+        .expect("the open request finished")
+        .expect("open main window");
     let visual = VisualTestContext::from_window(main.into(), cx).into_mut();
     visual.run_until_parked();
     (main, visual)
@@ -215,11 +247,13 @@ fn ui_tray_only_close_main_keeps_running_and_reopens(cx: &mut TestAppContext) {
     assert!(visual.windows().is_empty(), "children close with main");
     // The tray Show item and the hotkey open a fresh main window.
     // (`visual.update` needs its window, which is gone: go through the app context.)
-    let reopened = visual
-        .cx
-        .update(crate::ui::ensure_main)
-        .expect("reopen main");
+    let slot = Rc::new(RefCell::new(None));
+    let done = slot.clone();
+    visual.cx.update(|cx| {
+        crate::ui::ensure_main(cx, move |handle, _| *done.borrow_mut() = Some(handle))
+    });
     visual.run_until_parked();
+    let reopened = slot.take().expect("reopen main");
     assert_ne!(reopened.window_id(), main.window_id());
     assert_eq!(visual.windows().len(), 1);
     assert_eq!(
@@ -251,10 +285,8 @@ fn ui_keep_running_survives_main_close_and_is_saved(cx: &mut TestAppContext) {
         .expect("close main");
     visual.run_until_parked();
     assert!(visual.windows().is_empty(), "windows close; no quit needed");
-    visual
-        .cx
-        .update(crate::ui::ensure_main)
-        .expect("reopen main");
+    visual.cx.update(|cx| crate::ui::ensure_main(cx, |_, _| {}));
+    visual.run_until_parked();
     assert_eq!(visual.windows().len(), 1);
     visual.cx.update(actions::toggle_keep_running);
     assert!(!crate::settings::read_keep_running(&crate::settings::path(
@@ -312,11 +344,12 @@ fn ui_scrolling_to_the_last_row_renders_it(cx: &mut TestAppContext) {
         main.read_with(visual, |view, _| view.last_visible.end < 100)
             .expect("read")
     );
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position: layout::list(),
         delta: ScrollDelta::Pixels(point(px(0.0), px(-400_000.0))),
         modifiers: Modifiers::none(),
         touch_phase: TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     visual.run_until_parked();
     let (end, rows) = main
@@ -347,7 +380,7 @@ fn ui_arrow_keys_move_the_list_selection(cx: &mut TestAppContext) {
 #[gpui::test]
 fn keymap_override_rebinds_an_action(cx: &mut TestAppContext) {
     let (main, visual) = open_main_with_rows(cx, "keymap", 100);
-    visual.update(|_, cx| {
+    visual.update(move |_, cx| {
         let overrides = [("select_next".to_string(), "j".to_string())]
             .into_iter()
             .collect();
@@ -491,7 +524,7 @@ fn about_framework_version_matches_cargo_toml() {
         manifest.contains(&format!("gpui = \"={}\"", crate::about::FRAMEWORK_VERSION)),
         "update about::FRAMEWORK_VERSION to the pinned gpui version"
     );
-    assert!(crate::about::version_info().contains("GPUI 0.2.2"));
+    assert!(crate::about::version_info().contains("GPUI 0.3.0"));
 }
 
 fn price_column(main: WindowHandle<MainView>, visual: &mut VisualTestContext) -> Vec<f64> {
@@ -673,11 +706,12 @@ fn ui_sidebar_and_navigation_keys_walk_the_history(cx: &mut TestAppContext) {
 fn ui_home_keeps_its_search_text_and_scroll_position(cx: &mut TestAppContext) {
     use crate::router::Route;
     let (main, visual) = open_main_with_rows(cx, "keep", 10_000);
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position: layout::list(),
         delta: ScrollDelta::Pixels(point(px(0.0), px(-5_000.0))),
         modifiers: Modifiers::none(),
         touch_phase: TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     visual.run_until_parked();
     let before = main
@@ -767,8 +801,32 @@ fn ui_item_route_shows_a_loaded_row_and_looks_up_a_missing_one(cx: &mut TestAppC
     assert_eq!(state(visual), None, "the item page is dropped on leaving");
 }
 
-/// Labels of the View > Theme submenu.
-fn theme_menu_labels(state: &UiState) -> Vec<String> {
+/// Accessibility (phase 2 item 4): with a screen reader attached the window reports roles and
+/// labels for the search box, the toolbar buttons, the sidebar, and the list rows.
+#[gpui::test]
+fn ui_accessibility_tree_has_roles_and_labels(cx: &mut TestAppContext) {
+    let (_main, visual) = open_main_with_rows(cx, "a11y", 20);
+    visual.simulate_accessibility_activation();
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let tree = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("a tree is built while a screen reader is attached");
+    for needle in [
+        "Search items",
+        "Hide Sidebar",
+        "Items",
+        "Home",
+        "Button",
+        "Link",
+        "ListItem",
+    ] {
+        assert!(tree.contains(needle), "{needle} is missing from {tree}");
+    }
+}
+
+/// Labels and checkmarks of the View > Theme submenu.
+fn theme_menu_labels(state: &UiState) -> Vec<(String, bool)> {
     use gpui::MenuItem;
     let menus = actions::menus(state);
     let view = menus.iter().find(|menu| menu.name == "View").expect("View");
@@ -783,7 +841,7 @@ fn theme_menu_labels(state: &UiState) -> Vec<String> {
         .items
         .iter()
         .filter_map(|item| match item {
-            MenuItem::Action { name, .. } => Some(name.to_string()),
+            MenuItem::Action { name, checked, .. } => Some((name.to_string(), *checked)),
             _ => None,
         })
         .collect()
@@ -793,18 +851,44 @@ fn theme_menu_labels(state: &UiState) -> Vec<String> {
 fn view_theme_menu_has_four_entries_and_checks_the_chosen_one() {
     use crate::theme::ThemeChoice;
     let mut state = UiState::default();
+    let pair = |name: &str, checked: bool| (name.to_string(), checked);
     assert_eq!(
         theme_menu_labels(&state),
         [
-            "\u{2713} System",
-            "    Light",
-            "    Dark",
-            "    High Contrast"
+            pair("System", true),
+            pair("Light", false),
+            pair("Dark", false),
+            pair("High Contrast", false)
         ]
     );
     state.theme = ThemeChoice::HighContrast;
-    assert_eq!(theme_menu_labels(&state)[3], "\u{2713} High Contrast");
-    assert!(theme_menu_labels(&state)[0].starts_with(' '));
+    assert_eq!(theme_menu_labels(&state)[3], pair("High Contrast", true));
+    assert!(!theme_menu_labels(&state)[0].1);
+}
+
+/// File > Insert 10k is enabled when idle and disabled while a write runs.
+#[test]
+fn file_insert_10k_is_disabled_only_while_writing() {
+    use gpui::MenuItem;
+    let insert_disabled = |writing: bool| {
+        let state = UiState {
+            writing,
+            ..UiState::default()
+        };
+        let menus = actions::menus(&state);
+        let file = menus.iter().find(|menu| menu.name == "File").expect("File");
+        file.items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Action { name, disabled, .. } if name.as_ref() == "Insert 10k" => {
+                    Some(*disabled)
+                }
+                _ => None,
+            })
+            .expect("Insert 10k")
+    };
+    assert!(!insert_disabled(false));
+    assert!(insert_disabled(true));
 }
 
 #[gpui::test]
@@ -843,13 +927,11 @@ fn open_editor_view<'a>(
         actions::bind_keys(cx, &Default::default());
     });
     let text = text.to_string();
-    let window = cx.update(|cx| {
-        cx.open_window(gpui::WindowOptions::default(), |window, cx| {
-            let view = cx.new(|cx| crate::editor::EditorView::new_for_test(kind, &text, cx));
-            window.focus(view.read(cx).focus_handle_ref());
-            view
-        })
-        .expect("open window")
+    let window = open_window_in(cx, gpui::WindowOptions::default(), move |window, cx| {
+        let view = cx.new(|cx| crate::editor::EditorView::new_for_test(kind, &text, cx));
+        let focus = view.read(cx).focus_handle_ref().clone();
+        window.focus(&focus, cx);
+        view
     });
     let visual = VisualTestContext::from_window(window.into(), cx).into_mut();
     visual.run_until_parked();
@@ -1088,7 +1170,7 @@ fn ui_search_box_accepts_composition_arabic_and_emoji_sequences(cx: &mut TestApp
     let search = main
         .read_with(visual, |view, _| view.search.clone())
         .expect("read");
-    visual.update(|window, cx| {
+    visual.update(move |window, cx| {
         search.update(cx, |input, cx| {
             input.replace_and_mark_text_in_range(None, "\u{306b}", Some(1..1), window, cx);
             assert_eq!(input.marked_text_range(window, cx), Some(0..1));
@@ -1126,7 +1208,7 @@ fn ui_tab_visits_every_control_once_and_shift_tab_goes_back(cx: &mut TestAppCont
     assert!(first.is_some(), "the search box has focus");
     let mut forward = vec![first.clone()];
     for _ in 0..40 {
-        visual.update(|window, _| window.focus_next());
+        visual.update(|window, cx| window.focus_next(cx));
         let next = focused(visual);
         if next == first {
             break;
@@ -1142,7 +1224,7 @@ fn ui_tab_visits_every_control_once_and_shift_tab_goes_back(cx: &mut TestAppCont
     }
     let mut backward = Vec::new();
     for _ in 1..forward.len() {
-        visual.update(|window, _| window.focus_prev());
+        visual.update(|window, cx| window.focus_prev(cx));
         backward.push(focused(visual));
     }
     backward.reverse();

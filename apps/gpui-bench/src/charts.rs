@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use gpui::{
     Bounds, Context, FontWeight, MouseButton, MouseMoveEvent, PathBuilder, Pixels, Point, Render,
-    Rgba, ScrollDelta, ScrollWheelEvent, SharedString, Task, Window, canvas, div, fill, point,
+    Rgba, ScrollDelta, ScrollEvent, SharedString, Task, Window, canvas, div, fill, point,
     prelude::*, px, size,
 };
 use rusqlite::{Connection, OpenFlags};
@@ -661,7 +661,7 @@ impl ChartsView {
                 // One layer for all the points: every primitive outside a layer is ordered
                 // against the ones before it (a bounds-tree insert, about 5 us each, which made a
                 // frame of 100,000 quads take 540 ms); inside a layer they share one order.
-                window.paint_layer(bounds, |window| {
+                window.paint_layer(|window| {
                     for point_data in &scatter.points {
                         if point_data.x < view.x0
                             || point_data.x > view.x1
@@ -825,7 +825,7 @@ impl Render for ChartsView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.drag_from = None),
             )
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let bounds = this.plot.get();
                 let local = (
                     f32::from(event.position.x - bounds.origin.x),
@@ -1126,20 +1126,18 @@ mod tests {
             cx.set_global(crate::fonts::Fonts::system());
             cx.set_global(crate::actions::UiState::default());
         });
-        let window = cx.update(|cx| {
-            cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+        let window =
+            crate::tests::open_window_in(cx, gpui::WindowOptions::default(), move |window, cx| {
                 cx.new(|cx| {
                     let mut view = ChartsView::new(Some(path), false);
                     view.load(window, cx);
                     view
                 })
-            })
-            .expect("open window")
-        });
+            });
         let visual = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
         visual.run_until_parked();
         // Draw once so the scatter knows its size, then tick the live chart and hover a point.
-        visual.update(|window, cx| window.draw(cx).clear());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
         window
             .update(visual, |view, _, cx| {
                 view.restart_clock();

@@ -13,7 +13,7 @@ use std::time::Instant;
 use gpui::{
     Bounds, ClipboardItem, Context, FocusHandle, Font, FontStyle, FontWeight, Hsla, KeyBinding,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    Rgba, ScrollDelta, ScrollWheelEvent, ShapedLine, SharedString, StrikethroughStyle, TextRun,
+    Rgba, ScrollDelta, ScrollEvent, ShapedLine, SharedString, StrikethroughStyle, TextRun,
     UnderlineStyle, Window, actions, canvas, div, fill, point, prelude::*, px, size,
 };
 use rio_vt::config::colors::{AnsiColor, NamedColor};
@@ -160,7 +160,7 @@ impl TerminalView {
                 }
             }
         }));
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
     }
 
     /// Bytes to the program (typed text, paste, and the scenarios' keystrokes).
@@ -316,7 +316,7 @@ impl TerminalView {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         let mods = Self::mods(&event.modifiers);
         let button = match event.button {
             MouseButton::Left => TermButton::Left,
@@ -363,7 +363,7 @@ impl TerminalView {
         }
     }
 
-    fn wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let lines = match event.delta {
             ScrollDelta::Pixels(delta) => f32::from(delta.y) / LINE_HEIGHT,
             ScrollDelta::Lines(delta) => delta.y,
@@ -680,7 +680,7 @@ fn paint(
         .map_or_else(Vec::new, Terminal::selection_spans);
     let status = g.term.as_ref().map(Terminal::status);
     let (left, top) = (bounds.left(), bounds.top());
-    window.paint_layer(bounds, |window| {
+    window.paint_layer(|window| {
         for (y, row) in g.rows.iter().enumerate() {
             let row_top = top + px(y as f32 * cell_h);
             for (first, columns, color) in &row.backgrounds {
@@ -728,7 +728,17 @@ fn paint(
                 left + px(segment.start as f32 * cell_w),
                 top + px(y as f32 * cell_h + (cell_h - LINE_HEIGHT).max(0.0) / 2.0),
             );
-            segment.line.paint(origin, px(LINE_HEIGHT), window, cx).ok();
+            segment
+                .line
+                .paint(
+                    origin,
+                    px(LINE_HEIGHT),
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+                .ok();
         }
     }
 }
@@ -855,9 +865,7 @@ impl Render for TerminalView {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, _, cx| this.mouse_up(event, cx)),
             )
-            .on_scroll_wheel(
-                cx.listener(|this, event: &ScrollWheelEvent, _, cx| this.wheel(event, cx)),
-            )
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.wheel(event, cx)))
             .child(surface)
             .children(source.map(|source| {
                 scrollbar::scrollbar(Axis::Vertical, source, &self.bar, theme, 0.0, 0.0)
@@ -896,16 +904,14 @@ mod tests {
             command.0.to_string(),
             command.1.iter().map(|arg| arg.to_string()).collect(),
         );
-        let window = cx.update(|cx| {
-            cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+        let window =
+            crate::tests::open_window_in(cx, gpui::WindowOptions::default(), move |window, cx| {
                 cx.new(|cx| {
                     let mut view = TerminalView::new(Some(command), cx);
                     view.start(window, cx);
                     view
                 })
-            })
-            .expect("open window")
-        });
+            });
         let visual = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
         visual.run_until_parked();
         (window, visual)
@@ -920,7 +926,7 @@ mod tests {
     ) -> String {
         let mut text = String::new();
         for _ in 0..200 {
-            visual.update(|window, cx| window.draw(cx).clear());
+            visual.update(|window, cx| window.draw(cx).clear(cx));
             visual.run_until_parked();
             text = window
                 .read_with(visual, |view, _| view.screen_text())
@@ -950,10 +956,10 @@ mod tests {
     fn the_grid_follows_the_size_and_output_scrolls_into_the_history(
         cx: &mut gpui::TestAppContext,
     ) {
-        let script = "i=0; while [ $i -lt 200 ]; do echo row-$i; i=$((i+1)); done; exec sleep 5";
+        let script = "i=0; while [ $i -lt 400 ]; do echo row-$i; i=$((i+1)); done; exec sleep 5";
         let (window, visual) = open(cx, ("/bin/sh", &["-c", script]));
-        let text = settle(window, visual, |text| text.contains("row-199"));
-        assert!(text.contains("row-199"), "{text:?}");
+        let text = settle(window, visual, |text| text.contains("row-399"));
+        assert!(text.contains("row-399"), "{text:?}");
         let (size, (history, offset)) = window
             .read_with(visual, |view, _| (view.grid_size(), view.history()))
             .expect("read");
