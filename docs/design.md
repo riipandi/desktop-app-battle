@@ -85,6 +85,19 @@ overlay mode).
 Child window, 400×300, frameless, 12 px corner radius: a 32 px drag area with custom close and
 minimize buttons, then the content with 16 px padding.
 
+The other windows have a native titlebar. Sizes are the content area, without the titlebar:
+
+| Window      | Size     | Minimum       |
+| ----------- | -------- | ------------- |
+| Editor      | 900×640  | 480×320       |
+| Layout Demo | 900×680  | 480×360       |
+| Images      | 900×640  | 480×360       |
+| Web View    | 1000×720 | 640×420       |
+| Terminal    | 900×600  | 480×300       |
+| Charts      | 980×760  | 640×560       |
+| Fonts       | 720×560  | not set       |
+| About       | 460×580  | not resizable |
+
 ## Motion
 
 Small, fast animations that confirm an action without slowing the user down. Durations and easing
