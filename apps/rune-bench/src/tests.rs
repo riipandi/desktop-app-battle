@@ -1692,6 +1692,21 @@ fn opening_a_csv_shows_it_in_the_files_table_and_a_header_sort_orders_it() {
 }
 
 #[test]
+fn the_viewport_of_a_wide_csv_table_scrolls_by_its_key() {
+    let mut rt = headless(Some(temp_db("files-wide")));
+    let header: Vec<String> = (0..12).map(|c| format!("column-{c}")).collect();
+    let line = ["a value that is wide"; 12].join(",") + "\n";
+    let text = format!("{}\n{}", header.join(","), line.repeat(500));
+    let path = temp_text("files-wide", "w.csv", &text);
+    rt.state.open_path(path, &mut Tx::default());
+    settle(&mut rt);
+    let viewport = crate::files::CSV_VIEWPORT;
+    rt.update(|_, tx| tx.scroll_to_y(viewport, 900.0));
+    settle(&mut rt);
+    assert_eq!(rt.scroll_offset_f64(viewport).map(|o| o.1), Some(900.0));
+}
+
+#[test]
 fn dropping_a_markdown_file_on_the_window_opens_it_and_other_types_are_ignored() {
     let mut rt = headless(Some(temp_db("files-drop")));
     let md = temp_text("files-drop", "d.md", "# Title\n\nSome *text*.\n");

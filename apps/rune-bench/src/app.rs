@@ -532,6 +532,10 @@ impl State {
                 }
                 s.order = Some(order);
                 s.version += 1;
+                // The viewport follows the row that was on top; show the new first row instead.
+                // The list is the viewport itself; when wider than the page, its inner one is.
+                tx.scroll_to_y("list", 0.0);
+                tx.scroll_to_y("list/viewport-scroll-area/viewport", 0.0);
                 if let Some(b) = s.bench.as_mut() {
                     b.sort_ms = Some(done_ms);
                     b.sort_finished = Some(done_at);

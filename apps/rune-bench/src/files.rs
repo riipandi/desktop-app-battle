@@ -586,6 +586,8 @@ impl State {
                 s.files.order = Some(order);
                 s.files.sort_done = Some(ms);
                 s.files.table.clear_selection();
+                // The viewport follows the row that was on top; show the new first row instead.
+                tx.scroll_to_y(CSV_VIEWPORT, 0.0);
                 bench::mark_rows_landed();
             });
         });
@@ -703,6 +705,10 @@ fn status_line(f: &Files) -> String {
                 } else {
                     ""
                 }
+/// The part of the CSV table that scrolls: in a table wider than the page (`scroll_wide`) it is
+/// the kit's inner `viewport`, and the key of the table itself scrolls nothing.
+pub const CSV_VIEWPORT: &str = "csv-list/viewport-scroll-area/viewport";
+
             )
         }),
         (Load::Cancelled, _) => "Opening cancelled.".into(),
