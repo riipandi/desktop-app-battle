@@ -1487,8 +1487,7 @@ fn ui_export_writes_the_rows_to_the_chosen_file(cx: &mut TestAppContext) {
 }
 
 /// File > Import: the open panel is shown (`prompt_for_paths`), and the chosen file is imported.
-/// gpui-fast's test platform queues the panel and `simulate_path_prompt_response` answers it
-/// (GPUI 0.2.2's `prompt_for_paths` was `unimplemented!()` there, so this test was ignored).
+/// gpui-fast's test platform queues the panel and `simulate_path_prompt_response` answers it.
 #[gpui::test]
 fn ui_import_dialog_imports_the_chosen_file(cx: &mut TestAppContext) {
     let (main, visual) = open_main_with_rows(cx, "import-dialog", 5);

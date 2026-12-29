@@ -87,8 +87,7 @@ pub fn list_thumbnails(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Reads and decodes one PNG. `convert` is `Image::to_image_data` with the app's SVG renderer
-/// (the type is not exported by GPUI 0.2.2, so the caller supplies the closure).
+/// Reads and decodes one PNG. `convert` is `Image::to_image_data` with the app's SVG renderer.
 pub fn decode_file(
     path: &Path,
     convert: &dyn Fn(&Image) -> anyhow::Result<Arc<RenderImage>>,

@@ -1,5 +1,5 @@
 //! The layout demo window (View > Layout Demo) and the 5,000-node tree of `layout-stress`.
-//! GPUI 0.2.2 has flexbox and a basic grid (equal columns, spans); no `direction: rtl`, so the
+//! GPUI Fast has flexbox and a basic grid (equal columns, spans); no `direction: rtl`, so the
 //! right-to-left toggle mirrors rows (`flex_row_reverse`), alignment and the overlay by hand.
 
 use std::cell::{Cell, RefCell};

@@ -1,4 +1,4 @@
-//! Syntax highlighting of the code editor with `syntect` (pure-Rust regex engine). GPUI 0.2.2
+//! Syntax highlighting of the code editor with `syntect` (pure-Rust regex engine). GPUI Fast
 //! ships no highlighter. The parser state is saved every `STRIDE` lines and the colored runs of
 //! a line are cached, so scrolling and typing only parse the lines that are drawn and the few
 //! before them. An edit drops the cache from its line on.

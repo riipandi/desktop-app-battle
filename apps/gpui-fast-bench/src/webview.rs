@@ -1,5 +1,5 @@
 //! The web view (View > Web View, Cmd+Shift+W): `https://browserleaks.com/webgl` in a `wry` web
-//! view embedded in the native layout. GPUI 0.2.2 has no web view of its own. `wry`'s
+//! view embedded in the native layout. GPUI Fast has no web view of its own. `wry`'s
 //! `build_as_child` adds a `WKWebView` as a child view of the GPUI window's content view (GPUI's
 //! `Window` implements `HasWindowHandle`), and the app keeps its bounds equal to a placeholder
 //! element under the toolbar. One message each way: the page tells Rust its `navigator.userAgent`

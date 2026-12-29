@@ -50,7 +50,7 @@ impl Fonts {
 }
 
 /// Registers the embedded fonts with the text system. The static CFF `.otf` files of Allo
-/// load fine in GPUI 0.2.2 on macOS (CoreText), so `AlloVariable.ttf` is not embedded.
+/// load fine in GPUI Fast on macOS (CoreText), so `AlloVariable.ttf` is not embedded.
 pub fn load_embedded(cx: &App) -> anyhow::Result<()> {
     let text_system = cx.text_system();
     text_system.add_fonts(OBEL_MONO.iter().map(|data| Cow::Borrowed(*data)).collect())?;

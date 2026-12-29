@@ -1,8 +1,9 @@
 //! Parts of the app that talk to the system outside the window: single instance and deep links
-//! (phase 2 item 9), the launch-at-login item (item 10) and the Keychain (item 11). GPUI 0.2.2
-//! has none of these except an open-URL callback and the URL scheme registration, so a local
-//! socket, a LaunchAgent plist and `security-framework` stand in. The logic is plain `std` and
-//! is tested without a window; the Dock badge and menu are in `platform.rs` and `main.rs`.
+//! (phase 2 item 9), the launch-at-login item (item 10) and the Keychain (item 11). GPUI Fast
+//! has an open-URL callback, the URL scheme registration and a credential store keyed by URL
+//! (`App::write_credentials`, not used here), but no single instance and no login item. The app
+//! uses a local socket, a LaunchAgent plist and `security-framework`. The logic is plain `std`
+//! and is tested without a window; the Dock badge and menu are in `platform.rs` and `main.rs`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};

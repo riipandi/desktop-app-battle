@@ -1,5 +1,5 @@
 //! Routes and navigation history. Pure logic, no UI types, so it is tested without the
-//! framework. GPUI 0.2.2 ships no router: this and the sidebar in `ui.rs` are hand-built.
+//! framework. GPUI Fast ships no router: this and the sidebar in `ui.rs` are hand-built.
 
 /// A screen of the main window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

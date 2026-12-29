@@ -1242,7 +1242,7 @@ impl MainView {
                     this.confirm_delete_row(window, cx);
                 }),
             ));
-        // GPUI 0.2.2 has no context-menu widget: `deferred` + `anchored` place this div on top
+        // GPUI Fast has no context-menu widget: `deferred` + `anchored` place this div on top
         // of everything at the click position.
         Some(
             deferred(anchored().position(position).child(menu))

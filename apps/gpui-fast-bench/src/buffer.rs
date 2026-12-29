@@ -1,5 +1,5 @@
 //! Text buffer of the editor window: lines, positions, edits with undo and redo. No UI types,
-//! so it is tested without the framework. GPUI 0.2.2 ships no text buffer or editor, so this
+//! so it is tested without the framework. GPUI Fast ships no text buffer or editor, so this
 //! and `editor.rs` are hand-built.
 
 use unicode_segmentation::UnicodeSegmentation;

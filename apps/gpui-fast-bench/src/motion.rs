@@ -1,9 +1,10 @@
 //! Micro-animations (docs/design.md "Motion"): durations and easing come from the theme's
-//! `motion` tokens. GPUI 0.2.2 has `Animation` and `AnimationExt::with_animation` (a progress
+//! `motion` tokens. GPUI Fast has `Animation` and `AnimationExt::with_animation` (a progress
 //! value from 0 to 1 with an easing function, restarted when the element is created again), but
-//! no transform on elements (scale, rotate), no state-change transitions (hover, focus) and no
-//! Reduce Motion setting, so only fades and slides that start when an element appears are built
-//! here; the rest is recorded in docs/research/gpui.md.
+//! no transform on elements other than `svg` (scale, rotate), no state-change transitions
+//! (hover, focus), and its `App::reduce_motion` flag does not follow the system setting, so only
+//! fades and slides that start when an element appears are built here; the rest is recorded in
+//! docs/research/gpui.md.
 
 use std::time::Duration;
 

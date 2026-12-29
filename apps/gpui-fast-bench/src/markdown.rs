@@ -1,7 +1,7 @@
 //! Markdown as rich text. `pulldown-cmark` turns the text into events; `parse_markdown` folds them
 //! into a tree of blocks (headings, paragraphs with styled runs and links, lists, tables,
 //! quotes, code blocks highlighted with `syntect`, images) that `render_block` draws with
-//! GPUI's `StyledText` and `InteractiveText`. GPUI 0.2.2 ships no Markdown widget.
+//! GPUI's `StyledText` and `InteractiveText`. GPUI Fast ships no Markdown widget.
 //!
 //! Parsing is streaming: the blocks are handed out in batches, so the first screen can be drawn
 //! while the rest of a 1 MB document is still being parsed and highlighted.

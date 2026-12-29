@@ -96,7 +96,7 @@ impl MainView {
     }
 
     /// File > Import: the native open panel, then `import_file`. The panel cannot filter by
-    /// type in GPUI 0.2.2, so another file type is refused after it is chosen.
+    /// type in GPUI Fast, so another file type is refused after it is chosen.
     pub fn choose_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog_task.is_some() {
             return;
