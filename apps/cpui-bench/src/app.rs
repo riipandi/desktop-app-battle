@@ -556,6 +556,8 @@ pub struct Bench {
     pub sort_track: Option<SortTrack>,
     /// Widths of the resizable columns (negative: the declared width).
     pub col_widths: Vec<f32>,
+    /// A new order arrived: the next frame scrolls the list to its first row.
+    sorted_to_top: bool,
     chord: Option<Instant>,
     focus_search: bool,
     pending_theme: Option<ThemeChoice>,
@@ -747,6 +749,7 @@ impl Bench {
             sort_track: None,
             col_widths: Vec::new(),
             chord: None,
+            sorted_to_top: false,
             focus_search: false,
             pending_theme: None,
             theme_choice: ThemeChoice::System,
@@ -2200,6 +2203,7 @@ impl Bench {
         self.order = Some(sorted.order);
     }
 
+        self.sorted_to_top = true;
     /// Opens the selected row in the first free child window.
     pub fn open_selected_row(&mut self, host: &mut dyn Host) {
         let Some(row) = self.selected.and_then(|view| self.row_at(view)) else {
@@ -2687,6 +2691,9 @@ impl Bench {
                                                             });
                                                         self.table_rect =
                                                             Some(table.response().rect());
+                                                        if std::mem::take(&mut self.sorted_to_top) {
+                                                            ui.scroll_to_row(&table.response(), 0);
+                                                        }
                                                         self.selected_seen = self.selected;
                                                         if built.0 != usize::MAX
                                                             && self.home_restore.is_none()

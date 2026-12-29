@@ -84,6 +84,8 @@ pub struct Csv {
     pub widths: Vec<f32>,
     pub sort: Option<Sort>,
     pub order: Option<Vec<u32>>,
+    /// A new order arrived: the next frame scrolls the table to its first row.
+    pub to_top: bool,
     pub col_widths: Vec<f32>,
     pub selected: Option<usize>,
 }
@@ -575,6 +577,7 @@ impl FilesState {
                 if let Some(track) = self.sort_track.as_mut().filter(|t| t.seq == seq) {
                     track.done_at = Some(at);
                     self.csv.order = Some(order);
+                    self.csv.to_top = true;
                 }
             }
             Msg::Changed => self.changed(),

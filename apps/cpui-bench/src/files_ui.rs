@@ -159,6 +159,7 @@ fn body(
                         commands.push(Cmd::OpenFile);
                     }
                 });
+    let to_top = std::mem::take(&mut files.csv.to_top);
         }
     }
 }
@@ -222,6 +223,9 @@ fn csv_view(ui: &mut Ui<'_>, files: &mut FilesState, left: f32) {
                     };
                     for col in 0..count {
                         let text = csv.cell(row, col);
+            if to_top {
+                ui.scroll_to_row(&table.response(), 0);
+            }
                         if text.contains('\n') {
                             cells.text(text.replace('\n', " "));
                         } else {
