@@ -386,7 +386,7 @@ impl Scenario {
             }
             Scenario::TermFlood => {
                 "per-frame heartbeat; the terminal fills the main window and runs `cat` on the \
-                 10 MB fixture through rio-vt 0.5.32 (reader thread, 10,000 lines of scrollback); \
+                 10 MB fixture through rio-vt 0.6.0 (reader thread, 10,000 lines of scrollback); \
                  the trigger is the spawn, drain_done_ms ends at the child-exited event (every \
                  byte parsed), drain_visible_ms at the first presented frame drawn after the \
                  refresh that follows it; the frames in between redraw only the rows the engine \
