@@ -1108,7 +1108,7 @@ fn launch_at_login(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
         .child(muted(t, z, s.login.text()))
 }
 
-/// `/item/<id>`: one row, with a Back button.
+/// `/item/<id>`: Back and the title in one row, the fields, and Copy as JSON.
 fn item_page(s: &State, t: &Tokens, accent: Color, z: f32, id: i64) -> El {
     let back = action(
         t,
@@ -1121,7 +1121,21 @@ fn item_page(s: &State, t: &Tokens, accent: Color, z: f32, id: i64) -> El {
             s.nav_back(tx);
         },
     );
-    let mut page = page_frame(t, z, &format!("Item {id}")).child(row().child(back));
+    let name = format!("Item {id}");
+    let mut page = col()
+        .key(format!("page-item-{id}"))
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .padding(t.space_lg)
+        .gap(t.space_md)
+        .child(
+            row()
+                .gap(t.space_md)
+                .items_center()
+                .child(back)
+                .child(title(t, z, &name)),
+        );
     match &s.item {
         Some(r) => {
             for (name, value) in [
@@ -1138,7 +1152,12 @@ fn item_page(s: &State, t: &Tokens, accent: Color, z: f32, id: i64) -> El {
                         .child(label(t, z, value)),
                 );
             }
-            page
+            let copy = action(t, accent, z, "item-copy", "Copy as JSON", true, |s, tx| {
+                if let Some(row) = &s.item {
+                    tx.copy(row.json().to_string());
+                }
+            });
+            page.child(row().child(copy))
         }
         None => page.child(muted(t, z, "Loading the item…")),
     }
