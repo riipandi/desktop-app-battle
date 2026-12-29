@@ -1,5 +1,5 @@
 //! Content of the About window and the standard macOS About panel: name, version, build, the
-//! framework and its pinned revision, links, and the credits and licenses text.
+//! framework and its pinned crates.io version, links, and the credits and licenses text.
 
 use cpui::Bitmap;
 
@@ -20,23 +20,21 @@ pub fn build() -> String {
     format!("{} ({})", env!("BENCH_GIT"), env!("BENCH_PROFILE"))
 }
 
-/// `CPUI f4a1586`: the framework and the short pinned revision, as the title bar shows it.
-pub fn framework_label() -> String {
-    format!("{FRAMEWORK} {}", &cpui_rev()[..cpui_rev().len().min(7)])
-}
+/// Pinned `cpui` crates.io version; `tests::about_content_names_the_pinned_framework_and_the_fonts`
+/// keeps it honest.
+pub const FRAMEWORK_VERSION: &str = "0.4.3";
 
-/// The cpui commit pinned in `Cargo.toml`.
-pub fn cpui_rev() -> &'static str {
-    env!("BENCH_CPUI_REV")
+/// `CPUI 0.4.3`: the framework and the pinned crates.io version, as the title bar shows it.
+pub fn framework_label() -> String {
+    format!("{FRAMEWORK} {FRAMEWORK_VERSION}")
 }
 
 /// What "Copy version info" puts on the clipboard.
 pub fn version_text() -> String {
     format!(
-        "{APP_NAME} {}\nBuild: {}\nFramework: {FRAMEWORK} (git {})\nPlatform: {} {}\n",
+        "{APP_NAME} {}\nBuild: {}\nFramework: {FRAMEWORK} {FRAMEWORK_VERSION}\nPlatform: {} {}\n",
         version(),
         build(),
-        cpui_rev(),
         std::env::consts::OS,
         std::env::consts::ARCH,
     )
@@ -63,8 +61,7 @@ const CRATES: &[(&str, &str)] = &[
 pub fn credits() -> String {
     let mut text = format!(
         "Built with {FRAMEWORK}, an immediate-mode, CPU-rendered Rust GUI framework \
-         (Apache-2.0), pinned at {}.\n\nLibraries\n",
-        cpui_rev()
+         (Apache-2.0), pinned at {FRAMEWORK_VERSION}.\n\nLibraries\n"
     );
     for (name, license) in CRATES {
         text.push_str(&format!("  {name}: {license}\n"));

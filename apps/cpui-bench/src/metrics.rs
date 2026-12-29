@@ -28,7 +28,7 @@ fn process_start_epoch() -> Option<f64> {
             size,
         );
         (written == size && info.pbi_start_tvsec > 0)
-            .then(|| info.pbi_start_tvsec as f64 + info.pbi_start_tvusec as f64 / 1e6)
+            .then_some(info.pbi_start_tvsec as f64 + info.pbi_start_tvusec as f64 / 1e6)
     }
 }
 

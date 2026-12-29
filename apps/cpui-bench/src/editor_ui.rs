@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use cpui::accesskit::Role;
-use cpui::{Color, Font, IconName, Key, Rect, Shortcut, Sizing, Ui, Waker};
+use cpui::{Color, Font, IconName, Key, Rect, Sizing, Ui, Waker};
 
 use crate::app::thousands;
 use crate::editor::{Editor, Highlighter, Pos, fixture_dir};
@@ -378,8 +378,8 @@ fn code_view(ui: &mut Ui<'_>, state: &mut EditorState) {
     if state.focused {
         let keys = input.keys.clone();
         let (shift, text) = (input.shift, input.text.clone());
-        let redo = ui.shortcut_pressed(Shortcut::command('z').shift());
-        let undo = !redo && ui.shortcut_pressed(Shortcut::command('z'));
+        // `.ime()` claims the editing keys, including Undo and Redo, so Cmd+Z arrives as
+        // `Key::Undo` and `shortcut_pressed` no longer sees it.
         for key in keys {
             match key {
                 Key::Left => code.left(shift, false),
@@ -398,14 +398,14 @@ fn code_view(ui: &mut Ui<'_>, state: &mut EditorState) {
                 Key::SelectAll => code.select_all(),
                 Key::Copy if code.has_selection() => state.copy = Some(code.selected_text()),
                 Key::Cut if code.has_selection() => state.copy = Some(code.cut()),
+                Key::Undo => {
+                    code.undo();
+                }
+                Key::Redo => {
+                    code.redo();
+                }
                 _ => {}
             }
-        }
-        if undo {
-            code.undo();
-        }
-        if redo {
-            code.redo();
         }
         let typed: String = text
             .chars()
@@ -459,6 +459,8 @@ fn code_view(ui: &mut Ui<'_>, state: &mut EditorState) {
             Key::SelectAll,
             Key::Copy,
             Key::Cut,
+            Key::Undo,
+            Key::Redo,
         ])
         .ime()
         .aria_role(Role::MultilineTextInput)

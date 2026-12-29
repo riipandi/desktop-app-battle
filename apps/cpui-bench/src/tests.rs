@@ -407,10 +407,15 @@ fn about_content_names_the_pinned_framework_and_the_fonts() {
     let credits = about::credits();
     assert!(credits.contains("SIL OPEN FONT LICENSE"));
     assert!(credits.contains("Allo") && credits.contains("Obel Mono"));
-    assert_eq!(about::cpui_rev().len(), 40, "the full rev from Cargo.toml");
-    assert!(include_str!("../Cargo.toml").contains(about::cpui_rev()));
+    assert!(
+        include_str!("../Cargo.toml").contains(&format!(
+            "cpui = {{ version = \"={}\"",
+            about::FRAMEWORK_VERSION
+        )),
+        "update about::FRAMEWORK_VERSION to the pinned cpui version"
+    );
     let text = about::version_text();
-    assert!(text.contains(about::version()) && text.contains(about::cpui_rev()));
+    assert!(text.contains(about::version()) && text.contains(about::FRAMEWORK_VERSION));
     assert!(about::icon().is_some(), "the 256 px app icon decodes");
 }
 
@@ -879,7 +884,11 @@ fn the_code_editor_takes_typing_selection_and_undo() {
     let after = harness.app.ed.code.as_ref().unwrap();
     assert!(after.line(at.line).contains("xyz"), "typed at the caret");
     assert_eq!(after.caret.col, at.col + 3);
-    press(&mut harness, "mod-z");
+    harness
+        .ctx
+        .input
+        .push_shortcut(cpui::Shortcut::parse("mod-z").unwrap());
+    harness.frame();
     harness.frame();
     assert_eq!(code(&harness), original, "one undo removes the typed run");
     // Select all, then delete.
@@ -888,7 +897,10 @@ fn the_code_editor_takes_typing_selection_and_undo() {
     harness.ctx.input.push_key(cpui::Key::Backspace);
     harness.frame();
     assert_eq!(code(&harness), "");
-    press(&mut harness, "mod-z");
+    harness
+        .ctx
+        .input
+        .push_shortcut(cpui::Shortcut::parse("mod-z").unwrap());
     harness.frame();
     assert_eq!(code(&harness), original, "undo restores the 300 lines");
     let _ = std::fs::remove_dir_all(dir);

@@ -3,6 +3,22 @@
 Researched 2026-12-04. Paths below are relative to the repository root. `vendor/cpui` is a
 shallow clone and is gitignored.
 
+## Bump to crates.io 0.4.3 (2026-12-30)
+
+The bench app now pins `cpui = { version = "=0.4.3", features = ["png"] }` and
+`cpui-notify = "=0.4.3"`. crates.io 0.4.3 has the tray-oriented hooks the git pin used to
+provide (`run_in_background`, `App::update`, `Waker`). `TextInput` records undo. `.ime()`
+claims `Key::Undo` and `Key::Redo`, so Cmd+Z arrives as those keys.
+
+`cpui-desktop` 0.4.3 has a tray (`Tray::new`, icon, tooltip, menu, submenu, checked,
+disabled). It has no macOS status-item title and no screen rect. The app keeps `tray-icon`
+0.29.0 so the tray can show `42%` and so a popup can be placed on the icon (KI-153).
+`cpui-desktop` GlobalShortcuts and SingleInstance are not adopted; the existing protocol
+stays aligned with the other apps.
+
+The sections below still describe the 2026-12-04 git pin unless a later section says
+otherwise.
+
 ## Summary
 
 - CPUI is a real Rust desktop GUI framework, published on crates.io as `cpui`, so it can be used as

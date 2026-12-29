@@ -120,14 +120,25 @@ mod mac {
         static SENDING: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// `NSEventTypeKeyDown`, `NSEventTypeKeyUp` and `NSEventModifierFlagCommand`.
+    /// `NSEventTypeKeyDown`, `NSEventTypeKeyUp`, `NSEventModifierFlagCommand` and
+    /// `NSEventModifierFlagShift`.
     const KEY_DOWN: usize = 10;
     const KEY_UP: usize = 11;
     const COMMAND: usize = 1 << 20;
+    const SHIFT: usize = 1 << 17;
 
     /// Delivers Cmd+`character` to the view as a real key press (down and up), so cpui handles
     /// it exactly like the keyboard shortcut: in the focused text input or as an app action.
     fn send_command_key(view: *mut AnyObject, character: &CStr, key_code: u16) {
+        send_command_key_with(view, character, key_code, COMMAND);
+    }
+
+    fn send_command_key_with(
+        view: *mut AnyObject,
+        character: &CStr,
+        key_code: u16,
+        modifiers: usize,
+    ) {
         if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
             eprintln!("edit action: Cmd+{character:?}");
         }
@@ -152,7 +163,7 @@ mod mac {
                     class!(NSEvent),
                     keyEventWithType: kind,
                     location: Point { x: 0.0, y: 0.0 },
-                    modifierFlags: COMMAND,
+                    modifierFlags: modifiers,
                     timestamp: 0.0f64,
                     windowNumber: number,
                     context: null,
@@ -339,16 +350,22 @@ mod mac {
     extern "C-unwind" fn edit_select_all(view: *mut AnyObject, _: Sel, _: *mut AnyObject) {
         send_command_key(view, c"a", 0);
     }
+    extern "C-unwind" fn edit_undo(view: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+        send_command_key(view, c"z", 6);
+    }
+    extern "C-unwind" fn edit_redo(view: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+        send_command_key_with(view, c"z", 6, COMMAND | SHIFT);
+    }
 
-    /// KI-012: makes the window's content view answer `cut:`, `copy:`, `paste:` and `selectAll:`,
-    /// the responder actions of the Edit menu (and of the system's Edit items), by sending the
-    /// matching Cmd+key press to cpui. cpui's view implements none of them, so without this the
-    /// items are greyed out and do nothing. `undo:` and `redo:` stay unanswered: cpui's text
-    /// input has no undo. Returns how many selectors the class now answers.
+    /// KI-012: makes the window's content view answer `cut:`, `copy:`, `paste:`, `selectAll:`,
+    /// `undo:` and `redo:`, the responder actions of the Edit menu (and of the system's Edit
+    /// items), by sending the matching Cmd+key press to cpui. cpui's view implements none of
+    /// them, so without this the items are greyed out and do nothing. Returns how many
+    /// selectors the class now answers.
     pub fn install_edit_actions(title: &str) -> usize {
         type Action = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
         // SAFETY: documented AppKit and objc runtime calls on the main thread. `class_addMethod`
-        // adds a method only where the class has none of its own, and the four functions have the
+        // adds a method only where the class has none of its own, and the six functions have the
         // signature `void (id self, SEL _cmd, id sender)` that the type string "v@:@" describes.
         unsafe {
             let Some(window) = window_titled(title) else {
@@ -359,11 +376,13 @@ mod mac {
                 return 0;
             };
             let class = content.class();
-            let actions: [(Sel, Action); 4] = [
+            let actions: [(Sel, Action); 6] = [
                 (sel!(cut:), edit_cut),
                 (sel!(copy:), edit_copy),
                 (sel!(paste:), edit_paste),
                 (sel!(selectAll:), edit_select_all),
+                (sel!(undo:), edit_undo),
+                (sel!(redo:), edit_redo),
             ];
             let mut answered = 0;
             for (selector, action) in actions {
@@ -630,8 +649,9 @@ pub fn fit_traffic_lights(title: &str, bar_height: f64) -> bool {
     }
 }
 
-/// Makes the window's view answer the Edit menu's cut, copy, paste and select-all actions (see
-/// `mac::install_edit_actions`). Returns how many it answers; 0 off macOS or without the window.
+/// Makes the window's view answer the Edit menu's cut, copy, paste, select-all, undo and redo
+/// actions (see `mac::install_edit_actions`). Returns how many it answers; 0 off macOS or
+/// without the window.
 pub fn install_edit_actions(title: &str) -> usize {
     #[cfg(target_os = "macos")]
     return mac::install_edit_actions(title);

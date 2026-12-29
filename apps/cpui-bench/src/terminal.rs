@@ -19,7 +19,7 @@ use rio_vt::crosswords::pos::{Column, Line, Pos, Side};
 use rio_vt::crosswords::square::{ContentTag, Square, Wide};
 use rio_vt::crosswords::style::{Style, StyleFlags};
 use rio_vt::crosswords::{Crosswords, CrosswordsSize, Mode};
-use rio_vt::event::sync::FairMutex;
+use rio_vt::event::sync::TerminalLock;
 use rio_vt::event::{EventListener, Msg, RioEvent, TerminalDamage, WindowId, WindowSize};
 use rio_vt::performer::Machine;
 use rio_vt::selection::{Selection, SelectionType};
@@ -88,7 +88,7 @@ pub struct Refreshed {
 }
 
 pub struct Term {
-    term: Arc<FairMutex<Crosswords<Listener>>>,
+    term: Arc<TerminalLock<Crosswords<Listener>>>,
     tx: Sender<Msg>,
     listener: Listener,
     rows: Vec<Row<Square>>,
@@ -131,7 +131,7 @@ impl Term {
             events: Arc::new(AtomicU64::new(0)),
         };
         let size = CrosswordsSize::new(cols, lines);
-        let term = Arc::new(FairMutex::new(Crosswords::new(
+        let term = Arc::new(TerminalLock::new(Crosswords::new(
             size,
             CursorShape::Block,
             listener.clone(),
@@ -237,10 +237,10 @@ impl Term {
         self.listener.damaged.store(false, Ordering::Release);
         term.snapshot_visible(&damage, &mut self.rows, &mut self.styles, &mut self.extras);
         let mut dirty: Vec<usize> = (0..self.rows.len())
-            .filter(|&y| self.rows[y].dirty)
+            .filter(|&y| self.rows[y].dirty())
             .collect();
         for row in &mut self.rows {
-            row.dirty = false;
+            row.set_dirty(false);
         }
         self.shown_offset = offset;
         self.display_offset = offset;

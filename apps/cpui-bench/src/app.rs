@@ -1557,7 +1557,7 @@ impl Bench {
         }
         let edit_actions = platform::install_edit_actions(MAIN_TITLE);
         if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
-            eprintln!("edit actions answered by the content view: {edit_actions} of 4");
+            eprintln!("edit actions answered by the content view: {edit_actions} of 6");
         }
         self.dock_menu = dock::install_menu(commands.clone(), waker.clone());
         if std::env::var_os("CPUI_BENCH_TRACE").is_some() {
@@ -3392,11 +3392,11 @@ impl Bench {
                 });
             });
             ui.text(format_args!(
-                "Built with {} (git {})",
+                "Built with {} {}",
                 about::FRAMEWORK,
-                &about::cpui_rev()[..about::cpui_rev().len().min(9)]
+                about::FRAMEWORK_VERSION
             ));
-            ui.text(format_args!("Pinned revision {}", about::cpui_rev()))
+            ui.text(format_args!("Pinned version {}", about::FRAMEWORK_VERSION))
                 .muted()
                 .mono()
                 .text_size(11);
