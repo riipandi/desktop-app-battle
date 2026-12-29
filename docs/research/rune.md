@@ -1538,14 +1538,17 @@ the native layout**, not a separate window.
 
 - **How it is embedded.** `WindowHandle::with_raw_handle` lends the window's raw handle for the
   length of a call, and wry's `WebViewBuilder::build_as_child` takes the content `NSView` from it (a
-  `WKWebView` added as a child view). No `objc2` code of the app's own and no window lookup by
-  title, which the other two apps needed. The handle comes from `SharedWindowSpec`'s return value
-  (the Web View window) or from the main window's `on_ready` (the scenario).
+  `WKWebView` added as a child view). The app's own `objc2` code only raises the view's layer (see
+  Layout), and there is no window lookup by title, which the other two apps needed. The handle comes
+  from `SharedWindowSpec`'s return value (the Web View window) or from the main window's `on_ready`
+  (the scenario).
 - **Layout.** A Rune toolbar (Back, Forward, Reload, the address, the page's report) sits above an
   empty element; the view's bounds are that element's area, written by the view from
   `Cx::window_size` and the known toolbar height (not read back from the layout) and applied in
   `poll`. The native view is above Rune's Metal surface, so Rune cannot draw over it (a Rune popup
-  over that area would be hidden by it; not exercised).
+  over that area would be hidden by it; not exercised). Since `7db41ec` Rune's content layer has
+  `zPosition` 1, so the app raises the web view's layer to 2 (`raise_layer`); without that the page
+  loads but the window stays blank (KI-158).
 - **Messages.** Rust to JS: `evaluate_script` shows a banner in the page. JS to Rust:
   `window.ipc.postMessage` reports `navigator.userAgent` and the WebGL renderer string; the toolbar
   shows `WebGL: <renderer>`. Both directions came back true on `https://browserleaks.com/webgl`
