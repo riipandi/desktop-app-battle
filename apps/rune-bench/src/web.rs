@@ -1,8 +1,8 @@
 //! The web view (View > Web View, Cmd+Shift+W). Rune has no web view, so this is `wry` (a
 //! `WKWebView`) added as a child of the window's content view, laid over an empty area of Rune's
 //! layout under a Rune toolbar with Back, Forward, Reload and the address. Rune hands out the
-//! window's raw handle (`WindowHandle::with_raw_handle`), which is all wry needs; no `objc2` calls
-//! of the app's own. macOS only here.
+//! window's raw handle (`WindowHandle::with_raw_handle`), which is all wry needs; the app's own
+//! `objc2` call only raises the view's layer above Rune's (KI-158). macOS only here.
 //!
 //! One message each way: the page reports `navigator.userAgent` and the WebGL renderer string to
 //! Rust through `window.ipc.postMessage`; Rust shows a banner in the page with `evaluate_script`
