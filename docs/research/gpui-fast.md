@@ -267,6 +267,14 @@ Level: crate tool plus own DMG step (as for `gpui`). Nothing in the repo package
   `has_issues: false` (`gh api`). `CONTRIBUTING.md:3-7`: "Issues are not open for now. Pull
   requests are welcome for fixes and improvements to Retained Mode ... Anything else belongs in
   GPUI upstream."
+- Update 2026-12-30 (`results/2026-12-30/gpui-fast-health.json`): 849 stars, pushed the day before,
+  25 crates.io versions and 23 GitHub releases since October. In the last 6 months 12 people have at
+  least 10 commits and the top one has 17.4% of 747; merged Zed commits count too, so this
+  overstates how many people maintain the fork.
+- Audit 2026-12-30 (`results/2026-12-30/gpui-fast-audit.json`, the app at gpui-fast 0.1.25): 490
+  crates, no vulnerabilities, 3 unmaintained crates (`bincode` 1.3.3, `paste`, `ttf-parser`), no
+  license violations, 66,665 unsafe items in reachable code (`cargo geiger`; not run for the other
+  apps yet).
 - Releases: crates.io `gpui-fast` has 21 versions, 0.1.0 (2026-10-06) to 0.1.21 (2026-12-07), no
   0.1.18; GitHub has 20 releases (v0.1.0 to v0.1.20) and the v0.1.21 tag. Cadence: about weekly
   since mid-October, daily during the first week. `0.1.x` is the only series; the policy says

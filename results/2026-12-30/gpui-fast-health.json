@@ -1,0 +1,224 @@
+{
+  "key": "gpui-fast",
+  "repo": "longbridge/gpui-fast",
+  "path_filter": null,
+  "collected_at": "2026-12-29T22:03:26Z",
+  "windows": {
+    "commits_since": "2026-06-29T22:03:10Z",
+    "releases_since": "2025-12-29T22:03:10Z",
+    "issues_since": "2026-09-30T22:03:10Z"
+  },
+  "scope_note": null,
+  "summary": {
+    "stars": 849,
+    "license": "Apache-2.0",
+    "created_at": "2026-09-24T02:45:48Z",
+    "pushed_at": "2026-12-29T21:40:59Z",
+    "contributors_ge_10_commits_6m": 12,
+    "top_contributor_share_pct_6m": 17.4,
+    "releases_last_12m": 23,
+    "tags_last_12m": 26,
+    "crates_io_versions_last_12m": 25,
+    "median_hours_to_first_response_90d": null,
+    "issues_answered_pct": null
+  },
+  "repository": {
+    "full_name": "longbridge/gpui-fast",
+    "html_url": "https://github.com/longbridge/gpui-fast",
+    "description": "GPUI extracted from the Zed monorepo as a standalone workspace, with the layout engine reworked to keep what did not change between frames",
+    "default_branch": "main",
+    "archived": false,
+    "fork": false,
+    "stars": 849,
+    "forks": 151,
+    "open_issues_and_prs": 6,
+    "license_spdx": "Apache-2.0",
+    "license_name": "Apache License 2.0",
+    "created_at": "2026-09-24T02:45:48Z",
+    "pushed_at": "2026-12-29T21:40:59Z"
+  },
+  "bus_factor": {
+    "since": "2026-06-29T22:03:10Z",
+    "path": null,
+    "truncated": false,
+    "commits_total": 747,
+    "bot_commits_excluded": 0,
+    "contributors_total": 169,
+    "contributors_ge_10_commits": 12,
+    "top_contributor": "huacnlee",
+    "top_contributor_commits": 130,
+    "top_contributor_share_pct": 17.4,
+    "top3_share_pct": 37.8,
+    "top_contributors": [
+      {
+        "author": "huacnlee",
+        "commits": 130
+      },
+      {
+        "author": "Veykril",
+        "commits": 83
+      },
+      {
+        "author": "sunli829",
+        "commits": 69
+      },
+      {
+        "author": "Anthony-Eid",
+        "commits": 53
+      },
+      {
+        "author": "SomeoneToIgnore",
+        "commits": 27
+      },
+      {
+        "author": "ptweezy",
+        "commits": 19
+      },
+      {
+        "author": "madcodelife",
+        "commits": 18
+      },
+      {
+        "author": "reflectronic",
+        "commits": 15
+      },
+      {
+        "author": "eigenfold",
+        "commits": 11
+      },
+      {
+        "author": "smitbarmase",
+        "commits": 11
+      },
+      {
+        "author": "name:雨夹雪",
+        "commits": 10
+      },
+      {
+        "author": "tikokuma",
+        "commits": 10
+      },
+      {
+        "author": "MrSubidubi",
+        "commits": 9
+      },
+      {
+        "author": "lingyaochu",
+        "commits": 9
+      },
+      {
+        "author": "obito-t",
+        "commits": 9
+      }
+    ]
+  },
+  "releases": {
+    "since": "2025-12-29T22:03:10Z",
+    "releases_last_12m": 23,
+    "prereleases_last_12m": 0,
+    "latest_release": {
+      "draft": false,
+      "prerelease": false,
+      "published_at": "2026-12-28T03:18:15Z",
+      "tag": "v0.1.25"
+    },
+    "recent_tags": [
+      "v0.1.25",
+      "v0.1.24",
+      "v0.1.23",
+      "v0.1.22",
+      "v0.1.20",
+      "v0.1.19",
+      "v0.1.18",
+      "v0.1.16",
+      "v0.1.15",
+      "v0.1.14"
+    ]
+  },
+  "tags": {
+    "since": "2025-12-29T22:03:10Z",
+    "tags_total": 26,
+    "tags_last_12m": 26,
+    "recent_tags": [
+      "v0.1.25",
+      "v0.1.24",
+      "v0.1.23",
+      "v0.1.22",
+      "v0.1.21",
+      "v0.1.20",
+      "v0.1.19",
+      "v0.1.18",
+      "v0.1.17",
+      "v0.1.16"
+    ]
+  },
+  "crates_io": {
+    "crate": "gpui-fast",
+    "max_version": "0.1.25",
+    "created_at": "2026-10-06T02:49:35.072119Z",
+    "updated_at": "2026-12-28T03:14:53.293732Z",
+    "downloads": 1051586,
+    "recent_downloads": 1051586,
+    "repository": "https://github.com/longbridge/gpui-fast",
+    "license": "Apache-2.0",
+    "versions_total": 25,
+    "versions_last_12m": 25,
+    "latest_version_published_at": "2026-12-28T03:14:53.293732Z",
+    "recent_versions": [
+      {
+        "num": "0.1.25",
+        "created_at": "2026-12-28T03:14:53.293732Z"
+      },
+      {
+        "num": "0.1.24",
+        "created_at": "2026-12-21T02:01:48.488453Z"
+      },
+      {
+        "num": "0.1.23",
+        "created_at": "2026-12-14T07:10:21.67584Z"
+      },
+      {
+        "num": "0.1.22",
+        "created_at": "2026-12-07T10:08:16.226992Z"
+      },
+      {
+        "num": "0.1.21",
+        "created_at": "2026-12-07T08:42:03.677887Z"
+      },
+      {
+        "num": "0.1.20",
+        "created_at": "2026-11-30T10:16:37.288313Z"
+      },
+      {
+        "num": "0.1.19",
+        "created_at": "2026-11-23T09:09:37.343313Z"
+      },
+      {
+        "num": "0.1.17",
+        "created_at": "2026-11-17T06:31:57.629146Z"
+      },
+      {
+        "num": "0.1.16",
+        "created_at": "2026-11-16T03:59:05.434803Z"
+      },
+      {
+        "num": "0.1.15",
+        "created_at": "2026-11-13T04:59:36.779548Z"
+      }
+    ],
+    "reverse_dependencies": 53
+  },
+  "issue_response": {
+    "skipped": true,
+    "issues_in_window": null,
+    "median_hours_to_first_response": null,
+    "answered_pct": null,
+    "note": "issues are disabled on this repository, so there is no response time to measure"
+  },
+  "api_calls": {
+    "core_remaining_before": 5000,
+    "core_remaining_after": 4991,
+    "core_calls_used": 9,
+    "search_remaining_after": 30
+  }
+}

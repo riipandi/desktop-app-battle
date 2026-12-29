@@ -1,0 +1,162 @@
+{
+  "key": "gpui-fast",
+  "date": "2026-12-30",
+  "timestamp": "2026-12-29T22:05:23Z",
+  "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "crate_count": 490,
+  "crate_count_command": "cargo tree --prefix none -e normal | sort -u | wc -l",
+  "lockfile_packages": 831,
+  "vulnerabilities": 0,
+  "unmaintained": 3,
+  "unsound": 0,
+  "yanked": 0,
+  "license_violations": 0,
+  "duplicate_versions": 32,
+  "source_violations": 0,
+  "unsafe_used": 66665,
+  "unsafe_unused": 69967,
+  "packages_with_unsafe_used": 214,
+  "tools": {
+    "cargo_audit": "cargo-audit-audit 0.22.2",
+    "cargo_deny": "cargo-deny 0.20.2",
+    "cargo_geiger": "cargo-geiger 0.14.0"
+  },
+  "notes": [
+    "vulnerabilities/unmaintained/unsound/yanked come from cargo audit (whole Cargo.lock, all platforms); cargo deny counts are under deny and are filtered to the targets in deny.toml",
+    "unsafe_used counts unsafe functions, expressions, impls, traits and methods in code the build reaches (cargo geiger); null when geiger did not run"
+  ],
+  "audit": {
+    "vulnerabilities": 0,
+    "unmaintained": 3,
+    "unsound": 0,
+    "yanked": 0,
+    "advisory_db": {
+      "advisory_count": 1709,
+      "last_commit": "68db7fdd9c65f5d46021dca513da4ed7bc3771a7",
+      "last_updated": "2026-12-29T20:07:05+01:00"
+    },
+    "lockfile_dependency_count": 831,
+    "vulnerability_list": [],
+    "warning_list": [
+      {
+        "id": "RUSTSEC-2025-0141",
+        "package": "bincode",
+        "version": "1.3.3",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2024-0436",
+        "package": "paste",
+        "version": "1.0.15",
+        "kind": "unmaintained"
+      },
+      {
+        "id": "RUSTSEC-2026-0192",
+        "package": "ttf-parser",
+        "version": "0.25.1",
+        "kind": "unmaintained"
+      }
+    ]
+  },
+  "deny": {
+    "config": "deny.toml",
+    "exit_code": 1,
+    "vulnerabilities": 0,
+    "unmaintained": 2,
+    "unsound": 0,
+    "yanked": 0,
+    "license_violations": 0,
+    "banned_crates": 0,
+    "duplicate_versions": 32,
+    "source_violations": 0,
+    "source_warnings": 0,
+    "summary": {
+      "advisories": {
+        "errors": 2,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 0
+      },
+      "bans": {
+        "errors": 0,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 32
+      },
+      "licenses": {
+        "errors": 0,
+        "helps": 591,
+        "notes": 5,
+        "warnings": 0
+      },
+      "sources": {
+        "errors": 0,
+        "helps": 0,
+        "notes": 0,
+        "warnings": 3
+      }
+    },
+    "license_violation_list": []
+  },
+  "geiger": {
+    "skipped": false,
+    "exit_code": 0,
+    "packages": 442,
+    "unsafe_used": 66665,
+    "unsafe_unused": 69967,
+    "packages_with_unsafe_used": 214,
+    "packages_forbidding_unsafe": 55,
+    "top_packages_by_unsafe_used": [
+      {
+        "name": "gpui-fast-macos",
+        "version": "0.1.25",
+        "unsafe_used": 4432
+      },
+      {
+        "name": "moxcms",
+        "version": "0.8.2",
+        "unsafe_used": 3490
+      },
+      {
+        "name": "zune-jpeg",
+        "version": "0.5.19",
+        "unsafe_used": 2598
+      },
+      {
+        "name": "tokio",
+        "version": "1.55.1",
+        "unsafe_used": 2544
+      },
+      {
+        "name": "objc2-core-foundation",
+        "version": "0.3.2",
+        "unsafe_used": 2273
+      },
+      {
+        "name": "security-framework",
+        "version": "3.7.0",
+        "unsafe_used": 2114
+      },
+      {
+        "name": "memchr",
+        "version": "2.8.4",
+        "unsafe_used": 1831
+      },
+      {
+        "name": "objc2-foundation",
+        "version": "0.3.2",
+        "unsafe_used": 1753
+      },
+      {
+        "name": "wry",
+        "version": "0.58.2",
+        "unsafe_used": 1486
+      },
+      {
+        "name": "hashbrown",
+        "version": "0.17.2",
+        "unsafe_used": 1447
+      }
+    ]
+  }
+}

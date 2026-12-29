@@ -75,7 +75,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | Screenshots                                | partial    | partial    | partial    | partial    | `docs/screenshots/<key>/`; gaps in `docs/screenshots/README.md` |
 | Preliminary benchmark                      | done       | done       | done       | todo       | `results/2026-12-04-prelim/`                                    |
 | Full benchmark (AC power, 20 runs)         | todo       | todo       | todo       | todo       | `results/<date>/`                                               |
-| Audit and project health                   | done       | done       | done       | todo       | `results/2026-12-04/`                                           |
+| Audit and project health                   | done       | done       | done       | done       | `results/2026-12-04/`, `results/2026-12-30/`                    |
 
 ## Decisions
 
