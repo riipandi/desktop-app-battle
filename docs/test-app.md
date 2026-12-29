@@ -53,8 +53,9 @@ layout, labels, formatting, styling, and every state (empty, loading, error, dis
      <App> (Cmd+Q). On Windows/Linux, About and Check for Updates move to Help, Settings to File (or
      Edit → Preferences on Linux), and Quit/Exit to File.
 
-   - **File**: New Window / Open child (Cmd+N), Load from DB (Cmd+O), Fetch from HTTP
-     (Shift+Cmd+O), Recent submenu (last 3 actions, updated at runtime), Close Window (Cmd+W).
+   - **File**: New Window (Cmd+N), Open Editor (Cmd+E), Open File… (Opt+Cmd+O), Load from DB
+     (Cmd+O), Fetch from HTTP (Shift+Cmd+O), Insert 10k, Import…, Export…; separator; Recent submenu
+     (last 3 actions, updated at runtime); separator; Close Window (Cmd+W).
 
    - **Edit**: Undo, Redo, Cut, Copy, Paste, Select All, Find (Cmd+F, focuses search). On macOS
      these must work in the search box through the standard responder actions, including

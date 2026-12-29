@@ -17,7 +17,7 @@ How they were taken:
   and every window at its size from [`design.md`](../design.md). The menu bar shows the wallpaper.
 - Rune `tray` and every `tray-only` shot are not taken. Differences in content that the shots show
   are listed in [KI-160](../../KNOWN_ISSUES.md).
-- `context` (CPUI): a window capture; `--state=context` sends the right click to row 3 itself.
+- `context` (CPUI): a window capture; `--state=context` sends the right click to row 4 itself.
 
 ## main
 

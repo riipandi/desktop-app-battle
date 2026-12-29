@@ -130,6 +130,13 @@ word for word.
   (categories 5 to 8 at 55% opacity), and `Reset View` with a line that names the gestures. An app
   whose framework has no pinch event adds zoom buttons.
 - **Terminal.** The grid only, edge to edge with padding; no header.
+- **Web View.** Toolbar with the text buttons `Back` and `Forward` (disabled until a second page has
+  loaded) and `Reload`, the address (`font_size.sm`, secondary), and on the right `Loading…`, then
+  `WebGL: <renderer>`. Rust shows the banner `Message from Rust: <product> is embedding this page`
+  at the top of the page (white on `#2563eb`).
+- **Sidebar.** Text entries only, no icons.
+- **Row context menu.** `Copy Name`, `Copy as JSON`, `Delete Row`, no separator, at the pointer; the
+  row is selected. `--state=context` opens it on the fourth row.
 - **Fonts.** The label `Mixed scripts` above its line (`font_size.lg`), then one row per font and
   weight: the label in a 150 px column (secondary) and `Hamburgefonstiv 0123 äöü 漢字 🙂`
   (`font_size.md`).
