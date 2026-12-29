@@ -22,6 +22,7 @@ pub const LINE_PX: f32 = 20.0;
 pub const LANGUAGE: &str = "rust";
 /// Height of the tab row, and the room the window keeps around the editor.
 const HEADER_H: f32 = 44.0;
+const STATUS_H: f32 = 28.0;
 /// Height of the pasted image preview.
 const PASTED_H: f32 = 72.0;
 
@@ -204,7 +205,7 @@ pub fn editor_view(s: &State, cx: &mut Cx<State>) -> El {
     let theme = theme_for(s, cx);
     let t = &*theme;
     let accent = t.accent_or(cx.accent());
-    let height = (cx.window_size().1 - HEADER_H - t.space_lg).max(LINE_PX * 4.0);
+    let height = (cx.window_size().1 - HEADER_H - STATUS_H).max(LINE_PX * 4.0);
     col()
         .w_full()
         .h_full()
@@ -228,7 +229,19 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, height: f32) -> El 
         })
         .build(&kit);
     let status = match &s.editor.load {
-        Load::Ready => format!("{} lines", fmt_count(s.editor.lines)),
+        Load::Ready => {
+            let edit = match s.editor.tab {
+                Tab::Plain => &s.editor.plain,
+                Tab::Code => &s.editor.code,
+            };
+            let (line, column) = caret(&edit.text, edit.focus);
+            format!(
+                "Ln {}, Col {} · {} lines",
+                fmt_count(line),
+                fmt_count(column),
+                fmt_count(s.editor.lines)
+            )
+        }
         Load::Loading => "Opening…".to_string(),
         _ => String::new(),
     };
@@ -239,9 +252,7 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, height: f32) -> El 
         .items_center()
         .gap(t.space_md)
         .px(t.space_lg)
-        .child(tabs.key("editor-tabs"))
-        .child(el().grow(1.0))
-        .child(muted(t, z, status));
+        .child(tabs.key("editor-tabs"));
     // A pasted image takes a strip above the editor.
     let strip = s.editor.pasted.as_ref().map(|(image, (w, h))| {
         let preview = el()
@@ -286,6 +297,22 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, height: f32) -> El 
         .child(header)
         .child(el().px(t.space_lg).children(strip))
         .child(el().px(t.space_lg).child(body))
+        .child(
+            row()
+                .key("editor-status")
+                .h(STATUS_H)
+                .items_center()
+                .px(t.space_lg)
+                .child(muted(t, z, status)),
+        )
+}
+
+/// Line and column (from 1, in characters) of the byte offset `at`.
+fn caret(text: &str, at: usize) -> (usize, usize) {
+    let before = &text[..text.floor_char_boundary(at)];
+    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
+    (line, before[start..].chars().count() + 1)
 }
 
 fn message(t: &Tokens, z: f32, head: &str, line: &str, error: bool) -> El {
@@ -332,5 +359,17 @@ fn editor_body(s: &State, t: &Tokens, kit: &rune_kit::Kit, height: f32) -> El {
                 .on_input_paste(|s: &mut State, content, _tx| s.paste_image(content))
                 .build(kit)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_caret_position_counts_lines_and_characters_from_one() {
+        assert_eq!(super::caret("", 0), (1, 1));
+        assert_eq!(super::caret("ab\ncd", 2), (1, 3));
+        assert_eq!(super::caret("ab\ncd", 3), (2, 1));
+        assert_eq!(super::caret("é\néx", 5), (2, 2));
+        assert_eq!(super::caret("ab", 9), (1, 3), "past the end");
     }
 }

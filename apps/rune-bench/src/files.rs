@@ -24,7 +24,7 @@ use crate::app::State;
 use crate::bench;
 use crate::router::Route;
 use crate::theme::{self, Tokens};
-use crate::ui::{action, fmt_count, fmt_duration, muted, page_frame, title};
+use crate::ui::{action, fmt_count, fmt_duration, label, muted, title};
 
 /// Rows parsed before a chunk is handed to the view.
 const CHUNK_ROWS: usize = 4096;
@@ -652,14 +652,6 @@ impl State {
 
 // ---- views ----------------------------------------------------------------------------------
 
-fn fmt_bytes(n: u64) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1} MB", n as f64 / 1_000_000.0)
-    } else {
-        format!("{:.0} KB", (n as f64 / 1000.0).max(1.0))
-    }
-}
-
 fn progress_bar(t: &Tokens, accent: Color, done: f32) -> El {
     let track = 160.0;
     el().key("files-progress")
@@ -681,11 +673,15 @@ fn status_line(f: &Files) -> String {
     match (&f.load, f.kind) {
         (Load::Loading, _) => format!("Opening {}…", f.name()),
         (Load::Ready, Some(Kind::Csv)) => format!(
-            "{} · {} rows · {} columns · Opened in {}{}",
-            f.name(),
+            "{} rows · {} columns · Opened in {}{}{}",
             fmt_count(f.row_count()),
             f.csv.headers.len(),
             fmt_duration(f.parse_ms.unwrap_or(0.0)),
+            match (f.table.sort(), f.sort_done) {
+                (Some((column, _)), Some(ms)) =>
+                    format!(" · Sorted by {column} in {}", fmt_duration(ms)),
+                _ => String::new(),
+            },
             if f.lossy {
                 " · Invalid bytes replaced"
             } else {
@@ -694,27 +690,27 @@ fn status_line(f: &Files) -> String {
         ),
         (Load::Ready, Some(Kind::Markdown)) => f.md.as_ref().map_or(String::new(), |d| {
             format!(
-                "{} · {} · {} blocks · {} images · Opened in {}{}",
-                f.name(),
-                fmt_bytes(f.bytes),
+                "{} blocks · Opened in {}{}",
                 fmt_count(d.blocks),
-                fmt_count(d.images),
                 fmt_duration(f.parse_ms.unwrap_or(0.0)),
                 if f.lossy {
                     " · Invalid bytes replaced"
                 } else {
                     ""
                 }
-/// The part of the CSV table that scrolls: in a table wider than the page (`scroll_wide`) it is
-/// the kit's inner `viewport`, and the key of the table itself scrolls nothing.
-pub const CSV_VIEWPORT: &str = "csv-list/viewport-scroll-area/viewport";
-
             )
         }),
         (Load::Cancelled, _) => "Opening cancelled.".into(),
         _ => String::new(),
     }
 }
+
+/// The part of the CSV table that scrolls: in a table wider than the page (`scroll_wide`) it is
+/// the kit's inner `viewport`, and the key of the table itself scrolls nothing.
+pub const CSV_VIEWPORT: &str = "csv-list/viewport-scroll-area/viewport";
+
+const TOOLBAR_H: f32 = 44.0;
+const STATUS_H: f32 = 28.0;
 
 /// The Files page of the main window.
 pub fn page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
@@ -730,6 +726,8 @@ pub fn page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     let mut bar = row()
         .key("files-toolbar")
         .w_full()
+        .h(TOOLBAR_H)
+        .px(t.space_lg)
         .items_center()
         .gap(t.space_md)
         .child(action(
@@ -740,7 +738,9 @@ pub fn page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
             "Open File…",
             !busy,
             |s, tx| s.open_file_dialog(tx),
-        ));
+        ))
+        .children(has_file.then(|| label(t, z, f.name()).truncate().shrink()))
+        .child(el().grow(1.0));
     if busy {
         bar = bar
             .child(action(
@@ -754,7 +754,6 @@ pub fn page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
             ))
             .child(progress_bar(t, accent, f.progress));
     }
-    bar = bar.child(el().grow(1.0)).child(muted(t, z, status_line(f)));
     if has_file {
         bar = bar.child(watch);
     }
@@ -780,7 +779,21 @@ pub fn page(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
             _ => message(t, accent, z, "Opening…", "Reading the file."),
         },
     };
-    page_frame(t, z, "Files").child(bar).child(body)
+    let status = row()
+        .key("files-status")
+        .w_full()
+        .h(STATUS_H)
+        .items_center()
+        .px(t.space_lg)
+        .child(muted(t, z, status_line(f)));
+    col()
+        .key("page-files")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(bar)
+        .child(body)
+        .child(status)
 }
 
 fn message(t: &Tokens, accent: Color, z: f32, head: &str, line: &str) -> El {
@@ -885,6 +898,7 @@ fn markdown_view(s: &State, doc: &Arc<MdDoc>, t: &Tokens, accent: Color) -> El {
                 .key("md-content")
                 .w_full()
                 .max_w(780.0)
+                .px(t.space_lg)
                 .py(t.space_md)
                 .child(view),
         )

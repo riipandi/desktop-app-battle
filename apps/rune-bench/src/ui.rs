@@ -1154,8 +1154,7 @@ fn caption_button(t: &Tokens, accent: Color, key: &'static str, glyph: &str, nam
         .focusable(true)
         .size(22.0, 22.0)
         .radius(11.0)
-        .fill(t.surface_alt)
-        .hover_fill(t.border)
+        .hover_fill(t.surface_alt)
         .hover_motion(t.motion.fast(), t.motion.fast())
         .press_scale(t.motion.press_scale)
         .press_motion(t.motion.fast(), t.motion.fast())
@@ -1193,7 +1192,7 @@ pub fn child_view(s: &State, cx: &mut Cx<State>) -> El {
         .items_center()
         .gap(t.space_sm)
         .px(t.space_md)
-        .child(title(t, z, format!("Window {n}")))
+        .child(label(t, z, format!("Window {n}")).font(TextStyle::new(t.font_md * z, 600.0)))
         .child(el().grow(1.0))
         .child(
             caption_button(t, accent, "child-minimize", "–", "Minimize")
@@ -1207,8 +1206,8 @@ pub fn child_view(s: &State, cx: &mut Cx<State>) -> El {
         .grow(1.0)
         .padding(t.space_lg)
         .gap(t.space_sm)
-        .child(label(t, z, format!("Window {n} of {MAX_CHILDREN}")))
-        .child(label(
+        .child(title(t, z, format!("Window {n} of {MAX_CHILDREN}")))
+        .child(muted(
             t,
             z,
             match open_ms {
@@ -1271,6 +1270,9 @@ pub const MIXED_SCRIPTS: &str = "Hello \u{65e5}\u{672c}\u{8a9e} \u{4e2d}\u{6587}
 \u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947} \u{e2a}\u{e27}\u{e31}\u{e2a}\u{e14}\u{e35} \
 \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
 
+/// The sample of every font row, the same in every app.
+const FONT_SAMPLE: &str = "Hamburgefonstiv 0123 äöü 漢字 🙂";
+
 pub fn fonts_view(s: &State, cx: &mut Cx<State>) -> El {
     let theme = theme_for(s, cx);
     let t = &*theme;
@@ -1288,19 +1290,13 @@ pub fn fonts_view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(t.background)
         .padding(t.space_lg)
         .gap(t.space_xs)
-        .child(title(t, z, "Fonts"))
+        .child(muted(t, z, "Mixed scripts"))
         .child(
-            row()
-                .gap(t.space_md)
-                .items_center()
-                .child(muted(t, z, "Mixed scripts").w(150.0 * z).shrink())
-                .child(
-                    text(MIXED_SCRIPTS)
-                        .key("font-mixed")
-                        .font(TextStyle::new(t.font_lg * z, 400.0))
-                        .color(t.text)
-                        .wrap(),
-                ),
+            text(MIXED_SCRIPTS)
+                .key("font-mixed")
+                .font(TextStyle::new(t.font_lg * z, 400.0))
+                .color(t.text)
+                .wrap(),
         );
     for (name, family) in families {
         for (weight_name, weight) in weights {
@@ -1314,9 +1310,9 @@ pub fn fonts_view(s: &State, cx: &mut Cx<State>) -> El {
                             .shrink(),
                     )
                     .child(
-                        text("The quick brown fox 0123456789 ÅÉÎõü")
+                        text(FONT_SAMPLE)
                             .key(format!("font-{name}-{weight_name}"))
-                            .font(TextStyle::new(t.font_lg * z, weight).family(family))
+                            .font(TextStyle::new(t.font_md * z, weight).family(family))
                             .color(t.text),
                     ),
             );

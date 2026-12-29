@@ -29,8 +29,12 @@ fn main() {
         .unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=BENCH_RUNE_REV={rev}");
     println!(
+        "cargo:rustc-env=BENCH_RUNE_SHORT={}",
+        rev.get(..7).unwrap_or(&rev)
+    );
+    println!(
         "cargo:rustc-env=BENCH_GIT_SHA={}",
-        run("git", &["rev-parse", "--short", "HEAD"])
+        run("git", &["rev-parse", "--short=9", "HEAD"])
     );
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
     println!("cargo:rustc-env=BENCH_RUSTC={}", run(&rustc, &["-V"]));

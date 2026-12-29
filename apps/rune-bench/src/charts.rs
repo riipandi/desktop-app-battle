@@ -29,6 +29,9 @@ pub const HISTORY: usize = 10_000;
 pub const POINTS_PER_S: f64 = 60.0;
 /// Scatter plot height in points.
 pub const SCATTER_H: f32 = 300.0;
+/// The Charts window above and around the plot: the live panel, the gaps, and the scatter panel's
+/// padding, title and buttons.
+const ABOVE_SCATTER: f32 = 400.0;
 /// Pointer distance, in points, within which a scatter point is hit.
 const HIT_RADIUS: f32 = 8.0;
 const MAX_ZOOM: f32 = 64.0;
@@ -400,12 +403,13 @@ pub fn charts_view(s: &State, cx: &mut Cx<State>) -> El {
     let t = &*theme;
     s.reduced_motion.set(cx.is_reduced_motion());
     let accent = t.accent_or(cx.accent());
-    let width = cx.window_size().0 - 2.0 * t.space_lg;
+    let (width, height) = cx.window_size();
+    let width = width - 2.0 * t.space_lg;
     col()
         .w_full()
         .h_full()
         .fill(t.background)
-        .child(content(s, t, accent, s.zoom, width))
+        .child(content(s, t, accent, s.zoom, width, height))
 }
 
 /// A titled panel around one chart.
@@ -416,19 +420,24 @@ fn panel(t: &Tokens, z: f32, key: &'static str, name: &str, detail: String, body
         .padding(t.space_md)
         .radius(t.radius_md)
         .fill(t.surface)
+        .border(1.0, t.border)
         .child(
             row()
                 .items_center()
                 .gap(t.space_md)
-                .child(label(t, z, name.to_string()).role("heading"))
+                .child(
+                    label(t, z, name.to_string())
+                        .font(rune::TextStyle::new(t.font_md * z, 600.0))
+                        .role("heading"),
+                )
                 .child(el().grow(1.0))
                 .child(muted(t, z, detail)),
         )
         .child(body)
 }
 
-/// The header, the live chart, and the bar chart next to the scatter plot.
-pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, width: f32) -> El {
+/// The live chart, and the bar chart next to the scatter plot, which fill the window's `height`.
+pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, width: f32, height: f32) -> El {
     let c = &s.charts;
     if let Load::Failed(e) = &c.load {
         return col()
@@ -443,7 +452,7 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, width: f32) -> El {
         t,
         z,
         "chart-live",
-        "Live",
+        "Live Metrics",
         format!(
             "{SERIES} series · {} points each · {POINTS_PER_S:.0} points per second",
             fmt_count(HISTORY)
@@ -456,17 +465,19 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, width: f32) -> El {
         t,
         z,
         "chart-bars",
-        "Items per category",
+        "Items per Category",
         String::new(),
         bar_chart(s, t, accent, z, bar_w - 2.0 * t.space_md),
     );
+    // What is left of the window under the live chart and around the plot.
+    let scatter_h = (height - ABOVE_SCATTER).max(SCATTER_H);
     let scatter = panel(
         t,
         z,
         "chart-scatter",
-        "Points",
+        "Scatter",
         scatter_detail(s),
-        scatter_chart(s, t, accent, scatter_w - 2.0 * t.space_md),
+        scatter_chart(s, t, accent, scatter_w - 2.0 * t.space_md, scatter_h),
     );
     col()
         .key("charts")
@@ -502,15 +513,15 @@ pub fn scene_content(s: &State, t: &Tokens, accent: Color, z: f32, width: f32) -
             t,
             z,
             "chart-scatter",
-            "Points",
+            "Scatter",
             scatter_detail(s),
-            scatter_chart(s, t, accent, width - 2.0 * t.space_md),
+            scatter_chart(s, t, accent, width - 2.0 * t.space_md, SCATTER_H),
         ),
         _ => panel(
             t,
             z,
             "chart-live",
-            "Live",
+            "Live Metrics",
             String::new(),
             live_chart(s, t, accent, z, 300.0),
         ),
@@ -545,7 +556,7 @@ fn live_chart(s: &State, t: &Tokens, accent: Color, z: f32, height: f32) -> El {
                 .enumerate()
                 .map(|(i, v)| [i as f32 * step, h - v / 100.0 * h])
                 .collect();
-            shape = shape.stroke(line, 1.25, color);
+            shape = shape.stroke(line, 1.5, color);
         }
         shape
     })
@@ -567,8 +578,8 @@ fn live_chart(s: &State, t: &Tokens, accent: Color, z: f32, height: f32) -> El {
     }));
     col()
         .gap(t.space_sm)
-        .child(row().gap(t.space_sm).child(axis).child(plot))
         .child(legend)
+        .child(row().gap(t.space_sm).child(axis).child(plot))
 }
 
 fn bar_chart(s: &State, t: &Tokens, accent: Color, z: f32, width: f32) -> El {
@@ -612,12 +623,14 @@ fn bar_chart(s: &State, t: &Tokens, accent: Color, z: f32, width: f32) -> El {
         rows = rows.child(muted(t, z, "Loading…"));
     }
     rows.child(
-        crate::ui::button(t, accent, z, "bars-reload", "Reload", true)
-            .on_press(|s: &mut State| s.reload_bars()),
+        row().child(
+            crate::ui::button(t, accent, z, "bars-reload", "Reload", true)
+                .on_press(|s: &mut State| s.reload_bars()),
+        ),
     )
 }
 
-fn scatter_chart(s: &State, t: &Tokens, accent: Color, width: f32) -> El {
+fn scatter_chart(s: &State, t: &Tokens, accent: Color, width: f32, height: f32) -> El {
     let c = &s.charts;
     let colors: Vec<Color> = (0..8).map(|i| category_color(t, accent, i)).collect();
     let (data, zoom_view) = (c.scatter.clone(), c.view_rect());
@@ -668,7 +681,7 @@ fn scatter_chart(s: &State, t: &Tokens, accent: Color, width: f32) -> El {
     .role("img")
     .label("Scatter plot of 100,000 points")
     .w(width)
-    .h(SCATTER_H)
+    .h(height)
     .on_pointer_move_local(|s: &mut State, p: PointerEvent, _| {
         s.charts.plot.set([p.w, p.h]);
         if !p.pressing {

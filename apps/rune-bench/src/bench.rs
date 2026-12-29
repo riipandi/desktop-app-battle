@@ -1926,10 +1926,7 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
             // setup of whoever runs it.
             s.terminal.pending = Some(crate::terminal_ui::Command::Program(
                 "/bin/sh".into(),
-                vec![
-                    "-c".into(),
-                    "CLICOLOR_FORCE=1 ls -laG /; printf '\\n$ '; exec cat".into(),
-                ],
+                vec!["-c".into(), TERMINAL_STATE.into()],
             ));
         }
         "files-csv" | "files-md" => {
@@ -1963,6 +1960,12 @@ pub fn begin_state(s: &mut State, tx: &mut Tx, name: &str) {
     });
     tx.wake_after(settle);
 }
+
+/// What `--state=terminal` runs, the same in every app: a listing with colors, a line of text
+/// styles, a line of ANSI colors, and a prompt.
+const TERMINAL_STATE: &str = "CLICOLOR_FORCE=1 ls -laG /usr; \
+    printf '\\033[38;2;255;100;0mtrue color\\033[0m \\033[1mbold\\033[0m \\033[4munderline\\033[0m \\033[7minverse\\033[0m\\n'; \
+    printf 'ansi:'; for c in 1 2 3 4 5 6; do printf ' \\033[3%sm%s\\033[0m' $c color$c; done; printf '\\n$ '; exec cat";
 
 /// Driven from `poll`: prints `STATE_READY` once the state has settled.
 pub fn state_step(s: &mut State, tx: &mut Tx) -> bool {

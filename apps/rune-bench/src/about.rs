@@ -41,21 +41,21 @@ pub fn version_info() -> String {
     )
 }
 
-/// The credits shown in the scrollable list: component, license, then the OFL texts.
-fn credits() -> String {
-    format!(
-        "Rune: MIT, Copyright (c) 2026 Anomaly ({RUNE_URL})\n\
-         rusqlite and SQLite: MIT; SQLite is in the public domain\n\
-         ureq: MIT or Apache-2.0\n\
-         cargo-packager-updater: MIT or Apache-2.0\n\
-         serde, serde_json, semver, libc, objc2: MIT or Apache-2.0\n\
-         \n\
-         Fonts, SIL Open Font License 1.1:\n\
-         \n\
-         Allo\n{OFL_ALLO}\n\
-         Obel Mono\n{OFL_OBEL}"
-    )
-}
+/// `(name and version, license)` of the framework, the main libraries and the embedded fonts.
+const CREDITS: [(&str, &str); 12] = [
+    (concat!("Rune ", env!("BENCH_RUNE_SHORT")), "MIT"),
+    ("rusqlite (bundled SQLite) 0.44.0", "MIT"),
+    ("ureq 3.6.1", "MIT or Apache-2.0"),
+    ("cargo-packager-updater 0.2.3", "MIT or Apache-2.0"),
+    ("wry 0.58.2", "MIT or Apache-2.0"),
+    ("rio-vt 0.6.0", "MIT"),
+    ("objc2 0.6.5", "MIT"),
+    ("csv 1.4.0", "MIT or Unlicense"),
+    ("notify 9.0.1", "CC0-1.0"),
+    ("serde and serde_json 1.0", "MIT or Apache-2.0"),
+    ("Allo (UI font) 1.2.3", "SIL OFL 1.1"),
+    ("Obel Mono (monospace font) 1.004", "SIL OFL 1.1"),
+];
 
 /// The menu action: Opt+click opens the standard panel, a plain click the custom window.
 pub fn action(s: &mut State, tx: &mut Tx) {
@@ -105,12 +105,19 @@ fn link(
     accent: rune::Color,
     z: f32,
     key: &'static str,
-    caption: &str,
+    caption: &'static str,
     url: &'static str,
 ) -> El {
-    button(t, accent, z, key, caption, true).on_press(move |_: &mut State, tx: &mut Tx| {
-        let _ = tx.open_url(url);
-    })
+    label(t, z, caption)
+        .color(accent)
+        .key(key)
+        .role("link")
+        .label(caption)
+        .focusable(true)
+        .focus_ring(2.0, 1.0, accent)
+        .on_press(move |_: &mut State, tx: &mut Tx| {
+            let _ = tx.open_url(url);
+        })
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -134,22 +141,41 @@ pub fn view_embedded(s: &State, t: &Tokens, accent: rune::Color, z: f32) -> El {
 
 fn body(s: &State, t: &Tokens, accent: rune::Color, z: f32) -> El {
     let small = TextStyle::new(t.font_sm, 400.0);
-    let rev = env!("BENCH_RUNE_REV");
-    let mut icon = el().size(96.0, 96.0).radius(20.0);
+    let mut icon = el().size(72.0, 72.0);
     if let Some(pixels) = &s.about_icon {
         icon = icon.pixels(pixels);
     }
-    let mut lines = col().w_full().gap(2.0);
-    for line in credits().lines() {
-        lines = lines.child(if line.is_empty() {
-            el().h(6.0)
-        } else {
-            text(line.to_string())
-                .font(small)
-                .color(t.text_muted)
-                .wrap()
+    let heading = |name: &'static str| {
+        label(t, z, name)
+            .font(TextStyle::new(t.font_md * z, 600.0))
+            .role("heading")
+    };
+    let mut lines = col()
+        .w_full()
+        .gap(t.space_xs)
+        .child(heading("Credits and licenses"))
+        .children(CREDITS.map(|(name, license)| {
+            row()
                 .w_full()
-        });
+                .justify_between()
+                .child(label(t, z, name))
+                .child(label(t, z, license).color(t.text_muted))
+        }))
+        .child(el().h(t.space_sm))
+        .child(heading("SIL Open Font License 1.1"));
+    for (name, license) in [("Allo", OFL_ALLO), ("Obel Mono", OFL_OBEL)] {
+        lines = lines.child(label(t, z, name));
+        for line in license.lines() {
+            lines = lines.child(if line.is_empty() {
+                el().h(6.0)
+            } else {
+                text(line.to_string())
+                    .font(small)
+                    .color(t.text_muted)
+                    .wrap()
+                    .w_full()
+            });
+        }
     }
     let credits = col()
         .key("credits")
@@ -160,10 +186,12 @@ fn body(s: &State, t: &Tokens, accent: rune::Color, z: f32) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .h(250.0)
-        .padding(t.space_sm)
+        .grow(1.0)
+        .min_h(0.0)
+        .padding(t.space_md)
         .radius(t.radius_md)
         .fill(t.surface)
+        .border(1.0, t.border)
         .child(lines);
     let credits =
         credits.scroll_bar_styled(crate::theme::scrollbar(t, &crate::theme::kit(t, accent)));
@@ -186,21 +214,13 @@ fn body(s: &State, t: &Tokens, accent: rune::Color, z: f32) -> El {
                 env!("BENCH_GIT_SHA")
             ),
         ))
-        .child(muted(t, z, format!("Rune {}", &rev[..7.min(rev.len())])))
+        .child(muted(t, z, concat!("Rune ", env!("BENCH_RUNE_SHORT"))))
         .child(
             row()
                 .gap(t.space_sm)
-                .child(link(t, accent, z, "about-rune", "Rune on GitHub", RUNE_URL))
-                .child(link(
-                    t,
-                    accent,
-                    z,
-                    "about-repo",
-                    "Benchmark Repository",
-                    REPO_URL,
-                )),
+                .child(link(t, accent, z, "about-rune", "Documentation", RUNE_URL))
+                .child(link(t, accent, z, "about-repo", "Source", REPO_URL)),
         )
-        .child(credits)
         .child(
             button(t, accent, z, "about-copy", copy_caption, true).on_press(
                 |s: &mut State, tx: &mut Tx| {
@@ -209,4 +229,5 @@ fn body(s: &State, t: &Tokens, accent: rune::Color, z: f32) -> El {
                 },
             ),
         )
+        .child(credits)
 }

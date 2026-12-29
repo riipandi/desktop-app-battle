@@ -91,25 +91,21 @@ pub fn layout_view(s: &State, cx: &mut Cx<State>) -> El {
                 )
         }));
 
-    // A grid with fractional columns (1fr 2fr 1fr), a cell spanning two tracks and a row-wide cell.
+    // Fractional columns: four equal tracks, the cells span 1, 2, 1 and then 2, 2.
     let grid = el()
         .w_full()
-        .grid_columns(&[
-            GridTrack::new(0.0, 1.0),
-            GridTrack::new(0.0, 2.0),
-            GridTrack::new(0.0, 1.0),
-        ])
+        .grid_columns(&[GridTrack::new(0.0, 1.0); 4])
         .gap(t.space_sm)
-        .child(boxed(t, z, "1fr"))
-        .child(boxed(t, z, "2fr"))
-        .child(boxed(t, z, "1fr"))
-        .child(boxed(t, z, "Spans two tracks").grid_place(0, 2, 1, 1))
-        .child(boxed(t, z, "1fr").grid_place(2, 1, 1, 1));
+        .child(boxed(t, z, "1fr").grid_place(0, 1, 0, 1))
+        .child(boxed(t, z, "2fr").grid_place(1, 2, 0, 1))
+        .child(boxed(t, z, "1fr").grid_place(3, 1, 0, 1))
+        .child(boxed(t, z, "2fr").grid_place(0, 2, 1, 1))
+        .child(boxed(t, z, "2fr").grid_place(2, 2, 1, 1));
 
     // A box with a minimum and a maximum width around wrapping text, and a positioned overlay.
     let paragraph = text(
-        "Layout follows flexbox rules: this paragraph wraps inside a box with a minimum and a \
-         maximum width, and the box grows with its text.",
+        "Layout is computed by flexbox rules: this paragraph wraps inside a box with a minimum and \
+         a maximum width, and the box grows with its text.",
     )
     .font(rune::TextStyle::new(t.font_md * z, 400.0))
     .color(t.text)
