@@ -147,7 +147,7 @@ pub fn charts_window() -> Window {
 }
 
 pub fn charts_options() -> Options {
-    Options::new("Charts").size(900, 700).min_size(640, 560)
+    Options::new("Charts").size(980, 760).min_size(640, 560)
 }
 
 pub fn images_window() -> Window {
@@ -178,7 +178,7 @@ pub fn about_window() -> Window {
 
 pub fn about_options() -> Options {
     Options::new(about::WINDOW_TITLE)
-        .size(440, 580)
+        .size(460, 580)
         .resizable(false)
 }
 
