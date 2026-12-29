@@ -2261,7 +2261,8 @@ pub fn quit_app(cx: &mut App) {
         }
         CloseEffect::StayRunning => {
             log::info!("quit action in tray-only mode: windows closed, tray stays");
-            close_all_windows(cx)
+            // Deferred: Cmd+Q arrives inside the active window's update, which cannot close itself.
+            cx.defer(close_all_windows)
         }
     }
 }

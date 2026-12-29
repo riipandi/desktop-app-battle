@@ -297,6 +297,29 @@ fn ui_tray_only_close_main_keeps_running_and_reopens(cx: &mut TestAppContext) {
     );
 }
 
+/// Cmd+W and Cmd+Q reach the global handlers from inside the active window's update.
+#[gpui::test]
+fn ui_close_and_quit_actions_close_the_active_window(cx: &mut TestAppContext) {
+    let (_main, visual) = open_main(cx, None);
+    visual.update(|window, cx| {
+        actions::register_global_handlers(cx);
+        cx.update_global::<UiState, _>(|state, _| state.hide_from_dock = true);
+        window.activate_window();
+    });
+    visual.run_until_parked();
+    visual.dispatch_action(actions::CloseWindow);
+    visual.run_until_parked();
+    assert!(visual.windows().is_empty(), "Cmd+W");
+    visual.cx.update(|cx| crate::ui::ensure_main(cx, |_, _| {}));
+    visual.run_until_parked();
+    let window = visual.windows()[0];
+    let visual = &mut VisualTestContext::from_window(window, &visual.cx);
+    visual.update(|window, _| window.activate_window());
+    visual.dispatch_action(actions::Quit);
+    visual.run_until_parked();
+    assert!(visual.windows().is_empty(), "Cmd+Q in tray-only mode");
+}
+
 #[gpui::test]
 fn ui_keep_running_survives_main_close_and_is_saved(cx: &mut TestAppContext) {
     let (main, visual) = open_main(cx, None);

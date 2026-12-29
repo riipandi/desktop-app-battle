@@ -497,46 +497,12 @@ pub fn register_global_handlers(cx: &mut App) {
     cx.on_action(|_: &ZoomOut, cx| change_zoom(cx, |steps| steps - 1));
     cx.on_action(|_: &ZoomReset, cx| change_zoom(cx, |_| 0));
 
-    cx.on_action(|_: &FocusNext, cx| {
-        if let Some(window) = cx.active_window() {
-            window
-                .update(cx, |_, window, cx| window.focus_next(cx))
-                .ok();
-        }
-    });
-    cx.on_action(|_: &FocusPrev, cx| {
-        if let Some(window) = cx.active_window() {
-            window
-                .update(cx, |_, window, cx| window.focus_prev(cx))
-                .ok();
-        }
-    });
-    cx.on_action(|_: &CloseWindow, cx| {
-        if let Some(window) = cx.active_window() {
-            window
-                .update(cx, |_, window, _| window.remove_window())
-                .ok();
-        }
-    });
-    cx.on_action(|_: &MinimizeWindow, cx| {
-        if let Some(window) = cx.active_window() {
-            window
-                .update(cx, |_, window, _| window.minimize_window())
-                .ok();
-        }
-    });
-    cx.on_action(|_: &ZoomWindow, cx| {
-        if let Some(window) = cx.active_window() {
-            window.update(cx, |_, window, _| window.zoom_window()).ok();
-        }
-    });
-    cx.on_action(|_: &ToggleFullscreen, cx| {
-        if let Some(window) = cx.active_window() {
-            window
-                .update(cx, |_, window, _| window.toggle_fullscreen())
-                .ok();
-        }
-    });
+    cx.on_action(|_: &FocusNext, cx| on_active(cx, |window, cx| window.focus_next(cx)));
+    cx.on_action(|_: &FocusPrev, cx| on_active(cx, |window, cx| window.focus_prev(cx)));
+    cx.on_action(|_: &CloseWindow, cx| on_active(cx, |window, _| window.remove_window()));
+    cx.on_action(|_: &MinimizeWindow, cx| on_active(cx, |window, _| window.minimize_window()));
+    cx.on_action(|_: &ZoomWindow, cx| on_active(cx, |window, _| window.zoom_window()));
+    cx.on_action(|_: &ToggleFullscreen, cx| on_active(cx, |window, _| window.toggle_fullscreen()));
 
     cx.on_action(move |_: &OpenChild, cx| {
         on_main(cx, |view, _, cx| {
@@ -648,6 +614,16 @@ fn fullscreen_menu_items() -> Vec<MenuItem> {
             menu_item("Enter Full Screen", ToggleFullscreen),
         ]
     }
+}
+
+/// Runs `f` on the active window once the current event is done: an action that reached a global
+/// handler through a window is still inside that window's update, where updating it again fails.
+fn on_active(cx: &mut App, f: impl FnOnce(&mut gpui::Window, &mut App) + 'static) {
+    cx.defer(move |cx| {
+        if let Some(window) = cx.active_window() {
+            window.update(cx, |_, window, cx| f(window, cx)).ok();
+        }
+    });
 }
 
 fn on_main(
