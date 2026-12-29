@@ -1488,7 +1488,7 @@ framework; their cost for the same data was not measured.
 ## Embedded terminal
 
 The Terminal window (View > Terminal, Ctrl+Backquote; `terminal.rs`, `terminal_ui.rs`) runs the
-user's login shell through `rio-vt` 0.5.32 (default features: PTY, reader thread) with the shared
+user's login shell through `rio-vt` 0.6.0 (default features: PTY, reader thread) with the shared
 key and mouse encoder (`term_input.rs`, copied unchanged, `make check-shared` passes). Obel Mono 13
 px on a 17 px line, 10,000 lines of scrollback.
 

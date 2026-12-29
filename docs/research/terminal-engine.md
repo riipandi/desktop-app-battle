@@ -7,6 +7,11 @@ workspace version 0.6.0, not released). Paths written as `rio-vt-0.5.32/...` are
 source, `~/.cargo/registry/src/index.crates.io-*/rio-vt-0.5.32/`. The chart sections cite
 `~/.cargo/registry/src/index.crates.io-*/gpui-0.2.2/src/` as `gpui-0.2.2/src/...`.
 
+> **Update 2026-12-30:** `rio-vt` 0.6.0 is on crates.io and every app uses it (KI-027). The text
+> below is the research of 2026-12-04 on 0.5.32. What changed for the apps: `FairMutex` is now
+> `TerminalLock`, the PTY has separate reader and writer threads, and `rio_vt::paste` exists
+> (`rio-vt-0.6.0/src/paste.rs:105`; not used). Key and mouse encoders are still missing (KI-026).
+
 ## Summary
 
 - **Recommendation: Rio-VT from crates.io, `rio-vt = "=0.5.32"`, default features.** One
@@ -446,9 +451,10 @@ pan/zoom, and a sparkline column. Pins: `rune` `7b09698beec3f15107d7970187dd22cb
 
 ## Open questions
 
-1. Pin choice: 0.5.32 on crates.io (recommended) or the unreleased git HEAD with the newer
-   `TerminalLock` and split reader/writer threads. HEAD may be faster under flood; the cost is a git
-   rev dependency and a larger lockfile. Needs a decision before the apps start.
+1. Decided on 2026-12-30: 0.6.0 from crates.io. The question was: 0.5.32 on crates.io (recommended)
+   or the unreleased git HEAD with the newer `TerminalLock` and split reader/writer threads. HEAD
+   may be faster under flood; the cost is a git rev dependency and a larger lockfile. Needs a
+   decision before the apps start.
 2. The key, mouse, and paste encoders are not in `rio-vt` 0.5.32. Three apps will each write the
    same ~100 lines. A copied identical file in each app keeps the comparison fair; a shared crate
    would break the "no shared workspace" rule.

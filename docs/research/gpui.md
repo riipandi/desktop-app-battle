@@ -1511,7 +1511,7 @@ What the measurements showed (macOS arm64, release, 60 Hz display, single local 
 ## Embedded terminal
 
 Item 19. View > Terminal (Ctrl+Backquote) opens a window with the user's login shell; the `term-*`
-scenarios run fixed commands in the main window. Engine: `rio-vt` 0.5.32 (the version pinned in
+scenarios run fixed commands in the main window. Engine: `rio-vt` 0.6.0 (the version pinned in
 `docs/research/terminal-engine.md`), keys, paste and mouse reports from the shared
 `term_input.rs` (copied unchanged, `make check-shared` passes). Code: `term.rs` (engine wrapper, no
 UI types, with tests against real PTYs), `terminal.rs` (view, drawing, input).

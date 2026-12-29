@@ -1656,7 +1656,7 @@ seed database: `metrics`, `items`, `points`.
 
 Verdict: **built from custom areas and `Frame`; `rio-vt` does the terminal.** View > Terminal
 (Ctrl+Backquote) opens the window (`terminal_ui.rs`, engine side in `terminal.rs`); the `term-*`
-scenarios run a fixed command in the main window. `rio-vt` 0.5.32 and `shared/term_input.rs`
+scenarios run a fixed command in the main window. `rio-vt` 0.6.0 and `shared/term_input.rs`
 (copied unchanged, `make check-shared` passes) are the engine and the key, paste and mouse
 encoder every app uses.
 
