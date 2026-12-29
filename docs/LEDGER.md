@@ -22,7 +22,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 1c  | Design spec applied (`docs/design.md`)          | partial KI-063 | partial KI-050 KI-051 | partial KI-053 | partial KI-151 |
 | 1d  | Scrollbars on every scrollable area             | partial KI-103 | partial KI-123        | partial KI-101 | partial KI-101 |
 | 2   | Child windows (frameless, vibrancy), live theme | partial KI-020 | done                  | done           | done           |
-| 3a  | Tray with template icons                        | partial KI-148 | done                  | done           | wip            |
+| 3a  | Tray with template icons                        | done           | partial KI-153        | done           | wip            |
 | 3b  | Dynamic tray icon (animation, title, tooltip)   | done           | done                  | done           | wip            |
 | 3c  | Tray-only mode (hidden from Dock and Cmd+Tab)   | partial KI-045 | done                  | partial KI-044 | wip            |
 | 3d  | Application menu and context menu               | partial KI-019 | partial KI-011 KI-012 | partial KI-013 | partial KI-152 |
@@ -43,7 +43,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 1   | Editor window (textarea, code editor) | partial KI-083 | partial KI-010 | partial KI-066 | partial KI-066 |
 | 2   | Layout window                         | partial KI-090 | partial KI-067 | partial KI-068 | partial KI-068 |
 | 3   | Images window                         | done           | done           | done           | done           |
-| 4   | Accessibility                         | partial KI-093 | partial KI-070 | gap KI-053     | partial KI-151 |
+| 4   | Accessibility                         | partial KI-093 | partial KI-070 | partial KI-053 | partial KI-151 |
 | 5   | IME and i18n                          | partial KI-093 | partial KI-071 | partial KI-072 | partial KI-072 |
 | 6   | Clipboard and drag and drop           | partial KI-097 | partial KI-075 | partial KI-077 | partial KI-077 |
 | 7   | Dialogs                               | partial KI-098 | partial KI-078 | partial KI-082 | partial KI-082 |
@@ -84,6 +84,7 @@ cannot do it; see the KI entry), `todo`, `wip` (in progress), `n/a`. A KI number
 | 2026-12-04 | Each app is a standalone crate, not a workspace member                                                                                                     | The frameworks' dependency trees would mix and distort build-time and crate-count numbers                                   |
 | 2026-12-04 | GPUI from crates.io `=0.2.2`, not the Zed git repo                                                                                                         | Chosen by the user: the version most users can depend on; newer APIs are recorded as gaps                                   |
 | 2026-12-04 | Rune and CPUI as git dependencies pinned to a commit                                                                                                       | Rune is not on crates.io; CPUI's crates.io 0.1.3 lacks the APIs the app needs                                               |
+| 2026-12-30 | CPUI from crates.io `=0.4.3`; GPUI `=0.3.0`; GPUI Fast `=0.1.25`; Rune git `7db41ec`                                                                       | User asked to upgrade every app and to take CPUI from crates.io when that release has the APIs the app needs                |
 | 2026-12-04 | Exact versions (`=x.y.z`) for every dependency (superseded below)                                                                                          | Requested by the user; keeps builds reproducible                                                                            |
 | 2026-12-04 | Same `rusqlite`, `ureq`, `cargo-packager-updater`, `syntect`, `pulldown-cmark` in every app                                                                | The comparison measures the framework, not the library choice                                                               |
 | 2026-12-04 | HTTP benchmarks hit a local fixture server only                                                                                                            | Removes network noise; the web view test is the one exception                                                               |

@@ -12,9 +12,10 @@ touching `apps/<key>-bench`.
 Rules:
 
 - Each app is a standalone crate in `apps/<key>-bench` with the shared release
-  profile. Pin only the framework exactly (`gpui = "=0.2.2"`, rune/cpui by
-  git `rev`); supporting crates use normal requirements, and the committed
-  `Cargo.lock` fixes their versions (same version across apps).
+  profile. Pin only the framework exactly (`gpui = "=0.3.0"`, `gpui-fast =
+  "=0.1.25"`, `cpui = "=0.4.3"`, rune by git `rev`); supporting crates use
+  normal requirements, and the committed `Cargo.lock` fixes their versions
+  (same version across apps).
 - Implement the same behavior in every app, including the CLI flags
   (`--exit-after-first-frame`, `--scenario=...`) and their output format.
   Measurement code must not make one framework look better than another.

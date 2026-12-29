@@ -6,8 +6,8 @@ into AppKit), or be impossible at the pinned version. Feature lists and READMEs 
 this page does, for the features where the answer surprised us. Status per item is in
 [LEDGER.md](LEDGER.md), and every KI number is in [KNOWN_ISSUES.md](../KNOWN_ISSUES.md).
 
-Pins: Rune git `7b09698`, CPUI git `f4a1586`, GPUI crates.io `0.2.2`, GPUI Fast crates.io (see the
-README table). macOS unless noted. GPUI Fast is a fork of a much newer GPUI; its column comes from
+Pins: Rune git `7db41ec`, CPUI crates.io `0.4.3`, GPUI crates.io `0.3.0`, GPUI Fast crates.io
+`0.1.25`. macOS unless noted. GPUI Fast is a fork of a much newer GPUI; its column comes from
 [research/gpui-fast.md](research/gpui-fast.md) and the port, and is not checked by hand yet.
 
 | Level        | Meaning                                                                   |
@@ -21,10 +21,10 @@ README table). macOS unless noted. GPUI Fast is a fork of a much newer GPUI; its
 
 | Feature                              | Rune                                                  | CPUI                                                 | GPUI                                                  | GPUI Fast                                                              |
 | ------------------------------------ | ----------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------- |
-| Tray icon and menu                   | built in                                              | crate (`tray-icon`, `muda`)                          | crate (`tray-icon`, `muda`)                           | crate (`tray-icon`, `muda`)                                            |
-| Tray submenu                         | no (flat items only, KI-148)                          | crate (`muda`)                                       | crate (`muda`)                                        | crate (`muda`)                                                         |
-| Hide from Dock at runtime            | built in (`set_dock_icon`)                            | own code (activation policy)                         | own code (activation policy)                          | built in (`set_activation_policy`)                                     |
-| Native menu bar                      | built in; none on Linux (KI-019)                      | crate (`muda`); macOS only (KI-011)                  | built in, but no checkmarks or enabled state (KI-013) | built in, with checkmarks and enabled state                            |
+| Tray icon and menu                   | built in                                              | crate (`tray-icon`, `muda`; KI-153)                  | crate (`tray-icon`, `muda`)                           | crate (`tray-icon`, `muda`)                                            |
+| Tray submenu                         | built in (`TrayItem::Submenu`)                        | crate (`muda`)                                       | crate (`muda`)                                        | crate (`muda`)                                                         |
+| Hide from Dock at runtime            | built in (`set_dock_icon`)                            | own code (activation policy)                         | built in (`set_activation_policy`)                    | built in (`set_activation_policy`)                                     |
+| Native menu bar                      | built in; none on Linux (KI-019)                      | crate (`muda`); macOS only (KI-011)                  | built in, with checkmarks and enabled state           | built in, with checkmarks and enabled state                            |
 | Context menu                         | built in                                              | crate (`muda`)                                       | own code (KI-013)                                     | own code                                                               |
 | Global hotkey                        | built in                                              | crate (`global-hotkey`)                              | crate (`global-hotkey`)                               | crate (`global-hotkey`)                                                |
 | Single instance                      | built in (`open -n` slips past, KI-137)               | own code (Unix socket)                               | own code (Unix socket)                                | own code (Unix socket)                                                 |
@@ -38,7 +38,7 @@ README table). macOS unless noted. GPUI Fast is a fork of a much newer GPUI; its
 | Launch at login                      | built in (`login_item`)                               | own code (LaunchAgent file)                          | own code                                              | own code                                                               |
 | Native alert, color and font pickers | alert built in, modal only (KI-098)                   | no native alert or pickers (KI-078)                  | file panels only, no filters (KI-082)                 | file panels only, no filters (KI-082)                                  |
 | Blur behind a window                 | built in, flat in child windows (KI-020)              | own code (`NSVisualEffectView`)                      | built in, shows a sharp ghost (KI-142)                | built in, new implementation, unverified (KI-142)                      |
-| Accessibility tree                   | built in, partial (KI-093)                            | built in (AccessKit), partial (KI-070)               | no (KI-053)                                           | built in (AccessKit), main window only (KI-151)                        |
+| Accessibility tree                   | built in, partial (KI-093)                            | built in (AccessKit), partial (KI-070)               | built in (AccessKit), main window only (KI-053)       | built in (AccessKit), main window only (KI-151)                        |
 | Hot reload                           | no: the `hot` feature does not compile (KI-017)       | crate (`subsecond`), works                           | no: `dx` hot patch fails to link (KI-016)             | built in (`hot-reload`), patch seen in the log only                    |
 | App data and log folders             | built in (`AppDirs`)                                  | own code (shared `app_log.rs`)                       | own code (shared `app_log.rs`)                        | own code (shared `app_log.rs`)                                         |
 | Logging to a file                    | own code (shared `app_log.rs`)                        | own code                                             | own code                                              | own code                                                               |
@@ -81,8 +81,9 @@ The last row is researched, not built: see [research/custom-tray.md](research/cu
 - **Retained rendering has a contract.** GPUI Fast reuses views that did not change, so state read
   outside entities, globals, and list or scroll state needs `cx.notify()` or the screen goes
   stale. The port needed no new calls, but every new view has to follow the rule.
-- **A fork can close gaps the original has.** GPUI Fast has menu checkmarks, activation policy,
-  and an accessibility tree that GPUI 0.2.2 lacks (KI-013, KI-053), because it tracks a much newer
-  upstream, not because of its own changes.
+- **A fork can close gaps the original has.** GPUI Fast had menu checkmarks, activation policy,
+  and an accessibility tree before GPUI 0.3.0 published the same APIs, because it tracked a newer
+  upstream. GPUI 0.3.0 now has those APIs; the remaining GPUI menu gap is the missing context-menu
+  widget (KI-013).
 - **Scripts cannot test everything.** Tray menu clicks in Rune, Cmd+W in tray-only mode, Dock
   clicks, IME, VoiceOver, and gestures need a person ([VERIFY.md](VERIFY.md)).

@@ -5,17 +5,17 @@ same way, to decide which framework to build a real app with.
 
 | Key         | Framework                                                           | Version used        | Rendering                  |
 | ----------- | ------------------------------------------------------------------- | ------------------- | -------------------------- |
-| `rune`      | [Rune](https://github.com/anomalyco/rune)                           | git `7b09698`       | GPU (wgpu / Metal)         |
-| `cpui`      | [CPUI](https://github.com/DEEIX-AI/cpui)                            | git `f4a1586`       | CPU (softbuffer)           |
-| `gpui`      | [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) | crates.io `=0.2.2`  | GPU (Metal)                |
-| `gpui-fast` | [GPUI Fast](https://github.com/longbridge/gpui-fast)                | crates.io `=0.1.22` | GPU (Metal), retained mode |
+| `rune`      | [Rune](https://github.com/anomalyco/rune)                           | git `7db41ec`       | GPU (wgpu / Metal)         |
+| `cpui`      | [CPUI](https://github.com/DEEIX-AI/cpui)                            | crates.io `=0.4.3`  | CPU (softbuffer)           |
+| `gpui`      | [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) | crates.io `=0.3.0`  | GPU (Metal)                |
+| `gpui-fast` | [GPUI Fast](https://github.com/longbridge/gpui-fast)                | crates.io `=0.1.25` | GPU (Metal), retained mode |
 
 ## Why this exists
 
 Choosing a desktop UI framework for a real product is a bet that is hard to undo, and the Rust
 options are young: Rune is pre-release and git-only, CPUI's repository was created in late
-November 2026, and GPUI's last crates.io release is from October 2025 while newer work lives only
-in the Zed repository. A README or an example cannot show how a framework holds up once an app
+November 2026, and GPUI's crates.io line moved from 0.2.2 to 0.3.0. A README or an example cannot
+show how a framework holds up once an app
 needs a tray, native menus, packaging, or 100,000 rows. So this project does the work instead:
 the same app, built to the same spec in each framework, measured with the same scripts, with
 every gap written down with evidence. The result supports one decision: which framework to build

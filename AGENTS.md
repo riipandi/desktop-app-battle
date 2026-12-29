@@ -79,11 +79,11 @@ Several agents share this working tree and its index.
 
 ## Code and dependencies
 
-- Pin only the framework, exactly: `gpui = "=0.2.2"` (`gpui-fast`: `=0.1.22`), `rune` and `cpui` by
-  full git `rev` (never a branch). Supporting crates (`rusqlite`, `ureq`, `tray-icon`, `rio-vt`, and
-  the rest) use normal version requirements (`"0.37"`); the committed `Cargo.lock` fixes the exact
-  versions. A crate shared by the apps must resolve to the same version in every app
-  (`cargo tree -i <crate>`).
+- Pin only the framework, exactly: `gpui = "=0.3.0"`, `gpui-fast = "=0.1.25"`, `cpui = "=0.4.3"`,
+  and `rune` by full git `rev` (never a branch). Supporting crates (`rusqlite`, `ureq`,
+  `tray-icon`, `rio-vt`, and the rest) use normal version requirements (`"0.37"`); the committed
+  `Cargo.lock` fixes the exact versions. A crate shared by the apps must resolve to the same
+  version in every app (`cargo tree -i <crate>`).
 - Rust stable (`rust-toolchain.toml`) and the shared release profile
   ([docs/workflow.md](docs/workflow.md#release-profile)).
 - Files in `shared/` are copied unchanged into each app. Change them in `shared/` and copy them to
