@@ -1620,7 +1620,8 @@ seed database: `metrics`, `items`, `points`.
 - **Drawing**: each chart is a `ui.custom_area(tag, w, h)` painted by `App::paint` with `Frame`:
   `stroke(&[Stroke::Line..], width, color, clip)` for lines, grid and scatter dots (a dot is a
   0.01 px line with a 2 px pen and round ends; one `stroke` call per color, so where dots overlap
-  the last color covers the others, KI-160), `rect` and `rounded` for the bars and the plot
+  the last color covers the others; drawing in data order took the mean `chart-interact` frame from
+  49 to 88 ms, KI-160), `rect` and `rounded` for the bars and the plot
   background, `text` for labels. Sparklines use `ui.canvas(w, h).paint(|p| p.line(..))` inside
   `cells.cell(..)` of the table. There is no gradient, no concave polygon and no pinch event
   (KI-102).

@@ -780,7 +780,7 @@ state indicators are missing in 0.2.2. Evidence: `gpui-0.2.2/src/platform/app_me
 - Not available: checkmark and radio items, enabled flags, relabeling in place, per-window menus,
   context menus, the `Help` and `Window` system menu types, About panel. Workarounds in the app: the
   dark-mode checkmark is a text prefix and the whole menu is rebuilt with `set_menus` when state
-  changes; "Recent" is a rebuilt submenu of inert items; enablement follows
+  changes; "Recent" is a rebuilt submenu whose items dispatch the action again; enablement follows
   `App::is_action_available`, so "Insert 10k rows" is disabled by not registering its handler while
   a write runs (only effective while the main window is focused); About calls
   `orderFrontStandardAboutPanel:` via objc2; the row context menu is a hand-built `deferred` +
@@ -1415,8 +1415,9 @@ Gaps and limits:
 
 - No Markdown or table widget (hand-built, counts as "Widget breadth" by hand: two).
 - The open panel has no file-type filter (KI-082), so another type is refused after it is chosen.
-- Allo is embedded without italics and gpui 0.2.2 does not synthesize them: `*emphasis*` renders
-  upright (the run still has `FontStyle::Italic`, so it works with a font that has the style).
+- Allo is embedded without italics and gpui (0.2.2 and 0.3.0) does not synthesize them: `*emphasis*`
+  renders upright (the run still has `FontStyle::Italic`, so it works with a font that has the
+  style).
 - syntect's default syntaxes have no TOML, TypeScript, or Dockerfile grammar: those blocks stay
   plain (the fixture's `toml` blocks).
 - The file is read into memory before parsing (21 MB CSV, 1 MB Markdown): not streamed from disk.
