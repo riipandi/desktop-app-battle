@@ -1450,15 +1450,36 @@ fn ui_export_writes_the_rows_to_the_chosen_file(cx: &mut TestAppContext) {
     assert!(status.starts_with("12 rows exported to"), "{status}");
 }
 
-/// The open panel (File > Import) and the folder picker (Settings) cannot run headless: the test
-/// platform's `prompt_for_paths` is `unimplemented!()` in GPUI 0.2.2.
+/// File > Import: the open panel is shown (`prompt_for_paths`), and the chosen file is imported.
+/// GPUI's test platform queues the panel and `simulate_path_prompt_response` answers it.
 #[gpui::test]
-#[ignore = "GPUI 0.2.2 test platform: prompt_for_paths is unimplemented!(), so the open panel and the folder picker cannot be simulated"]
 fn ui_import_dialog_imports_the_chosen_file(cx: &mut TestAppContext) {
     let (main, visual) = open_main_with_rows(cx, "import-dialog", 5);
+    let dir = std::env::temp_dir().join(format!("gpui-bench-import-dialog-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let file = dir.join("rows.json");
+    std::fs::write(
+        &file,
+        "[{\"id\":901,\"name\":\"imported-1\",\"category\":\"c\",\"price\":1}]",
+    )
+    .expect("write");
     main.update(visual, |view, window, cx| view.choose_import(window, cx))
         .expect("import");
     visual.run_until_parked();
+    assert!(visual.did_prompt_for_paths(), "the open panel is shown");
+    let chosen = file.clone();
+    visual.simulate_path_prompt_response(move |options| {
+        assert!(options.files && !options.directories && !options.multiple);
+        Some(vec![chosen])
+    });
+    visual.run_until_parked();
+    let (count, status) = main
+        .read_with(visual, |view, _| {
+            (view.row_count(), view.status.to_string())
+        })
+        .expect("read");
+    assert_eq!(count, 6);
+    assert!(status.starts_with("1 rows imported from"), "{status}");
 }
 
 /// "Insert 10,000 Rows" tells the notifier once it has finished, with the row counts.
