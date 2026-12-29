@@ -11,19 +11,19 @@ name = "gpui-fast-bench"
 path = "src/main.rs"
 
 [dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.22" }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["font-kit"] }
-rusqlite = { version = "=0.43.0", features = ["bundled"] }
-tray-icon = "=0.28.0"
+gpui = { package = "gpui-fast", version = "=0.1.25" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.25", features = ["font-kit"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+tray-icon = "=0.29.0"
 async-channel = "=2.5.0"
-unicode-segmentation = "=1.13.3"
-libc = "=0.2.191"
+unicode-segmentation = "=1.14.0"
+libc = "=0.2.192"
 anyhow = "=1.0.105"
 futures = "=0.3.34"
-ureq = "=3.5.2"
+ureq = "=3.6.1"
 log = "0.4"
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
 cargo-packager-updater = "=0.2.3"
 raw-window-handle = "=0.6.2"
 png = "=0.18.1"
@@ -31,7 +31,7 @@ global-hotkey = "=0.11.0"
 notify = "9"
 csv = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
-rio-vt = "0.5.32"
+rio-vt = "0.6.0"
 rustc-hash = "2"
 wry = "0.58"
 syntect = { version = "5", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
@@ -47,7 +47,7 @@ security-framework = "3"
 hotpatch = ["gpui/hot-reload"]
 
 [dev-dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.22", features = ["test-support"] }
+gpui = { package = "gpui-fast", version = "=0.1.25", features = ["test-support"] }
 
 [profile.release]
 opt-level = 3

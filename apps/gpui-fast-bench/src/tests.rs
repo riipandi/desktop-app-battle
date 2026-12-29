@@ -560,7 +560,7 @@ fn about_framework_version_matches_cargo_toml() {
         )),
         "update about::FRAMEWORK_VERSION to the pinned gpui-fast version"
     );
-    assert!(crate::about::version_info().contains("GPUI Fast 0.1.22"));
+    assert!(crate::about::version_info().contains("GPUI Fast 0.1.25"));
 }
 
 fn price_column(main: WindowHandle<MainView>, visual: &mut VisualTestContext) -> Vec<f64> {

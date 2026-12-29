@@ -13,7 +13,7 @@ use rio_vt::crosswords::pos::{Column, Line, Pos, Side};
 use rio_vt::crosswords::square::{Square, Wide};
 use rio_vt::crosswords::style::{Style, StyleFlags};
 use rio_vt::crosswords::{Crosswords, CrosswordsSize, Mode};
-use rio_vt::event::sync::FairMutex;
+use rio_vt::event::sync::TerminalLock;
 use rio_vt::event::{EventListener, Msg, RioEvent, TerminalDamage, WindowId, WindowSize};
 use rio_vt::performer::Machine;
 use rio_vt::selection::{Selection, SelectionType};
@@ -65,7 +65,7 @@ pub struct Cell {
 }
 
 pub struct Terminal {
-    term: Arc<FairMutex<Crosswords<Wake>>>,
+    term: Arc<TerminalLock<Crosswords<Wake>>>,
     tx: rio_vt::corcovado::channel::Sender<Msg>,
     rows: Vec<rio_vt::crosswords::grid::row::Row<Square>>,
     styles: Vec<Vec<Style>>,
@@ -96,7 +96,7 @@ impl Terminal {
         wake: Wake,
     ) -> std::io::Result<Self> {
         let size = CrosswordsSize::new(cols as usize, rows as usize);
-        let term = Arc::new(FairMutex::new(Crosswords::new(
+        let term = Arc::new(TerminalLock::new(Crosswords::new(
             size,
             CursorShape::Block,
             wake.clone(),
@@ -163,10 +163,10 @@ impl Terminal {
         term.damage_event_in_flight = false;
         term.snapshot_visible(&damage, &mut self.rows, &mut self.styles, &mut self.extras);
         let dirty = (0..self.rows.len())
-            .filter(|&index| self.rows[index].dirty)
+            .filter(|&index| self.rows[index].dirty())
             .collect();
         for row in &mut self.rows {
-            row.dirty = false;
+            row.set_dirty(false);
         }
         dirty
     }

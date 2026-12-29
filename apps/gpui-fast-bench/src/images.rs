@@ -368,7 +368,7 @@ impl Render for ImagesView {
                 .into_any_element()
         };
         let progress = (self.state == State::Decoding && self.total > 0)
-            .then(|| self.loaded as f32 / self.total as f32);
+            .then_some(self.loaded as f32 / self.total as f32);
         div()
             .flex()
             .flex_col()

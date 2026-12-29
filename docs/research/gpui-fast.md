@@ -1,5 +1,12 @@
 # GPUI Fast (`gpui-fast`)
 
+## Bump to crates.io 0.1.25 (2026-12-30)
+
+The bench app pins `gpui-fast = "=0.1.25"` and `gpui-fast-platform = "=0.1.25"` with
+`font-kit`. `ScrollDelta::Pages` is handled in the charts and the terminal. `FontFeatures`
+is built with `FontFeatures::new`. The sections below still describe 0.1.21 and 0.1.22
+unless a later section says otherwise.
+
 GPUI Fast is a standalone fork of Zed's GPUI, made by Longbridge (the company behind GPUI Kit,
 `gpui-component`). It takes `crates/gpui` and the Zed crates it needs, keeps upstream's public API,
 and adds incremental rendering: "Retained Mode" (views, layout nodes, and text measurements reused

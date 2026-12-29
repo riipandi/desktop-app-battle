@@ -7,11 +7,10 @@
 
 use std::cmp::Ordering;
 
-use std::sync::Arc;
-
 use gpui::{
-    AnimationExt as _, AnyElement, Context, Div, FontFeatures, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, SharedString, Window, accesskit::Role, div, prelude::*, px,
+    AnimationExt as _, AnyElement, Context, Div, FontFeatureTag, FontFeatures, FontWeight,
+    MouseButton, MouseDownEvent, MouseMoveEvent, SharedString, Window, accesskit::Role, div,
+    prelude::*, px,
 };
 
 use crate::db::Row;
@@ -419,7 +418,10 @@ impl MainView {
 
 /// Tabular (fixed-width) figures for numbers, where the font has them.
 fn tabular(mut element: Div) -> Div {
-    element.style().text.font_features = Some(FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+    element.style().text.font_features = Some(FontFeatures::new([(
+        FontFeatureTag::expect_valid(*b"tnum"),
+        1,
+    )]));
     element
 }
 

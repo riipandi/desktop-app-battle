@@ -834,6 +834,7 @@ impl Render for ChartsView {
                 let lines = match event.delta {
                     ScrollDelta::Pixels(delta) => f32::from(delta.y) / 40.0,
                     ScrollDelta::Lines(delta) => delta.y,
+                    ScrollDelta::Pages(delta) => delta.y,
                 };
                 this.zoom_at(1.0 + lines * 0.08, local, cx);
             }));
