@@ -42,8 +42,8 @@ window.addEventListener('load', () => {
 const BANNER_SCRIPT: &str = r#"
 (() => {
   const banner = document.createElement('div');
-  banner.textContent = 'Battle GPUI: hello from Rust';
-  banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;padding:4px 8px;background:#5a8bff;color:#fff;font:12px -apple-system,sans-serif;text-align:center';
+  banner.textContent = 'Message from Rust: Battle GPUI is embedding this page';
+  banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;padding:6px 12px;background:#2563eb;color:#fff;font:13px -apple-system,sans-serif;text-align:center';
   document.body.appendChild(banner);
   return 'ok';
 })()
@@ -67,6 +67,8 @@ pub struct WebViewPanel {
     status: SharedString,
     renderer: Option<String>,
     loading: bool,
+    /// Pages loaded so far: Back and Forward need a second one.
+    pages: usize,
     events: Option<async_channel::Receiver<Event>>,
     sender: async_channel::Sender<Event>,
     task: Option<Task<()>>,
@@ -87,6 +89,7 @@ impl WebViewPanel {
             status: "Opening\u{2026}".into(),
             renderer: None,
             loading: true,
+            pages: 0,
             events: Some(receiver),
             sender,
             task: None,
@@ -113,6 +116,7 @@ impl WebViewPanel {
                         Event::Page(PageLoadEvent::Finished, url, at) => {
                             view.url = url.clone().into();
                             view.loading = false;
+                            view.pages += 1;
                             view.status = format!(
                                 "Loaded in {}",
                                 crate::format::duration(crate::bench::ms(
@@ -252,6 +256,7 @@ impl Render for WebViewPanel {
         )
         .size_full();
         let ready = self.has_view();
+        let history = ready && self.pages > 1;
         div()
             .flex()
             .flex_col()
@@ -271,11 +276,11 @@ impl Render for WebViewPanel {
                     .border_b_1()
                     .border_color(theme.border)
                     .child(
-                        enabled_when(button("web-back", "Back", 64.0, 50, theme), ready)
+                        enabled_when(button("web-back", "Back", 64.0, 50, theme), history)
                             .on_click(cx.listener(|this, _, _, _| this.back())),
                     )
                     .child(
-                        enabled_when(button("web-forward", "Forward", 76.0, 51, theme), ready)
+                        enabled_when(button("web-forward", "Forward", 76.0, 51, theme), history)
                             .on_click(cx.listener(|this, _, _, _| this.forward())),
                     )
                     .child(
@@ -287,12 +292,8 @@ impl Render for WebViewPanel {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .px(px(theme.spacing_md))
-                            .py(px(4.0))
-                            .rounded(px(theme.radius_md))
-                            .bg(theme.surface_alt)
-                            .font_family(fonts.mono.clone())
                             .text_size(px(theme.font_sm))
+                            .text_color(theme.text_muted)
                             .child(self.url.clone()),
                     )
                     .child(
