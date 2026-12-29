@@ -2067,19 +2067,11 @@ pub async fn prepare_state(
             drop(receivers);
         }
         "editor" => {
-            // The code editor tab of the Editor route, at the top of the file (line 1).
-            this.update_in(cx, |view, window, cx| {
-                view.editor_tab = crate::editor::Kind::Code;
-                view.navigate(Route::Editor, window, cx);
-                if let Some(editor) = view
-                    .editor_panel
-                    .as_ref()
-                    .and_then(|panel| panel.read(cx).current())
-                {
-                    let focus = editor.read(cx).focus_handle_ref().clone();
-                    window.focus(&focus, cx);
-                }
+            // The code tab of the editor window, at the top of the file (line 1).
+            this.update(cx, |view, cx| {
+                view.open_editor_window(crate::editor::Kind::Code, cx)
             })?;
+            sleep(cx, 1.0).await;
         }
         "layout" => {
             this.update(cx, |view, cx| view.open_layout_window(cx))?;

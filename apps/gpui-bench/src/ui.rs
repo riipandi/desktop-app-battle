@@ -908,7 +908,7 @@ impl MainView {
 
     /// File > Open Editor: the editor in its own window (one instance; a second request
     /// brings it to the front).
-    pub fn open_editor_window(&mut self, cx: &mut Context<Self>) {
+    pub fn open_editor_window(&mut self, tab: crate::editor::Kind, cx: &mut Context<Self>) {
         if let Some(id) = self.shared.read(cx).editor_window
             && let Some(existing) = cx.windows().into_iter().find(|w| w.window_id() == id)
         {
@@ -930,12 +930,12 @@ impl MainView {
                 window_min_size: Some(size(px(480.), px(320.))),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 platform::announce_window(window, cx, "editor");
                 let panel = cx.new(|cx| {
                     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                         .detach();
-                    crate::editor::EditorPanel::new(crate::editor::Kind::Plain, cx)
+                    crate::editor::EditorPanel::new(tab, cx)
                 });
                 if let Some(editor) = panel.read(cx).current() {
                     let focus = editor.read(cx).focus_handle_ref().clone();
