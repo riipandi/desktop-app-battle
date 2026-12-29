@@ -259,6 +259,22 @@ fn menu_item(name: impl Into<gpui::SharedString>, action: impl gpui::Action) -> 
     MenuItem::action(name, action)
 }
 
+/// A File > Recent entry (a label `note_recent` stored): choosing it runs the action again.
+fn recent_item(label: &str) -> MenuItem {
+    let name = label.to_string();
+    match label {
+        "New Window" => menu_item(name, OpenChild),
+        "Open Editor" => menu_item(name, OpenEditor),
+        "Open File" => menu_item(name, OpenFile),
+        "Import" => menu_item(name, ImportFile),
+        "Export" => menu_item(name, ExportFile),
+        "Load from DB" => menu_item(name, LoadFromDb),
+        "Fetch from HTTP" => menu_item(name, FetchHttp),
+        "Check for Updates" => menu_item(name, CheckUpdates),
+        _ => menu_item(name, Noop).disabled(true),
+    }
+}
+
 /// Builds the menu bar. Theme, dark mode and Hide from Dock use native checkmarks.
 pub fn menus(state: &UiState) -> Vec<Menu> {
     let mut app_menu = vec![
@@ -291,12 +307,12 @@ pub fn menus(state: &UiState) -> Vec<Menu> {
             disabled: false,
             name: "Recent".into(),
             items: if state.recent.is_empty() {
-                vec![menu_item("(none)", Noop)]
+                vec![menu_item("(none)", Noop).disabled(true)]
             } else {
                 state
                     .recent
                     .iter()
-                    .map(|label| menu_item(label.clone(), Noop))
+                    .map(|label| recent_item(label))
                     .collect()
             },
         }),
