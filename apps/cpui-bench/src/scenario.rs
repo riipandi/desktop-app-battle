@@ -193,6 +193,13 @@ impl Bench {
             stage_at: Instant::now(),
             opened: 0,
         });
+        // The script opens these menus, so File > Recent has entries. Set here and not in
+        // `state_step`: the native menu is synced in `update`, which a repaint does not run.
+        if let Some(State::MenuApp | State::MenuFile | State::Tray) = self.cfg.state {
+            self.note_recent("New Window", Cmd::OpenChild);
+            self.note_recent("Load from DB", Cmd::LoadDb);
+            self.note_recent("Fetch from HTTP", Cmd::FetchHttp);
+        }
     }
 
     /// Called from the main window's `ui`. Stays quiet once the state is ready.
@@ -336,14 +343,6 @@ impl Bench {
                         crate::platform::send_right_click(MAIN_TITLE, f64::from(rect.x) + 300.0, y);
                         goto(self, 3);
                     }
-                }
-                // A native menu cannot be opened from app code: File > Recent has entries, and the
-                // script clicks the menu bar.
-                Some(State::MenuApp | State::MenuFile | State::Tray) => {
-                    self.note_recent("New Window", Cmd::OpenChild);
-                    self.note_recent("Load from DB", Cmd::LoadDb);
-                    self.note_recent("Fetch from HTTP", Cmd::FetchHttp);
-                    goto(self, 3);
                 }
                 _ => goto(self, 3),
             },
