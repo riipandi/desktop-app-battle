@@ -1311,7 +1311,6 @@ impl State {
         let menu = PopupMenu::new()
             .item(PopupItem::new("copy-name", "Copy Name"))
             .item(PopupItem::new("copy-json", "Copy as JSON"))
-            .separator()
             .item(PopupItem::new("delete", "Delete Row"));
         tx.popup_menu(menu, at, move |s: &mut State, picked, tx| {
             let Some(row) = s.row_by_id(id) else { return };
@@ -1324,11 +1323,13 @@ impl State {
         });
     }
 
-    /// Opens the row context menu over grid row `index` (anchored to the row element).
-    pub fn open_row_context_menu(&mut self, tx: &mut Tx, index: usize) {
+    /// Selects grid row `index` and opens its context menu, as a right click at `at` does. (Anchored
+    /// to the row element instead, the native menu becomes as wide as the row.)
+    pub fn open_row_context_menu(&mut self, tx: &mut Tx, index: usize, at: (f32, f32)) {
         if index < self.visible_len() {
             let id = self.row(index).id;
-            self.row_context_menu(tx, id, id.to_string());
+            self.table.select(id.to_string());
+            self.row_context_menu(tx, id, at);
         }
     }
 
@@ -1496,8 +1497,6 @@ pub fn menu_items(
         menu_action("New Window", "open_child").menu("File"),
         menu_action("Open Editor", "open_editor").menu("File"),
         menu_action("Open File\u{2026}", "open_file").menu("File"),
-        menu_action("Export\u{2026}", "export").menu("File"),
-        menu_action("Import\u{2026}", "import").menu("File"),
         menu_action("Load from DB", "load").menu("File"),
         menu_action("Fetch from HTTP", "fetch").menu("File"),
         MenuItem::with_action("Insert 10k", |s: &mut State, tx: &mut Tx| {
@@ -1506,6 +1505,9 @@ pub fn menu_items(
         .id("insert")
         .enabled(!writing)
         .menu("File"),
+        menu_action("Import\u{2026}", "import").menu("File"),
+        menu_action("Export\u{2026}", "export").menu("File"),
+        MenuItem::separator().menu("File"),
     ];
     let recents: Vec<MenuItem<State>> = if recent.is_empty() {
         vec![
@@ -1532,6 +1534,7 @@ pub fn menu_items(
             .id("recent")
             .menu("File"),
     );
+    items.push(MenuItem::separator().menu("File"));
     // keys_first: Cmd+W goes to the key window first (a child or About window closes itself);
     // the menu item alone would close the main window, whichever window is key.
     items.push(

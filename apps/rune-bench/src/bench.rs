@@ -1994,7 +1994,7 @@ pub fn state_step(s: &mut State, tx: &mut Tx) -> bool {
     let _ = std::io::stdout().flush();
     if run.name == "context" {
         // The native menu tracks the pointer until dismissed, so it opens after STATE_READY.
-        s.open_row_context_menu(tx, 3);
+        s.open_row_context_menu(tx, 3, (260.0, 230.0));
     }
     true
 }
