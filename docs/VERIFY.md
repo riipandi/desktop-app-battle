@@ -7,6 +7,10 @@ gestures, and System Settings changes that scripts cannot make. Each row points 
 Mark each cell `pass`, `fail` (add a note), or `n/a`, then tell the main session; it moves the KI
 entry and the ledger cell.
 
+Cells marked `auto` need nobody: on 2026-12-30 an agent ran the check on the four bundles in `dist/`
+with key events sent to the app's process, System Events, and screenshots. For Keep Running the Dock
+click was replaced by `open -a`, which sends the same reopen event. An empty cell needs a person.
+
 ## Before you start
 
 1. `make bundles`, then open the apps from `dist/` (deep links and Dock items need the bundle).
@@ -25,19 +29,21 @@ entry and the ledger cell.
 | Dock: right-click → Open Window; badge counts child windows                                                |      |      |      |           | KI-115, KI-117, KI-131 |
 | Settings → Launch at Login, then log out and in                                                            |      |      |      |           | KI-117, KI-131         |
 | App menu → About with Option held opens the standard About panel                                           |      |      |      |           | KI-046                 |
-| Services submenu filled; Help search finds menu items                                                      |      |      |      |           | KI-040                 |
+| Services submenu filled                                                                                    | auto | auto | auto | auto      | KI-040                 |
+| Help search finds menu items                                                                               |      |      |      |           | KI-040                 |
 | Titlebar drag moves the window; double-click zooms                                                         |      |      |      |           | KI-040                 |
-| Tray-only: close button, Cmd+W, Cmd+Q keep the app in the tray; Show reopens; tray Quit exits              |      |      |      |           | KI-143, KI-144         |
+| Tray-only: Cmd+W and Cmd+Q close the windows and keep the app; opening the app again reopens main          | auto | auto | auto | auto      | KI-143, KI-144         |
+| Tray-only: the close button and tray Show; tray Quit exits                                                 |      |      |      |           | KI-143, KI-144         |
 | Tray-only with a window open: menu bar shows; Dock icon shows until the last window closes                 |      |      |      |           |                        |
-| Keep Running When Closed on, regular mode: close main keeps Dock and tray; Dock click reopens; Cmd+Q quits |      |      |      |           |                        |
+| Keep Running When Closed on, regular mode: close main keeps Dock and tray; Dock click reopens; Cmd+Q quits | auto | auto | auto | auto      |                        |
 
 ## Keyboard
 
 | Check                                                           | Rune | CPUI | GPUI | GPUI Fast | KI             |
 | --------------------------------------------------------------- | ---- | ---- | ---- | --------- | -------------- |
-| Ctrl+Opt+Cmd+; shows and hides the main window from another app |      |      |      |           | KI-042         |
-| Cmd+[ and Cmd+] go back and forward between routes              |      |      |      |           | KI-058, KI-069 |
-| Ctrl+Cmd+S hides and shows the sidebar                          |      |      |      |           | KI-120         |
+| Ctrl+Opt+Cmd+; shows and hides the main window from another app | auto | auto | auto | auto      | KI-042         |
+| Cmd+[ and Cmd+] go back and forward between routes              | auto | auto | auto | auto      | KI-058, KI-069 |
+| Ctrl+Cmd+S hides and shows the sidebar                          | auto | auto | auto | auto      | KI-120         |
 | Menu shortcuts work while the web view has focus                |      |      |      |           | KI-110, KI-129 |
 
 ## Mouse and trackpad
@@ -53,7 +59,7 @@ entry and the ledger cell.
 
 | Check                                                                   | Rune | CPUI | GPUI | GPUI Fast | KI                     |
 | ----------------------------------------------------------------------- | ---- | ---- | ---- | --------- | ---------------------- |
-| Appearance light ↔ dark: every open window follows                      |      |      |      |           | KI-043                 |
+| Appearance light ↔ dark: every open window follows                      | auto | auto | auto | auto      | KI-043                 |
 | Accent color change; Increase contrast picks High Contrast under System |      |      |      |           | KI-060, KI-073         |
 | Reduce Motion on: no movement or scaling, fades only                    |      |      |      |           | KI-087, KI-120, KI-135 |
 | Show scroll bars: Automatic, When scrolling, Always                     |      |      |      |           | KI-104, KI-125         |
@@ -83,8 +89,9 @@ entry and the ledger cell.
 | Check                                                                                                                                                     | Rune | CPUI | GPUI | GPUI Fast | KI                     |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ---- | ---- | --------- | ---------------------- |
 | Check for Updates… → Install and Relaunch (needs `make update-e2e` setup)                                                                                 |      |      |      |           | KI-136                 |
-| `battle-<key>://row/12` clicked in Safari opens the row in that app                                                                                       |      |      |      |           | KI-114, KI-117, KI-130 |
-| Second launch brings the first window forward from behind another app                                                                                     |      |      |      |           | KI-114, KI-130         |
+| `battle-<key>://row/12` sent with `open -a <bundle>` opens the row in that app                                                                            | auto | auto | auto | auto      | KI-114, KI-117, KI-130 |
+| The same link clicked in Safari (with one copy of the app on the machine, KI-164)                                                                         |      |      |      |           | KI-114, KI-117, KI-130 |
+| Second launch brings the first window forward from behind another app                                                                                     | auto | auto | auto | auto      | KI-114, KI-130         |
 | Keychain token from the bundled app; access prompt if any                                                                                                 |      |      |      |           | KI-132                 |
 | Installed app after `make install-data`: grid loads `battle.db`; Help → Show Log Folder opens `~/Library/Logs/dev.battle.<key>` with startup and DB lines |      |      |      |           |                        |
 

@@ -135,6 +135,9 @@ word for word.
   `WebGL: <renderer>`. Rust shows the banner `Message from Rust: <product> is embedding this page`
   at the top of the page (white on `#2563eb`).
 - **Sidebar.** Text entries only, no icons.
+- **Item page** (`/item/<id>`). `Back` (disabled without history) and the title `Item <id>` in one
+  row; then `ID`, `Name`, `Category`, `Price`, `Created` as label and value rows, no card; then a
+  `Copy as JSON` button.
 - **Row context menu.** `Copy Name`, `Copy as JSON`, `Delete Row`, no separator, at the pointer; the
   row is selected. `--state=context` opens it on the fourth row.
 - **Fonts.** The label `Mixed scripts` above its line (`font_size.lg`), then one row per font and
