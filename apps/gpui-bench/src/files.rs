@@ -736,7 +736,7 @@ impl FilesView {
                             .when(watch, |track| track.justify_end())
                             .rounded_full()
                             .bg(if watch { theme.accent } else { theme.border })
-                            .child(div().size(px(12.0)).rounded_full().bg(theme.text)),
+                            .child(div().size(px(12.0)).rounded_full().bg(gpui::white())),
                     )
                     .child("Watch")
                     .on_click(cx.listener(|this, _, window, cx| {
