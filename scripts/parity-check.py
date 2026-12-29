@@ -95,7 +95,7 @@ def ledger_open(keys: list) -> dict:
             if k in header and header.index(k) < len(cells):
                 value = cells[header.index(k)]
                 if value.split(" ")[0] in ("todo", "wip", ""):
-                    open_items[k].append(" ".join(cells[:2]).strip())
+                    open_items[k].append(" ".join(cells[:2] if header[0] == "#" else cells[:1]))
     return open_items
 
 
