@@ -68,7 +68,7 @@ pub fn layout_view(s: &State, cx: &mut Cx<State>) -> El {
         },
         true,
     )
-    .on_press_tx(|s: &mut State, _| s.layout_rtl = !s.layout_rtl);
+    .on_press(|s: &mut State, _: &mut rune::Tx| s.layout_rtl = !s.layout_rtl);
 
     // Nested rows and columns: three columns, each with a box and a row of two.
     let columns = row()

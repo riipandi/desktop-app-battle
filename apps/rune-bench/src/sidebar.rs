@@ -122,7 +122,7 @@ pub fn toggle_button(s: &State, t: &Tokens, accent: Color) -> El {
         .help_delay(f64::from(t.motion.tooltip_delay_ms) / 1000.0)
         .focus_ring(2.0, 1.0, accent)
         .child(glyph)
-        .on_press_tx(|s: &mut State, tx| s.toggle_sidebar(tx))
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.toggle_sidebar(tx))
 }
 
 /// The pane: a clipped wrapper whose width animates, around a fixed-width column.

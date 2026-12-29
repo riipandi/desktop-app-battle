@@ -5,6 +5,17 @@ shallow clone of <https://github.com/anomalyco/rune> (default branch `dev`). The
 from source and docs only. The sections from "Bench app implementation" on come from building and
 running `apps/rune-bench`; "unverified" marks claims without evidence.
 
+## Bump to git `7db41ec` (2026-12-30)
+
+The bench app pins `rune`, `rune-kit` and `rune-notify` at
+`7db41ec006a6ab219e24e1d1e7263f150f0b42ee`. `rune-kit` is built with
+`default-features = false` and the features `syntax`, `markdown`, `table`, `code-editor`,
+`shell-layout`. `TrayItem::Submenu` exists, so the tray Options submenu is built (KI-148
+fixed). The `[patch.crates-io]` block of the earlier pin is gone.
+
+The sections below still describe the 2026-12-04 pin `7b09698` unless a later section says
+otherwise.
+
 ## Summary
 
 - Rune is a real Rust desktop GUI framework (not a game engine, not the Rune scripting language):

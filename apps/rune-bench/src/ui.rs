@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use rune::{
-    Align, Color, Cx, El, Family, FileDialogOptions, ScrollSpec, SystemMaterial, TextStyle, Tx,
-    col, el, row, text, text_input,
+    Align, Color, Cx, El, Family, FileDialogOptions, IntoTextStr, ScrollSpec, SystemMaterial,
+    TextStyle, Tx, col, el, row, text, text_input,
 };
 use rune_kit::{Cell as GridCell, ScrollBar, SidebarRow, SortDir, Table, TableColumn, TableStyle};
 
@@ -51,21 +51,21 @@ fn font(t: &Tokens, z: f32, size: f32, weight: f32) -> TextStyle {
 }
 
 /// Body text: Allo Regular, `font_size.md`.
-pub(crate) fn label(t: &Tokens, z: f32, content: impl Into<String>) -> El {
+pub(crate) fn label(t: &Tokens, z: f32, content: impl IntoTextStr) -> El {
     text(content)
         .font(font(t, z, t.font_md, 400.0))
         .color(t.text)
 }
 
 /// Secondary text: `font_size.sm`, `text_muted`.
-pub(crate) fn muted(t: &Tokens, z: f32, content: impl Into<String>) -> El {
+pub(crate) fn muted(t: &Tokens, z: f32, content: impl IntoTextStr) -> El {
     text(content)
         .font(font(t, z, t.font_sm, 400.0))
         .color(t.text_muted)
 }
 
 /// Titles: Allo SemiBold, `font_size.lg`.
-pub(crate) fn title(t: &Tokens, z: f32, content: impl Into<String>) -> El {
+pub(crate) fn title(t: &Tokens, z: f32, content: impl IntoTextStr) -> El {
     text(content)
         .font(font(t, z, t.font_lg, 600.0))
         .color(t.text)
@@ -164,7 +164,7 @@ pub(crate) fn action(
     on_press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let b = button(t, accent, z, key, caption, enabled);
-    if enabled { b.on_press_tx(on_press) } else { b }
+    if enabled { b.on_press(on_press) } else { b }
 }
 
 /// A long-running button with its press handler (only when idle).
@@ -180,7 +180,7 @@ fn long_action(
     on_press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let b = busy_button(t, accent, z, key, caption, loading, busy);
-    if busy { b } else { b.on_press_tx(on_press) }
+    if busy { b } else { b.on_press(on_press) }
 }
 
 // ---- data grid ----------------------------------------------------------------------------
@@ -289,7 +289,7 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     .row(|s: &State, i, row| {
         let id = s.row(i).id;
         // Double click opens the item page (Return still opens the child window).
-        row.on_double_press_tx(move |s: &mut State, tx| s.navigate(Route::Item(id), tx))
+        row.on_double_press(move |s: &mut State, tx: &mut Tx| s.navigate(Route::Item(id), tx))
             // Dragging the row out of the window carries it as a `.json` file.
             .drag_out(move |s: &State| s.row_drag_item(id))
             .on_secondary_press(move |s: &mut State, press, tx| {
@@ -1197,11 +1197,11 @@ pub fn child_view(s: &State, cx: &mut Cx<State>) -> El {
         .child(el().grow(1.0))
         .child(
             caption_button(t, accent, "child-minimize", "–", "Minimize")
-                .on_press_tx(|_: &mut State, tx| tx.minimize()),
+                .on_press(|_: &mut State, tx: &mut Tx| tx.minimize()),
         )
         .child(
             caption_button(t, accent, "child-close", "×", "Close")
-                .on_press_tx(|_: &mut State, tx| tx.close_window()),
+                .on_press(|_: &mut State, tx: &mut Tx| tx.close_window()),
         );
     let mut body = col()
         .grow(1.0)

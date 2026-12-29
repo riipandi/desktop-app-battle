@@ -81,12 +81,12 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     s.about_copied = false;
     load_icon(s);
     let spec = SharedWindowSpec::new("about", TITLE, SIZE, view)
-        .options(WindowOptions {
-            resizable: false,
-            min_size: Some(SIZE),
-            max_size: Some(SIZE),
-            ..WindowOptions::default()
-        })
+        .options(
+            WindowOptions::default()
+                .resizable(false)
+                .min_size(SIZE)
+                .max_size(SIZE),
+        )
         .chrome(Chrome {
             full_size_content: false,
             ..Chrome::DEFAULT
@@ -108,7 +108,7 @@ fn link(
     caption: &str,
     url: &'static str,
 ) -> El {
-    button(t, accent, z, key, caption, true).on_press_tx(move |_: &mut State, tx| {
+    button(t, accent, z, key, caption, true).on_press(move |_: &mut State, tx: &mut Tx| {
         let _ = tx.open_url(url);
     })
 }
@@ -202,8 +202,8 @@ fn body(s: &State, t: &Tokens, accent: rune::Color, z: f32) -> El {
         )
         .child(credits)
         .child(
-            button(t, accent, z, "about-copy", copy_caption, true).on_press_tx(
-                |s: &mut State, tx| {
+            button(t, accent, z, "about-copy", copy_caption, true).on_press(
+                |s: &mut State, tx: &mut Tx| {
                     tx.copy(version_info());
                     s.about_copied = true;
                 },

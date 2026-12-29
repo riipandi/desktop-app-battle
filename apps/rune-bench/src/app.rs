@@ -970,11 +970,11 @@ impl State {
             child_view,
         )
         // Rune's default floor is 420x400, which would clamp a 400x300 window.
-        .options(WindowOptions {
-            transparent: true,
-            min_size: Some((200.0, 150.0)),
-            ..WindowOptions::default()
-        })
+        .options(
+            WindowOptions::default()
+                .transparent(true)
+                .min_size((200.0, 150.0)),
+        )
         // No native title bar and no native buttons: the view draws its own.
         .titlebar(Titlebar::new(CHILD_BAR_H).controls(false))
         .on_key(window_on_key)

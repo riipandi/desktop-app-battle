@@ -160,7 +160,7 @@ impl State {
             Ok((plain, code)) => {
                 self.editor.lines = code.lines().count();
                 // The lexers colour the first 128 KiB; run them now so the first frame does not.
-                let _ = rune_kit::syntax::highlight(Some(LANGUAGE), &code);
+                let _ = rune_kit::syntax::Highlighter::builtin().highlight(Some(LANGUAGE), &code);
                 self.editor.plain = TextEdit::new(plain);
                 self.editor.code = TextEdit::new(code);
                 self.editor.plain.set_caret(0);

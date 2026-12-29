@@ -965,7 +965,9 @@ fn a11y_nodes(node: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
 
 fn a11y_of(rt: &Runtime<State>) -> Vec<serde_json::Value> {
     let mut nodes = Vec::new();
-    a11y_nodes(&rt.accessibility_json(), &mut nodes);
+    let text = rune::rune_json::to_string(&rt.accessibility_json()).expect("accessibility json");
+    let json: serde_json::Value = serde_json::from_str(&text).expect("accessibility json");
+    a11y_nodes(&json, &mut nodes);
     nodes
 }
 
@@ -1270,7 +1272,7 @@ fn export_opens_a_save_dialog_and_writes_the_rows_as_json() {
         rune::el()
             .key("go")
             .size(80.0, 30.0)
-            .on_press_tx(|s: &mut State, tx: &mut Tx| s.export_items(tx))
+            .on_press(|s: &mut State, tx: &mut Tx| s.export_items(tx))
     }
     let mut rt = Runtime::new(
         small_state("export"),
@@ -1303,7 +1305,7 @@ fn import_reads_a_json_file_from_the_open_dialog_and_from_a_drop() {
         rune::el()
             .key("go")
             .size(80.0, 30.0)
-            .on_press_tx(|s: &mut State, tx: &mut Tx| s.import_items_dialog(tx))
+            .on_press(|s: &mut State, tx: &mut Tx| s.import_items_dialog(tx))
             .on_drop_files(|s: &mut State, files, _| s.import_dropped(files))
             .accepts_extensions(&["json"])
     }

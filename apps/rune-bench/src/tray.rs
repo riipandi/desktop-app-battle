@@ -219,17 +219,21 @@ fn menu(hide_dock: bool, keep_running: bool, shown: bool) -> Vec<TrayItem> {
         TrayItem::action("child", "Open Window"),
         TrayItem::action("update", "Check for Updates…"),
     ];
-    // design.md puts these two in an "Options" submenu; Rune's `TrayItem` has no submenu kind, so
-    // they sit in the main menu in the same place, between separators (KI below).
     items.push(TrayItem::Separator);
+    let mut options = Vec::new();
     if cfg!(target_os = "macos") {
-        items.push(TrayItem::check("hide_dock", "Hide from Dock", hide_dock));
+        options.push(TrayItem::check("hide_dock", "Hide from Dock", hide_dock));
     }
-    items.push(TrayItem::check(
+    options.push(TrayItem::check(
         "keep_running",
         "Keep Running When Closed",
         keep_running,
     ));
+    items.push(TrayItem::Submenu {
+        label: "Options".into(),
+        enabled: true,
+        items: options,
+    });
     items.push(TrayItem::Separator);
     items.push(TrayItem::action("quit", "Quit Battle Rune"));
     items
@@ -331,25 +335,37 @@ mod tests {
     }
 
     #[test]
-    fn the_two_options_sit_between_separators_before_quit() {
+    fn the_two_options_sit_in_an_options_submenu_before_quit() {
         let items = menu(false, false, true);
         let ids: Vec<&str> = items
             .iter()
             .map(|i| match i {
                 TrayItem::Action { id, .. } | TrayItem::Check { id, .. } => id.as_str(),
+                TrayItem::Submenu { label, .. } => label.as_str(),
                 TrayItem::Separator => "-",
                 _ => "?",
             })
             .collect();
-        let options: &[&str] = if cfg!(target_os = "macos") {
+        assert_eq!(
+            ids,
+            ["toggle", "child", "update", "-", "Options", "-", "quit"]
+        );
+        let TrayItem::Submenu { items: options, .. } = &items[4] else {
+            panic!("Options submenu");
+        };
+        let option_ids: Vec<&str> = options
+            .iter()
+            .map(|i| match i {
+                TrayItem::Check { id, .. } => id.as_str(),
+                _ => "?",
+            })
+            .collect();
+        let want: &[&str] = if cfg!(target_os = "macos") {
             &["hide_dock", "keep_running"]
         } else {
             &["keep_running"]
         };
-        let mut want = vec!["toggle", "child", "update", "-"];
-        want.extend(options);
-        want.extend(["-", "quit"]);
-        assert_eq!(ids, want);
+        assert_eq!(option_ids, want);
     }
 
     #[test]
