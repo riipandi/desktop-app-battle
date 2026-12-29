@@ -113,6 +113,7 @@ word for word.
 - **Files page.** Header: `Open File…`, the file name, then on the right `Cancel` (only while
   loading) and the switch `Watch`. Then the table or document. Status bar at the bottom:
   `<n> rows · <n> columns · Opened in <time>`, then `· Sorted by <column> in <time>` once sorted.
+  A Markdown file shows `<n> blocks · Opened in <time>`, counting top-level blocks (a list is one).
   Sorting shows the first row of the new order at the top.
 - **Layout Demo.** Title `Layout Demo` with the button `Right to Left` / `Left to Right` at the end
   of the row. Three equal columns (`Sidebar`, `Content`, `Inspector`), each a box above a row of

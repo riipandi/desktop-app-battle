@@ -2028,7 +2028,10 @@ history; the other agents were compiling at the same time on this machine.
 - **Scrollbars (item 1d).**
   - Checking rune-kit first (about 10 min): `ScrollBar` does the whole spec, per its module docs.
     Two things resisted: `Sidebar::build` has no bar option (rebuilt the list, KI-103) and
-    `Table::scroll_wide` changes how columns fill (a screenshot showed it; now conditional).
+    `Table::scroll_wide` changes how columns fill (a screenshot showed it; now conditional). It also
+    moves the vertical viewport inside the table: `Tx::scroll_to_y` with the table's own key then
+    scrolls nothing and reports nothing; the key path `<key>/viewport-scroll-area/viewport` works.
+    Without a scroll, a sort keeps the row that was on top in view instead of the first row.
   - Build (about 1 h): five one-line additions and the sidebar and layout wrappers. The bar's thumb
     is not in the accessibility tree, so the tests check the `-scroll-area` wrappers instead.
   - AI-assistant fit: 0 invented APIs; 1 visual regression found only by a screenshot.

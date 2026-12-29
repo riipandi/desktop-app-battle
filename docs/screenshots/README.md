@@ -16,7 +16,7 @@ How they were taken:
 - All shots are from 2026-12-30, on the current pins, with the system appearance matching the theme
   and every window at its size from [`design.md`](../design.md). The menu bar shows the wallpaper.
 - Rune `tray` and every `tray-only` shot are not taken. Differences in content that the shots show
-  are listed in [KI-159](../../KNOWN_ISSUES.md).
+  are listed in [KI-160](../../KNOWN_ISSUES.md).
 - `context` (CPUI): a window capture; `--state=context` sends the right click to row 3 itself.
 
 ## main
@@ -131,10 +131,10 @@ Layout demo, left to right.
 
 Layout demo with the right-to-left toggle on.
 
-| Rune                                                | CPUI                                                | GPUI                                                                                | GPUI Fast |
-| --------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------- | --------- |
-| ![rune layout-rtl light](rune/light/layout-rtl.png) | ![cpui layout-rtl light](cpui/light/layout-rtl.png) | not available: The app has no `layout-rtl` state; the toggle is only in the window. | same gap  |
-| ![rune layout-rtl dark](rune/dark/layout-rtl.png)   | ![cpui layout-rtl dark](cpui/dark/layout-rtl.png)   | not available: The app has no `layout-rtl` state; the toggle is only in the window. | same gap  |
+| Rune                                                | CPUI                                                | GPUI                                                | GPUI Fast                                                     |
+| --------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------- |
+| ![rune layout-rtl light](rune/light/layout-rtl.png) | ![cpui layout-rtl light](cpui/light/layout-rtl.png) | ![gpui layout-rtl light](gpui/light/layout-rtl.png) | ![gpui-fast layout-rtl light](gpui-fast/light/layout-rtl.png) |
+| ![rune layout-rtl dark](rune/dark/layout-rtl.png)   | ![cpui layout-rtl dark](cpui/dark/layout-rtl.png)   | ![gpui layout-rtl dark](gpui/dark/layout-rtl.png)   | ![gpui-fast layout-rtl dark](gpui-fast/dark/layout-rtl.png)   |
 
 ## files-csv
 

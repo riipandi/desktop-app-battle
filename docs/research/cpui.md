@@ -1574,7 +1574,7 @@ from touching the UI thread.
 Verdict: **CSV table: built from `Table` plus a worker thread; Markdown: hand-built, cpui has no
 Markdown widget.** The view (`files_ui.rs`) is the Files route and the Files window that
 File > Open File… (Opt+Cmd+O) opens; both show one `FilesState` (`files.rs`). Flags: `--files-dir`,
-`--open=<path>`; states `files-csv` (sorted by score) and `files-md`.
+`--open=<path>`; states `files-csv` (sorted by name) and `files-md`.
 
 - **CSV**: the `csv` crate (`"1"`) on a worker thread reads the file in a `BufReader`, skips a UTF-8
   BOM after peeking three bytes, turns each field into text with `from_utf8_lossy` (invalid bytes
@@ -1619,7 +1619,8 @@ seed database: `metrics`, `items`, `points`.
 
 - **Drawing**: each chart is a `ui.custom_area(tag, w, h)` painted by `App::paint` with `Frame`:
   `stroke(&[Stroke::Line..], width, color, clip)` for lines, grid and scatter dots (a dot is a
-  0.01 px line with a 2.5 px pen and round ends), `rect` and `rounded` for the bars and the plot
+  0.01 px line with a 2 px pen and round ends; one `stroke` call per color, so where dots overlap
+  the last color covers the others, KI-160), `rect` and `rounded` for the bars and the plot
   background, `text` for labels. Sparklines use `ui.canvas(w, h).paint(|p| p.line(..))` inside
   `cells.cell(..)` of the table. There is no gradient, no concave polygon and no pinch event
   (KI-102).
@@ -1683,7 +1684,7 @@ encoder every app uses.
   IME-committed text goes through `encode_text`, named keys (arrows, Home, End, Page keys,
   Delete, Enter, Tab, Escape, F1 to F12, Alt+arrows as word moves) through `encode_key`, Ctrl and
   Alt shortcuts arrive in `Input::shortcuts` and are encoded as keys, Cmd+V pastes through
-  `encode_paste` (bracketed when the program asked), Cmd+C and the Copy button copy the selection.
+  `encode_paste` (bracketed when the program asked), Cmd+C copies the selection.
   Mouse reports (click, drag, motion, wheel; SGR and X10) go to the program when it asked for
   them; otherwise a drag selects (double click selects a word through `SelectionType::Semantic`)
   and the wheel scrolls the scrollback (arrows on the alternate screen, reports with mouse mode).
