@@ -24,6 +24,7 @@ mod images;
 mod import;
 mod instance;
 mod keychain;
+mod launch_events;
 mod layout_ui;
 mod links;
 mod login;
@@ -134,6 +135,19 @@ fn claim_instance(config: &cli::Config) -> bool {
     };
     match instance::claim(&instance::socket_path(), std::slice::from_ref(&line)) {
         Ok(instance::Claim::Second) => {
+            // The system may have started this copy for a link or a file: pass it on.
+            let opened: Vec<String> = launch_events::take()
+                .into_iter()
+                .map(|item| match item.path {
+                    Some(path) => format!("file {path}"),
+                    None => format!("open {}", item.url),
+                })
+                .collect();
+            if !opened.is_empty()
+                && let Err(error) = instance::claim(&instance::socket_path(), &opened)
+            {
+                log::warn!("cannot pass on {opened:?}: {error}");
+            }
             println!("INSTANCE=running: asked it to come forward");
             flush_stdout();
             false

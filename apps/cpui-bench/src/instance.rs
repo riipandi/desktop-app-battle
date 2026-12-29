@@ -106,12 +106,18 @@ pub fn claim(path: &Path, lines: &[String]) -> std::io::Result<Claim> {
     Ok(Claim::First(listener))
 }
 
-/// What a line from the socket asks for: `focus` and `open <link>` (only a link `parse_link`
-/// accepts is queued).
+/// What a line from the socket asks for: `focus`, `open <link>` (only a link `parse_link` accepts
+/// is queued) and `file <absolute path>`.
 pub fn handle_line(line: &str) -> Option<String> {
     let line = line.trim();
     if line == "focus" {
         return Some("focus".into());
+    }
+    if line
+        .strip_prefix("file ")
+        .is_some_and(|path| path.starts_with('/'))
+    {
+        return Some(line.into());
     }
     let url = line.strip_prefix("open ")?;
     parse_link(url).map(|_| format!("open {url}"))
@@ -178,6 +184,11 @@ mod tests {
 
     #[test]
     fn socket_lines_are_filtered() {
+        assert_eq!(
+            handle_line("file /tmp/a b.csv\n").as_deref(),
+            Some("file /tmp/a b.csv")
+        );
+        assert_eq!(handle_line("file a.csv"), None);
         assert_eq!(handle_line("focus\n"), Some("focus".into()));
         assert_eq!(
             handle_line("open battle-cpui://row/9\n"),
