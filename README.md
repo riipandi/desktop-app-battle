@@ -14,8 +14,8 @@ same way, to decide which framework to build a real app with.
 
 Choosing a desktop UI framework for a real product is a bet that is hard to undo, and the Rust
 options are young: Rune is pre-release and git-only, CPUI's repository was created in late
-November 2026, and GPUI's crates.io line moved from 0.2.2 to 0.3.0. A README or an example cannot
-show how a framework holds up once an app
+November 2026, and GPUI went more than a year between crates.io releases (0.2.2 to 0.3.0). A
+README or an example cannot show how a framework holds up once an app
 needs a tray, native menus, packaging, or 100,000 rows. So this project does the work instead:
 the same app, built to the same spec in each framework, measured with the same scripts, with
 every gap written down with evidence. The result supports one decision: which framework to build
@@ -30,7 +30,7 @@ without a Dock icon, the native menu bar, global shortcuts, a 100,000-row data g
 editor, IME input, a web view, an embedded terminal, charts, packaging into a `.dmg`, a signed
 auto-update, app data and logs, and accessibility. Each item ends up as done, partial (works with
 a recorded gap), or impossible at the pinned version, and the partial and impossible ones are the
-findings that matter: so far [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) records 135 of them, most of
+findings that matter: so far [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) records 142 of them, most of
 which a simple app would never have hit.
 
 ## Where it stands
@@ -55,7 +55,9 @@ Fast's packaging and screenshots, the full benchmark, and the final report.
 Preliminary. The full benchmark (20 runs per scenario, GPU and energy, cold start) has not run;
 these numbers come from a 3-run [quick benchmark](docs/reports/2026-12-05-quick-bench.md) on an
 Apple M2 Pro, with the corrections that report lists applied, and from the
-[phase 3 report](docs/reports/2026-12-05-phase3.md). Use them to see the shape of the
+[phase 3 report](docs/reports/2026-12-05-phase3.md). They were measured on the pins of that date
+(Rune `7b09698`, CPUI `f4a1586`, GPUI 0.2.2), not on the ones in the table at the top; the apps
+moved to those on 2026-12-30 and have not been measured since. Use them to see the shape of the
 differences, not to rank.
 
 ```mermaid
@@ -90,8 +92,8 @@ report when a frame reaches the screen. ³ Rune opens child windows one after an
 - **CPUI** is the fastest to start and on most data paths, and ships the smallest app. Its CPU
   renderer is the cost: the live chart runs at about 18 frames per second on a full core (KI-102).
 - **GPUI** has the tightest frame times while scrolling (p99 18.7 ms) and the most stable API and
-  async model, but 0.2.2 has no accessibility tree, no tray, and no bundler, and pulls the most
-  crates (626).
+  async model, but it has no tray and no bundler, and pulled the most crates (626 at 0.2.2). 0.3.0
+  added an accessibility tree; the app labels its main window only (KI-053).
 - **Rune** has the most built in (tray, menus, app folders, panels) and ties CPUI on developer
   experience, but it is pre-release, has the largest app (37.5 MB), and is the slowest
   from data to visible rows.
@@ -102,7 +104,7 @@ report when a frame reaches the screen. ³ Rune opens child windows one after an
 | --------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Rune      | An app that wants tray, menus, panels, and app folders without platform code, from a team that can follow a moving git dependency | You need a stable release, small downloads, or heavy documents and plots (Markdown on the UI thread, KI-111; 400 MB scatter, KI-121) |
 | CPUI      | Data, forms, and tools: fast start, small bundle, working hot reload, good docs                                                   | The UI is graphics-heavy or animated (CPU rasterizing, KI-102), or you need presentation timing; the project is weeks old            |
-| GPUI      | GPU-heavy UIs and teams that value a production-proven core (Zed) and strong async                                                | You need accessibility (no tree in 0.2.2), a tray or packaging out of the box, or current crates.io releases (last in October 2025)  |
+| GPUI      | GPU-heavy UIs and teams that value a production-proven core (Zed) and strong async                                                | You need a tray or packaging out of the box, or frequent crates.io releases (0.2.2 in October 2025, 0.3.0 in December 2026)          |
 
 GPUI Fast has no numbers here yet: it is built and smoke-tested, not measured.
 

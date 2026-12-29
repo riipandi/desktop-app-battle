@@ -20,15 +20,15 @@ comes from the tables below, word for word.
 
 ## App identity
 
-| Item                 | Value                                                  |
-| -------------------- | ------------------------------------------------------ |
-| Product name         | `Battle Rune`, `Battle CPUI`, `Battle GPUI`            |
-| Main window title    | The product name                                       |
-| Bundle id            | `dev.battle.<key>`                                     |
-| Version shown in UI  | `0.1.0 (<git short hash>)`                             |
-| Framework label      | `Rune <short rev>`, `CPUI <short rev>`, `GPUI 0.2.2`   |
-| App icon             | `assets/icon/`                                         |
-| Tray icon            | `assets/tray/` (see its README)                        |
+| Item                | Value                                              |
+| ------------------- | -------------------------------------------------- |
+| Product name        | `Battle Rune`, `Battle CPUI`, `Battle GPUI`        |
+| Main window title   | The product name                                   |
+| Bundle id           | `dev.battle.<key>`                                 |
+| Version shown in UI | `0.1.0 (<git short hash>)`                         |
+| Framework label     | Name and pin: `Rune <short rev>`, `GPUI <version>` |
+| App icon            | `assets/icon/`                                     |
+| Tray icon           | `assets/tray/` (see its README)                    |
 
 ## Layout
 
@@ -36,7 +36,7 @@ Main window, 1024×768, minimum 800×560:
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ ● ● ●  Battle GPUI            [ Search items                ]      GPUI 0.2.2 │  titlebar 40 px
+│ ● ● ●  Battle GPUI            [ Search items                ]      GPUI 0.3.0 │  titlebar 40 px
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ [Load from Database] [Insert 10,000 Rows]  [Fetch from Server] [Fetch 100…]   │  toolbar 44 px
 │                                              [Open Window] [Check for Updates…]│

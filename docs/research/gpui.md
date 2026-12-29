@@ -17,6 +17,27 @@ GPUI Fast), `ScrollEvent` / `on_scroll`. Still missing: a context-menu widget (K
 0.3.0 also has pinch, tooltip, system notifications and `start_external_drag`; those are
 not adopted in this bump.
 
+Each code comment that said "GPUI 0.2.2 has no ..." was then checked against the 0.3.0 source.
+Paths are in `~/.cargo/registry/src/*/`. These claims no longer hold; apart from the test, the app
+still uses its own code:
+
+| API in 0.3.0                                                  | Evidence                                                  | The app today                                 |
+| ------------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------- |
+| Test platform answers the open panel                          | `gpui-0.3.0/src/app/test_context.rs:419`                  | adopted, the import dialog test runs (KI-082) |
+| `App::show_system_notification` (needs an app bundle)         | `gpui_platform_macos-0.3.0/src/system_notifications.rs:1` | `notify-rust` (KI-088)                        |
+| `Window::set_native_titlebar_visibility`                      | `gpui-0.3.0/src/window.rs:3750`                           | `objc2` hides the traffic lights              |
+| `Window::start_window_move` works on macOS                    | `gpui_platform_macos-0.3.0/src/window.rs:2460`            | `objc2` starts the drag                       |
+| `Window::refresh_interval`                                    | `gpui-0.3.0/src/window.rs:3522`                           | measured from frame callbacks (KI-028)        |
+| `Window::dispatch_event`, `dispatch_keystroke` are public     | `gpui-0.3.0/src/window.rs:6605`, `:6563`                  | scenarios call the handlers (KI-108)          |
+| Strokes are kept as curves, not a `u16`-indexed mesh          | `gpui-0.3.0/src/path_builder.rs:284`                      | series still drawn in pieces of 1,500 points  |
+| `NativeView` composites an `NSView` beneath GPUI content      | `gpui-0.3.0/src/window/native_view.rs:77`                 | `wry` child view on top (KI-113)              |
+| `App::reduce_motion` (a flag; does not read the system's)     | `gpui-0.3.0/src/app.rs:1518`                              | `NSWorkspace` through `objc2` (KI-092)        |
+| `App::write_credentials` (Keychain, keyed by URL)             | `gpui-0.3.0/src/app.rs:2161`                              | `security-framework` (KI-116)                 |
+
+Not there in 0.3.0 either: context menu, table, Markdown, editor, highlighter, router, web view,
+scrollbar element, app folders, logger, crash reporter, file watching, file-type filter in the
+panels, right-to-left layout, Dock badge, single instance, login item.
+
 The sections below still describe the 0.2.2 pin unless a later section says otherwise.
 
 ## Summary

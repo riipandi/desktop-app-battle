@@ -5,6 +5,10 @@ frameworks, 2026-12-05. Frameworks: Rune (git `7b09698`), CPUI (git `f4a1586`), 
 `0.2.2`). GPUI Fast, added on 2026-12-07, is not scored yet; its friction log is in
 [`research/gpui-fast.md`](research/gpui-fast.md) under "DX notes".
 
+The scores belong to those pins. On 2026-12-30 the apps moved to Rune `7db41ec`, CPUI `0.4.3` and
+GPUI `0.3.0`, and nothing here was scored again. The aspect most affected is upgrade cost, which now
+has a real upgrade behind it: see the note in [that section](#upgrade-cost).
+
 ## Method
 
 The reviewer built nothing and ran nothing. Every score comes from the evidence already in the
@@ -15,13 +19,13 @@ repo: the "DX notes" friction logs in [`research/rune.md`](research/rune.md),
 
 Scale, the same for every framework and aspect:
 
-| Score | Meaning                                                                      |
-| ----- | ---------------------------------------------------------------------------- |
-| 5     | Nothing to work around; the evidence shows no friction                       |
-| 4     | Minor friction, fixed in minutes                                             |
-| 3     | Works, with recorded workarounds or hours lost                               |
-| 2     | Frequent workarounds, or a blocking gap in one area                          |
-| 1     | Unusable for the bench app                                                   |
+| Score | Meaning                                                |
+| ----- | ------------------------------------------------------ |
+| 5     | Nothing to work around; the evidence shows no friction |
+| 4     | Minor friction, fixed in minutes                       |
+| 3     | Works, with recorded workarounds or hours lost         |
+| 2     | Frequent workarounds, or a blocking gap in one area    |
+| 1     | Unusable for the bench app                             |
 
 Limits that apply to every score:
 
@@ -287,6 +291,11 @@ score without setting it. Test functions: Rune 152, CPUI 189, GPUI 94 (`#[test]`
 
 Proxy, lines changed in an upgrade: no upgrade was performed in this project, so there is no
 measured number. The only datapoint is GPUI's move from git `main` to `0.2.2`.
+
+Note (2026-12-30, after scoring): the apps were upgraded once. Lines changed under `src/`, tests and
+newly adopted APIs included: Rune +63 −45 (`e524170`), CPUI +78 −47 (`bbe0e9d`), GPUI 0.2.2 to 0.3.0
++595 −369 (`29b0f85`), GPUI Fast 0.1.22 to 0.1.25 +21 −17 (`d9657fa`). The scores below predate this
+and need a new review.
 
 - **Rune, 2.** No releases, no semver: "Pin a rev of `dev`". The build depends on a nine-line
   `[patch.crates-io]` block of Rune's forks. `dev` has moved on from the pin (`79d3e19`, 2026-12-04,
