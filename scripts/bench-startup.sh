@@ -8,10 +8,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 RUNS="${STARTUP_RUNS:-20}"
 WARMUP="${STARTUP_WARMUP:-3}"
+TIMEOUT="${STARTUP_TIMEOUT:-10}"
 
 usage() {
   cat <<USAGE
-Usage: $SCRIPT_NAME [--runs=N] [--warmup=N] <key>
+Usage: $SCRIPT_NAME [--runs=N] [--warmup=N] [--timeout=SECONDS] <key>
 
 Measure cold start of apps/<key>-bench/target/release/<key>-bench with
 --exit-after-first-frame.
@@ -22,9 +23,13 @@ Measure cold start of apps/<key>-bench/target/release/<key>-bench with
      FIRST_FRAME_MS=<n> line the app prints
      -> results/<date>/<key>-startup.csv (columns: key,run,first_frame_ms)
 
+One launch is tried first, and the script stops if it draws no frame within the timeout: GPUI and
+GPUI Fast draw nothing while their window is covered or the display is off (KI-154).
+
 Options:
   --runs=N     Measured runs (default: \$STARTUP_RUNS or 20)
   --warmup=N   Warm-up runs, not recorded (default: \$STARTUP_WARMUP or 3)
+  --timeout=S  Limit per launch in seconds (default: \$STARTUP_TIMEOUT or 10)
   -h, --help   Show this help
 
 Environment:
@@ -44,6 +49,7 @@ for arg in "$@"; do
       ;;
     --runs=*) RUNS="${arg#*=}" ;;
     --warmup=*) WARMUP="${arg#*=}" ;;
+    --timeout=*) TIMEOUT="${arg#*=}" ;;
     -*) die "unknown option: $arg (see --help)" ;;
     *) POS+=("$arg") ;;
   esac
@@ -58,6 +64,7 @@ require_hyperfine
 require_jq
 require_pos_int "--runs" "$RUNS"
 require_uint "--warmup" "$WARMUP"
+require_pos_int "--timeout" "$TIMEOUT"
 require_app_bin "$KEY"
 
 BIN="$(app_bin "$KEY")"
@@ -65,20 +72,30 @@ ensure_results_dir
 JSON="$RESULTS_DIR/$KEY-startup.json"
 CSV="$RESULTS_DIR/$KEY-startup.csv"
 
+NO_FRAME="no first frame within ${TIMEOUT} s: is the app window covered, or the display off or locked? (KI-154)"
+keep_display_awake
+rc=0
+with_timeout "$TIMEOUT" "$BIN" --exit-after-first-frame >/dev/null 2>&1 || rc=$?
+[[ $rc -ne 124 ]] || die "$NO_FRAME"
+[[ $rc -eq 0 ]] || die "$KEY-bench --exit-after-first-frame exited with status $rc"
+
 info "hyperfine: $KEY, warmup=$WARMUP runs=$RUNS"
-hyperfine \
+# hyperfine has no time limit of its own, so the limit covers the whole series.
+with_timeout $((TIMEOUT * (WARMUP + RUNS))) hyperfine \
   --warmup "$WARMUP" \
   --runs "$RUNS" \
   --shell=none \
   --command-name "$KEY" \
   --export-json "$JSON" \
-  "'$BIN' --exit-after-first-frame"
+  "'$BIN' --exit-after-first-frame" || rc=$?
+[[ $rc -ne 124 ]] || die "$NO_FRAME"
+[[ $rc -eq 0 ]] || die "hyperfine failed with status $rc"
 info "wrote $JSON"
 
 # first_frame_once: run the app once, print the FIRST_FRAME_MS value (or nothing).
 first_frame_once() {
   local out
-  out="$("$BIN" --exit-after-first-frame 2>/dev/null)" || return 1
+  out="$(with_timeout "$TIMEOUT" "$BIN" --exit-after-first-frame 2>/dev/null)" || return 1
   printf '%s\n' "$out" | grep -E '^FIRST_FRAME_MS=' | tail -n1 | cut -d= -f2 | tr -d '[:space:]'
 }
 

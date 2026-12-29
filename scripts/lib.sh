@@ -104,6 +104,39 @@ file_size() {
   fi
 }
 
+# Keep the display on until this script exits: macOS marks every window as not visible while the
+# display sleeps, and GPUI and Rune then draw no frames (KI-074, KI-154).
+keep_display_awake() {
+  if is_darwin; then
+    caffeinate -d -w $$ >/dev/null 2>&1 &
+  fi
+}
+
+# with_timeout <seconds> <command...>: run the command, and stop it and its children after the
+# limit. Returns the command's status, or 124 on a timeout.
+with_timeout() {
+  local limit="$1" flag rc=0
+  shift
+  flag="$(mktemp "${TMPDIR:-/tmp}/with-timeout.XXXXXX")"
+  "$@" &
+  local pid=$!
+  (
+    sleep "$limit"
+    kill -0 "$pid" 2>/dev/null || exit 0
+    echo timeout >"$flag"
+    pkill -TERM -P "$pid" || true
+    kill -TERM "$pid" || true
+  ) >/dev/null 2>&1 &
+  local watchdog=$!
+  { wait "$pid"; } 2>/dev/null || rc=$?
+  pkill -P "$watchdog" 2>/dev/null || true
+  kill "$watchdog" 2>/dev/null || true
+  { wait "$watchdog"; } 2>/dev/null || true
+  [[ -s "$flag" ]] && rc=124
+  rm -f "$flag"
+  return "$rc"
+}
+
 # Generate the shared seed database on first use.
 ensure_seed_db() {
   if [[ ! -f "$SEED_DB" ]]; then

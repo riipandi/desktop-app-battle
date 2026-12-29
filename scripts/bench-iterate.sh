@@ -71,7 +71,8 @@ while [[ $i -le $RUNS ]]; do
   start="$(now_ms)"
   (cd "$DIR" && cargo build) >>"$LOG" 2>&1 || die "debug build failed (see $LOG)"
   mid="$(now_ms)"
-  out="$("$BIN" --exit-after-first-frame 2>>"$LOG")" || die "app failed to launch (see $LOG)"
+  out="$(with_timeout 60 "$BIN" --exit-after-first-frame 2>>"$LOG")" ||
+    die "app failed to launch or drew no frame within 60 s (KI-154; see $LOG)"
   end="$(now_ms)"
   ff="$(printf '%s\n' "$out" | sed -n 's/^FIRST_FRAME_MS=\([0-9.]*\).*/\1/p' | head -n1)"
   [[ -n "$ff" ]] || ff="null"

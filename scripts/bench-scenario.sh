@@ -249,6 +249,7 @@ run_once() {
   return 0
 }
 
+keep_display_awake
 info "$KEY / $SCENARIO: warmup=$WARMUP runs=$RUNS timeout=${TIMEOUT}s -> $OUT"
 
 i=1
