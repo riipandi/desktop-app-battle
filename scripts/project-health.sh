@@ -10,7 +10,7 @@ MAX_RELEASE_PAGES="${HEALTH_MAX_RELEASE_PAGES:-5}"
 MAX_TAG_PAGES="${HEALTH_MAX_TAG_PAGES:-5}"
 ISSUE_SAMPLE="${HEALTH_ISSUE_SAMPLE:-50}"
 ISSUE_MIN_AGE_DAYS="${HEALTH_ISSUE_MIN_AGE_DAYS:-3}"
-UA="desktop-app-battle-research"
+UA="project-health-script" # generic on purpose: no project or personal details
 
 usage() {
   cat <<USAGE
@@ -97,7 +97,7 @@ NAME="${REPO##*/}"
 require_jq
 require_tool gh "Install it with: brew install gh, then: gh auth login"
 require_tool curl
-gh auth status >/dev/null 2>&1 || die "gh is not logged in. Run: gh auth login"
+gh api rate_limit >/dev/null 2>&1 || die "gh cannot reach the GitHub API. Is it logged in? Run: gh auth login"
 require_pos_int "HEALTH_MAX_COMMIT_PAGES" "$MAX_COMMIT_PAGES"
 require_pos_int "HEALTH_MAX_RELEASE_PAGES" "$MAX_RELEASE_PAGES"
 require_pos_int "HEALTH_MAX_TAG_PAGES" "$MAX_TAG_PAGES"
