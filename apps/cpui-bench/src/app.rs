@@ -2446,8 +2446,7 @@ impl Bench {
                             .bg(theme.surface)
                             .children(|ui| {
                                 for route in SIDEBAR {
-                                    ui.sidebar_item(&mut shown, route, route.title())
-                                        .icon(route.icon());
+                                    ui.sidebar_item(&mut shown, route, route.title());
                                 }
                             });
                     })

@@ -2,8 +2,6 @@
 //! back/forward history. cpui ships no router, only `sidebar_item` for the sidebar rows, so this
 //! is hand-built: a list of visited routes and a position in it.
 
-use cpui::IconName;
-
 /// A screen of the main window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -65,17 +63,6 @@ impl Route {
             Route::Settings => "Settings",
             Route::About => "About",
             Route::Item(_) => "Item",
-        }
-    }
-
-    pub fn icon(self) -> IconName {
-        match self {
-            Route::Home | Route::Item(_) => IconName::Home,
-            Route::Data => IconName::Database,
-            Route::Files => IconName::Folder,
-            Route::Editor => IconName::Code,
-            Route::Settings => IconName::Settings,
-            Route::About => IconName::Info,
         }
     }
 

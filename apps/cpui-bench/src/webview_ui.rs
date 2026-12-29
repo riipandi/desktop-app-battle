@@ -14,14 +14,10 @@ pub fn show(ui: &mut Ui<'_>, web: &mut WebState) {
     web.ensure_view();
     web.poll();
     let theme = ui.theme();
-    let can_back = web.pages > 1;
+    let has_history = web.pages > 1;
     let (mut back, mut forward, mut reload) = (false, false, false);
     let summary = match (&web.webgl, web.loading) {
-        (Some(webgl), _) => format!(
-            "WebGL: {webgl} \u{b7} JS to Rust {} \u{b7} Rust to JS {}",
-            tick(web.js_to_rust_ok),
-            tick(web.rust_to_js_ok)
-        ),
+        (Some(webgl), _) => format!("WebGL: {webgl}"),
         (None, true) => "Loading\u{2026}".to_string(),
         (None, false) => String::new(),
     };
@@ -40,28 +36,13 @@ pub fn show(ui: &mut Ui<'_>, web: &mut WebState) {
             .items_center()
             .bg(theme.surface)
             .children(|ui| {
-                back |= ui
-                    .button("Back")
-                    .icon(IconName::ArrowLeft)
-                    .icon_only()
-                    .small()
-                    .disabled(!can_back)
-                    .tooltip("Back")
-                    .clicked();
+                back |= ui.button("Back").small().disabled(!has_history).clicked();
                 forward |= ui
                     .button("Forward")
-                    .icon(IconName::ArrowRight)
-                    .icon_only()
                     .small()
-                    .tooltip("Forward")
+                    .disabled(!has_history)
                     .clicked();
-                reload |= ui
-                    .button("Reload")
-                    .icon(IconName::Refresh)
-                    .icon_only()
-                    .small()
-                    .tooltip("Reload")
-                    .clicked();
+                reload |= ui.button("Reload").small().clicked();
                 ui.text(url.as_str()).muted().text_sm().truncate();
                 ui.spacer();
                 let label = ui.text(summary.as_str()).muted().text_sm();
@@ -88,10 +69,6 @@ pub fn show(ui: &mut Ui<'_>, web: &mut WebState) {
     if reload {
         web.reload();
     }
-}
-
-fn tick(ok: bool) -> &'static str {
-    if ok { "\u{2713}" } else { "\u{2013}" }
 }
 
 /// The paint of the area: only its rectangle matters, the page is drawn by the native view.

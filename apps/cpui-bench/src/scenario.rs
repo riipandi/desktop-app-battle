@@ -336,11 +336,11 @@ impl Bench {
                     }
                 }
                 Some(State::Context) => {
-                    // A right click on row 3 (index 2), as a person would open the menu.
+                    // A right click on row 4 (index 3), as a person would open the menu.
                     if let Some(rect) = self.table_rect {
-                        self.selected = Some(2);
-                        let y = f64::from(rect.y) + 28.0 + 14.0 + 2.0 * f64::from(ROW_HEIGHT);
-                        crate::platform::send_right_click(MAIN_TITLE, f64::from(rect.x) + 300.0, y);
+                        self.selected = Some(3);
+                        let y = f64::from(rect.y) + 28.0 + 14.0 + 3.0 * f64::from(ROW_HEIGHT);
+                        crate::platform::send_right_click(MAIN_TITLE, f64::from(rect.x) + 60.0, y);
                         goto(self, 3);
                     }
                 }
