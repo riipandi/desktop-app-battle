@@ -1405,7 +1405,6 @@ pub async fn run(
                 }
                 sleep(cx, 0.1).await;
             }
-            charts.update(cx, |charts, cx| charts.zoom_at(1.0, (0.0, 0.0), cx));
             let probe = Probe::begin(&this, cx, &refresh, RecordMode::ChartInteract)?;
             sleep(cx, 2.0).await;
             extra.insert("points".into(), json!(points));

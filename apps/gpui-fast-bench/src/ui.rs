@@ -1112,15 +1112,9 @@ impl MainView {
             charts.update(cx, |charts, cx| match mode {
                 RecordMode::ChartStream => charts.tick(now, cx),
                 _ => {
-                    // One step per frame: pan for the first second, then zoom in for half a
-                    // second and out for half a second around the middle of the plot.
-                    let elapsed = now.duration_since(started).as_secs_f64();
-                    if elapsed < 1.0 {
-                        charts.pan_by(6.0, 2.0, cx);
-                    } else {
-                        let factor = if elapsed < 1.5 { 1.03 } else { 1.0 / 1.03 };
-                        charts.zoom_at(factor, (300.0, 150.0), cx);
-                    }
+                    let elapsed = now.duration_since(started).as_secs_f32();
+                    let [x0, y0, size] = crate::scatter_view::at(elapsed);
+                    charts.set_view(x0, y0, size, cx);
                 }
             });
         }
