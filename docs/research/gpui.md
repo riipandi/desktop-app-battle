@@ -692,7 +692,7 @@ Verdict: system fonts by family name work; embedded fonts work, including Allo's
 - Install and relaunch (phase 3): `net::install_update` runs `Update::download` (verify) then
   `Update::install` (on macOS it unpacks the `.app.tar.gz`, moves the running bundle to a temp
   folder, renames the new one into place). After an install the app spawns its own executable and
-  quits; the UI action is "Install and Relaunch" in the status bar, shown after
+  quits; the UI action is "Install and Relaunch" in the toolbar, shown after
   "Version <v> is available." (`ops::start_install`). `--scenario=update-install` runs the same
   code with no window, from `main()` (`net::run_update_install`).
 - `make update-e2e APP=gpui` (0.1.0 installed into a temp folder, signed 0.2.0 payload, local

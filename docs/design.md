@@ -55,7 +55,7 @@ Main window, 1024×768, minimum 800×560:
 - Toolbar: buttons grouped by task (database, network, windows), 8 px between buttons in a
   group, 16 px between groups. Destructive or long-running buttons show a disabled state while
   their work runs.
-- Data grid: column widths 80 / 240 / 140 / 110 / flexible (then Trend, 120 px); numbers
+- Data grid: column widths 80 / 220 / 140 / 110 / flexible (then Trend, 120 px); numbers
   right-aligned with tabular figures; header row in the secondary text color with a sort arrow on
   the sorted column; alternating row background (`surface` and `background`); selected row in
   `selection`.
@@ -204,18 +204,20 @@ Use the tokens in the theme files; this table is the mapping.
 
 Main window:
 
-| Element               | Text                                                                                                                                          |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Search placeholder    | `Search items`                                                                                                                                |
-| Buttons               | `Load from Database`, `Insert 10,000 Rows`, `Fetch from Server`, `Fetch 100 Requests`, `Open Window`, `Check for Updates…`                    |
-| Grid headers          | `ID`, `Name`, `Category`, `Price`, `Created`                                                                                                  |
-| Empty state           | Title `No data loaded`; text `Load items from the database or fetch them from the server.`; buttons `Load from Database`, `Fetch from Server` |
-| Loading (status bar)  | `Loading 100,000 rows…`, `Fetching items…`, `Inserting 10,000 rows…`                                                                          |
-| Loaded (status bar)   | `<n> rows · Loaded from SQLite in <time>` or `… from the server in <time>`                                                                    |
-| Search with no match  | `No items match “<query>”.`                                                                                                                   |
-| Network error banner  | `Could not reach the server.` with button `Try Again`                                                                                         |
-| Database error banner | `Could not open the database.` with button `Choose Database…`                                                                                 |
-| Update results        | `You’re up to date.` / `Version <v> is available.` / `The update signature is not valid.`                                                     |
+| Element               | Text                                                                                                                                                                                        |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Search placeholder    | `Search items`                                                                                                                                                                              |
+| Buttons               | `Load from Database`, `Insert 10,000 Rows`, `Fetch from Server`, `Fetch 100 Requests`, `Open Window`, `Check for Updates…`                                                                  |
+| Grid headers          | `ID`, `Name`, `Category`, `Price`, `Created`                                                                                                                                                |
+| Empty state           | Title `No data loaded`; text `Load items from the database or fetch them from the server.`; buttons `Load from Database`, `Fetch from Server`                                               |
+| Loading (status bar)  | `Loading 100,000 rows…`, `Fetching items…`, `Inserting 10,000 rows…`                                                                                                                        |
+| Loaded (status bar)   | `<n> rows · Loaded from SQLite in <time>` or `… from the server in <time>`                                                                                                                  |
+| Search with no match  | `No items match “<query>”.`                                                                                                                                                                 |
+| Network error banner  | `Could not reach the server.` with button `Try Again`                                                                                                                                       |
+| Database error banner | `Could not open the database.` with button `Choose Database…`                                                                                                                               |
+| Update results        | `You’re up to date.` / `Version <v> is available.` / `The update signature is not valid.`                                                                                                   |
+| Export and import     | `Exporting <n> rows…`, `<n> rows · Exported to <file> in <time>`; `Importing <file>…`, `<n> rows · Imported <m> from <file>`; `Could not write <file>.`, `Could not read rows from <file>.` |
+| Update available      | Button `Install and Relaunch` in the toolbar, after `Check for Updates…`                                                                                                                    |
 
 Child and utility windows:
 

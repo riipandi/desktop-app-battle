@@ -203,7 +203,7 @@ app, gaps recorded instead of faked.
     position and search text when returning; Settings is rebuilt each visit. The sidebar expands and
     collapses (toggle button, View menu, Ctrl+Cmd+S, drag below 120 px) as specified in
     `docs/design.md`; `--sidebar=collapsed` starts collapsed. Scenario `sidebar-toggle`.
-16. **Files window** (File → Open File…, Opt+Cmd+O; dropping a file on the window also opens it):
+16. **Files page** (File → Open File…, Opt+Cmd+O; dropping a file on the window also opens it):
     CSV opens in a sortable table (click header to sort, virtualized rows); Markdown renders as rich
     text with syntax-highlighted code blocks (`pulldown-cmark` pinned, unless the framework ships a
     Markdown widget) and local images; a "Watch" toggle reloads on external change (`notify`
