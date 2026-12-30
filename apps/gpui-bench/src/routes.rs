@@ -277,7 +277,7 @@ impl MainView {
             .flex_1()
             .min_w_0()
             .child(page)
-            .child(self.render_status_bar(theme, zoom, cx))
+            .child(self.render_status_bar(theme, zoom))
             .into_any_element()
     }
 
@@ -316,11 +316,24 @@ impl MainView {
         }
     }
 
-    /// File > Open File...: the Files page and its open panel.
+    /// File > Open File...: the open panel; the chosen file opens on the Files page.
     pub fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(files) = self.show_files(window, cx) {
-            files.update(cx, |files, cx| files.choose_file(window, cx));
+        if self.dialog_task.is_some() {
+            return;
         }
+        let chosen = cx.prompt_for_paths(crate::files::open_panel());
+        self.dialog_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let picked = chosen.await;
+            this.update_in(cx, |view, window, cx| {
+                view.dialog_task = None;
+                if let Ok(Ok(Some(paths))) = picked
+                    && let Some(path) = paths.into_iter().next()
+                {
+                    view.open_in_files(path, window, cx);
+                }
+            })
+            .ok();
+        }));
     }
 
     fn show_files(
