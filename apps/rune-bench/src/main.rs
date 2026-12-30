@@ -28,6 +28,7 @@ mod layout;
 mod motion;
 mod platform;
 mod router;
+mod scatter_view;
 mod secure;
 mod settings;
 mod sidebar;

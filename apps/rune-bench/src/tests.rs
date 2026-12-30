@@ -739,7 +739,27 @@ fn home_keeps_the_search_text_and_the_scroll_position() {
     }
     assert_eq!(rt.state.query.text, "alpha");
     assert_eq!(rt.state.applied_query, "alpha");
-    assert!(rt.state.home_restore.is_none(), "scroll restored");
+    assert!(rt.state.home_restore.is_none(), "the restore ran");
+    let offset = rt.scroll_offset_f64(crate::ui::GRID_VIEWPORT).map(|o| o.1);
+    assert_eq!(offset.map(|y| y as f32), Some(rt.state.home_scroll));
+}
+
+/// The `scroll` scenario moves the grid by this key: it must exist at the default window width
+/// and in a window so narrow that the table is wider than the page.
+#[test]
+fn the_viewport_of_the_grid_scrolls_by_its_key() {
+    for size in [(1024.0, 768.0), (700.0, 768.0)] {
+        let cfg = Config {
+            db: Some(temp_db("grid-viewport")),
+            ..Config::default()
+        };
+        let mut rt = headless_sized(cfg, size);
+        settle(&mut rt);
+        rt.update(|_, tx| tx.scroll_to_y(crate::ui::GRID_VIEWPORT, 900.0));
+        settle(&mut rt);
+        let offset = rt.scroll_offset_f64(crate::ui::GRID_VIEWPORT).map(|o| o.1);
+        assert_eq!(offset, Some(900.0), "{size:?}");
+    }
 }
 
 #[test]
@@ -1707,6 +1727,21 @@ fn the_viewport_of_a_wide_csv_table_scrolls_by_its_key() {
     rt.update(|_, tx| tx.scroll_to_y(viewport, 900.0));
     settle(&mut rt);
     assert_eq!(rt.scroll_offset_f64(viewport).map(|o| o.1), Some(900.0));
+}
+
+#[test]
+fn the_markdown_view_scrolls_by_its_key() {
+    let mut rt = headless(Some(temp_db("files-md-scroll")));
+    let path = temp_text("files-md-scroll", "m.md", &"A paragraph.\n\n".repeat(500));
+    rt.state.open_path(path, &mut Tx::default());
+    settle(&mut rt);
+    rt.update(|_, tx| tx.scroll_to_y("md-scroll", 900.0));
+    settle(&mut rt);
+    assert_eq!(
+        rt.scroll_offset_f64("md-scroll").map(|o| o.1),
+        Some(900.0),
+        "the key the md-scroll scenario scrolls"
+    );
 }
 
 #[test]

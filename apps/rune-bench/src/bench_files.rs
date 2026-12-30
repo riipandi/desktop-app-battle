@@ -146,10 +146,12 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                 bench::mark_rows_landed();
                 run.files_mut().stage = Stage::AllRows;
             }
+            tx.wake_after(POLL);
             false
         }
         (Scenario::CsvLoad, Stage::AllRows) => {
             let Some(at) = bench::take_visible() else {
+                tx.wake_after(POLL);
                 return false;
             };
             let rss_before = run.files_mut().rss_before;
@@ -191,6 +193,7 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         }
         (Scenario::CsvSort, Stage::Run) => {
             if s.files.sort_done.is_none() || run.first_visible().is_none() {
+                tx.wake_after(POLL);
                 return false;
             }
             let mut f = bench::rec_stop();
@@ -207,6 +210,9 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                 f.stage = Stage::Settle;
                 f.until = Some(Instant::now() + SETTLE);
                 tx.wake_after(SETTLE);
+            } else {
+                // The frame that shows the document wakes nothing: look again until it is out.
+                tx.wake_after(POLL);
             }
             false
         }
@@ -240,6 +246,8 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             f.scroll_start = Some(Instant::now());
             f.rss_before = bench::rss_bytes();
             bench::rec_start(true);
+            // Nothing else draws in this scenario: ask for the first scroll frame.
+            tx.wake_after(Duration::ZERO);
             false
         }
         (Scenario::MdScroll, Stage::Run) => {

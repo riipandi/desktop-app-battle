@@ -533,9 +533,7 @@ impl State {
                 s.order = Some(order);
                 s.version += 1;
                 // The viewport follows the row that was on top; show the new first row instead.
-                // The list is the viewport itself; when wider than the page, its inner one is.
-                tx.scroll_to_y("list", 0.0);
-                tx.scroll_to_y("list/viewport-scroll-area/viewport", 0.0);
+                tx.scroll_to_y(crate::ui::GRID_VIEWPORT, 0.0);
                 if let Some(b) = s.bench.as_mut() {
                     b.sort_ms = Some(done_ms);
                     b.sort_finished = Some(done_at);
@@ -1734,7 +1732,7 @@ pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
     if let Some(y) = s.home_restore.take()
         && s.route() == Route::Home
     {
-        tx.scroll_to_y("list", y);
+        tx.scroll_to_y(crate::ui::GRID_VIEWPORT, y);
     }
     let mut changed = s.take_answer();
     changed |= s.images_poll();

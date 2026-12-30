@@ -586,6 +586,7 @@ fn latency_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             }
             if let Some(at) = run.ed_mut().action_at {
                 let Some(shown) = run.take_first_visible() else {
+                    tx.wake_after(POLL);
                     return false;
                 };
                 let ed = run.ed_mut();
@@ -611,6 +612,8 @@ fn latency_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             bench::mark_rows_landed();
             s.table.select(id);
             run.set_dirty();
+            // The report of the presented frame may come without a wake.
+            tx.wake_after(POLL);
             false
         }
         Stage::FocusSearch => {

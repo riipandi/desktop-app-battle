@@ -257,7 +257,8 @@ impl Scenario {
                  State::set_theme (what the View > Theme items run) and ends at the last of the \
                  six windows (main and five children, each one's own presented timestamp of the \
                  first frame drawn after the change); the next starts after that. file_visible_ms \
-                 starts at the write to disk and includes the notify watcher's latency; the \
+                 starts at the write to disk and includes the notify watcher's latency (a window \
+                 the new accent does not touch counts when its unchanged frame is done); the \
                  children open one at a time first and are not timed"
             }
             Scenario::TextareaType | Scenario::EditorType => {
@@ -354,11 +355,10 @@ impl Scenario {
                  is read 1 s later"
             }
             Scenario::MdScroll => {
-                "per-frame heartbeat; the 1 MB document is one Rune-kit Markdown element tree in \
-                 a scroll container (nothing is virtualized), scrolled with Tx::scroll_to_y along \
-                 a triangle wave at px_per_s over the height read from the layout; the view is \
-                 rebuilt each frame by the heartbeat, which hashes the 1 MB source for Rune's \
-                 parse cache"
+                "no heartbeat, the driver asks for one frame per scroll step; the 1 MB document is \
+                 one Rune-kit Markdown element tree in a scroll container (nothing is \
+                 virtualized), scrolled with Tx::scroll_to_y along a triangle wave at px_per_s \
+                 over the height read from the layout; the view is not rebuilt"
             }
             Scenario::FileWatch => {
                 "event driven, so frame_ms_* are null; 20 atomic rewrites (side file renamed over \
@@ -1133,6 +1133,8 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             tx.wake_after(until - Instant::now());
         } else {
             start_work(s, tx, run);
+            // Event-driven work has nothing else that would run its first step.
+            tx.wake_after(Duration::ZERO);
         }
         return false;
     }
@@ -1161,7 +1163,7 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             let rows = s.visible_len().max(1) as f64;
             let at = (elapsed.as_secs_f64() * SCROLL_ROWS_PER_S) % (2.0 * rows);
             let row = if at <= rows { at } else { 2.0 * rows - at };
-            tx.scroll_to_y("list", row as f32 * ROW_H);
+            tx.scroll_to_y(crate::ui::GRID_VIEWPORT, row as f32 * ROW_H);
             false
         }
         Scenario::Multiwindow => multiwindow_step(s, tx, run),
@@ -1323,6 +1325,7 @@ const ROUTE_PASSES: usize = 100;
 fn routes_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
     if let Some(started) = run.nav_started {
         let Some(at) = run.first_visible.take() else {
+            tx.wake_after(THEME_POLL);
             return false;
         };
         let took = ms(at.saturating_duration_since(started));
@@ -1594,6 +1597,8 @@ fn search_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
 #[derive(Clone, Copy, Default)]
 struct WinMark {
     armed: bool,
+    /// A frame that drew nothing new also counts: this change may not touch the window.
+    unchanged_ok: bool,
     seq: Option<u64>,
     encoded_at: Option<Instant>,
     visible_at: Option<Instant>,
@@ -1636,11 +1641,17 @@ fn wmark_clear() {
 
 /// Called from a window's frame-encoded hook.
 pub fn wmark_encoded(key: &str, f: &FrameEncoded) {
-    if f.outcome() != FrameOutcome::Drawn {
-        return;
-    }
+    let drawn = f.outcome() == FrameOutcome::Drawn;
+    let unchanged = f.outcome() == FrameOutcome::Unchanged;
     wmarks(|m| {
         if let Some(w) = m.get_mut(key).filter(|w| w.armed) {
+            if unchanged && w.unchanged_ok {
+                w.armed = false;
+                w.visible_at = Some(f.at());
+            }
+            if !drawn {
+                return;
+            }
             w.armed = false;
             w.seq = Some(f.seq());
             w.encoded_at = Some(f.at());
@@ -1681,7 +1692,10 @@ pub fn theme_applied(tokens: &Tokens) {
         && tokens.accent == rune::color::hex(THEME_FILE_ACCENT)
     {
         THEME_FILE_WAIT.store(false, Ordering::Relaxed);
+        // The rewritten file changes the accent only, and Rune does not present a window whose
+        // pixels stay the same (a child window without focus shows no accent).
         wmark_arm(&window_keys());
+        wmarks(|m| m.values_mut().for_each(|w| w.unchanged_ok = true));
     }
 }
 
@@ -1747,6 +1761,7 @@ fn theme_switch_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         ThemeStage::Switching => {
             if let Some(started) = run.nav_started {
                 let Some(at) = wmark_done(&keys) else {
+                    tx.wake_after(THEME_POLL);
                     return false;
                 };
                 run.theme_ms.push(ms(at.saturating_duration_since(started)));
@@ -1812,6 +1827,7 @@ fn theme_file_step(s: &mut State, tx: &mut Tx, run: &mut Run, keys: &[String]) -
         return false;
     };
     let Some(at) = wmark_done(keys) else {
+        tx.wake_after(THEME_POLL);
         return false;
     };
     let _ = std::fs::remove_file(&file.path);

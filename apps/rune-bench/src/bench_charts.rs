@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::app::State;
 use crate::bench::{self, Run, Scenario, percentile, round2};
 use crate::charts::{HISTORY, POINTS_PER_S, SERIES, Scene};
+use crate::scatter_view;
 
 const PROBES: usize = 100;
 const PROBE_GAP: Duration = Duration::from_millis(100);
@@ -141,8 +142,6 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
         }
         Stage::Probe => {
             if run.charts_mut().probes >= PROBES {
-                // Zoom in first, so a pan has somewhere to go; this is not timed.
-                s.charts.zoom_about(3.0, 400.0, 150.0);
                 let c = run.charts_mut();
                 c.stage = Stage::Pan;
                 c.phase_started = Some(Instant::now());
@@ -199,28 +198,16 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             let started = run.charts_mut().phase_started.unwrap_or_else(Instant::now);
             let t = started.elapsed().as_secs_f32();
             let pan = run.charts_mut().stage == Stage::Pan;
-            if pan && t >= 1.0 {
+            if pan && t >= scatter_view::PAN_SECONDS {
                 let c = run.charts_mut();
                 c.stage = Stage::Zoom;
                 c.phase_started = Some(Instant::now());
-            } else if !pan && t >= 1.0 {
+            } else if !pan && t >= scatter_view::ZOOM_SECONDS {
                 return finish(s, tx, run, started);
-            } else if pan {
-                // A back-and-forth drag across the plot: 6 px per frame.
-                let dir = if ((t * 2.0) as u32).is_multiple_of(2) {
-                    1.0
-                } else {
-                    -1.0
-                };
-                s.charts.pan(6.0 * dir, 3.0 * dir);
             } else {
-                // A pinch in and out about the middle of the plot.
-                let dir = if ((t * 2.0) as u32).is_multiple_of(2) {
-                    0.03
-                } else {
-                    -0.03
-                };
-                s.charts.zoom_about(dir, 400.0, 150.0);
+                let start = if pan { 0.0 } else { scatter_view::PAN_SECONDS };
+                let [x0, y0, size] = scatter_view::at(start + t);
+                s.charts.set_view(100.0 / size, x0, y0);
             }
             tx.wake_after(Duration::ZERO);
             run.set_dirty();

@@ -156,7 +156,7 @@ impl Charts {
         ]
     }
 
-    fn set_view(&mut self, zoom: f32, x0: f32, y0: f32) {
+    pub fn set_view(&mut self, zoom: f32, x0: f32, y0: f32) {
         self.zoom = zoom.clamp(1.0, MAX_ZOOM);
         let span = 100.0 / self.zoom;
         self.center = [x0 + span / 2.0, y0 + span / 2.0];

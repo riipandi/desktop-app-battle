@@ -211,6 +211,9 @@ const GRID_TREND: f32 = 120.0;
 // minus the sidebar leaves 823 pt for the six columns.
 const GRID_NAME: f32 = 220.0;
 const GRID_MIN_WIDTH: f32 = 80.0 + GRID_NAME + 140.0 + 110.0 + GRID_TREND + GRID_MIN_CREATED;
+/// The part of the grid that scrolls: the kit's inner viewport. The key of the table itself
+/// (`list`) scrolls nothing.
+pub const GRID_VIEWPORT: &str = "list/viewport-scroll-area/viewport";
 
 fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     let body = TextStyle::new(t.font_md * z, 400.0);
