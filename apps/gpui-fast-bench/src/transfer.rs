@@ -50,12 +50,11 @@ impl MainView {
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
         {
-            self.status =
-                format!("Could not import \u{201c}{name}\u{201d}: it is not a JSON file.").into();
+            self.status = format!("Could not read rows from {name}.").into();
             cx.notify();
             return;
         }
-        self.status = format!("Importing \u{201c}{name}\u{201d}\u{2026}").into();
+        self.status = format!("Importing {name}\u{2026}").into();
         cx.notify();
         self.import_task = Some(cx.spawn_in(window, async move |this, cx| {
             let parsed = cx
@@ -71,15 +70,17 @@ impl MainView {
                         let count = rows.len();
                         view.append_rows(rows);
                         view.status = format!(
-                            "{} rows imported from \u{201c}{name}\u{201d} \u{b7} The list now has {} rows",
-                            format::count(count),
-                            format::count(view.row_count())
+                            "{} rows \u{b7} Imported {} from {name}",
+                            format::count(view.row_count()),
+                            format::count(count)
                         )
                         .into();
                     }
                     Err(error) => {
-                        view.status =
-                            format!("Could not import \u{201c}{name}\u{201d}: {error}.").into();
+                        view.status = {
+                            log::error!("import {name}: {error}");
+                            format!("Could not read rows from {name}.").into()
+                        };
                     }
                 }
                 cx.notify();
@@ -146,9 +147,11 @@ impl MainView {
             let name = file_name(&path);
             // `dialog_task` stays set until the write ends: clearing it here would drop this task.
             let Ok(rows) = this.update(cx, |view, cx| {
-                view.status = format!("Exporting to \u{201c}{name}\u{201d}\u{2026}").into();
+                let rows = view.rows_in_display_order();
+                view.status =
+                    format!("Exporting {} rows\u{2026}", format::count(rows.len())).into();
                 cx.notify();
-                view.rows_in_display_order()
+                rows
             }) else {
                 return;
             };
@@ -166,12 +169,13 @@ impl MainView {
                 view.dialog_task = None;
                 view.status = match written {
                     Ok(ms) => format!(
-                        "{} rows exported to \u{201c}{name}\u{201d} in {}",
+                        "{} rows \u{b7} Exported to {name} in {}",
                         format::count(count),
                         format::duration(ms)
                     ),
                     Err(error) => {
-                        format!("Could not export to \u{201c}{name}\u{201d}: {error}.")
+                        log::error!("export {name}: {error}");
+                        format!("Could not write {name}.")
                     }
                 }
                 .into();

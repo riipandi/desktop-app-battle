@@ -164,6 +164,16 @@ pub struct FilesView {
     pub sort_report_tx: Option<async_channel::Sender<SortReport>>,
 }
 
+/// The open panel for one file (File > Open File... and the buttons of the Files page).
+pub fn open_panel() -> PathPromptOptions {
+    PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some("Open".into()),
+    }
+}
+
 impl FilesView {
     pub fn new() -> Self {
         Self {
@@ -284,12 +294,7 @@ impl FilesView {
         if self.dialog_task.is_some() {
             return;
         }
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Open".into()),
-        });
+        let chosen = cx.prompt_for_paths(open_panel());
         self.dialog_task = Some(cx.spawn_in(window, async move |this, cx| {
             let picked = chosen.await;
             this.update_in(cx, |view, window, cx| {

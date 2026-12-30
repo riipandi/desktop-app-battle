@@ -1401,7 +1401,7 @@ fn ui_importing_a_json_file_appends_its_rows(cx: &mut TestAppContext) {
         })
         .expect("read");
     assert_eq!(count, 12);
-    assert!(status.starts_with("2 rows imported from"), "{status}");
+    assert!(status.contains("Imported 2 from"), "{status}");
     let text = dir.join("notes.txt");
     std::fs::write(&text, "x").expect("write");
     main.update(visual, |view, window, cx| {
@@ -1415,7 +1415,10 @@ fn ui_importing_a_json_file_appends_its_rows(cx: &mut TestAppContext) {
         })
         .expect("read");
     assert_eq!(count, 12);
-    assert!(status.contains("not a JSON file"), "{status}");
+    assert!(
+        status.contains("Could not read rows from notes.txt"),
+        "{status}"
+    );
 }
 
 #[test]
@@ -1541,7 +1544,7 @@ fn ui_export_writes_the_rows_to_the_chosen_file(cx: &mut TestAppContext) {
     let status = main
         .read_with(visual, |view, _| view.status.to_string())
         .expect("read");
-    assert!(status.starts_with("12 rows exported to"), "{status}");
+    assert!(status.starts_with("12 rows \u{b7} Exported to"), "{status}");
 }
 
 /// File > Import: the open panel is shown (`prompt_for_paths`), and the chosen file is imported.
@@ -1576,7 +1579,7 @@ fn ui_import_dialog_imports_the_chosen_file(cx: &mut TestAppContext) {
         })
         .expect("read");
     assert_eq!(count, 6);
-    assert!(status.starts_with("1 rows imported from"), "{status}");
+    assert!(status.contains("Imported 1 from"), "{status}");
 }
 
 /// "Insert 10,000 Rows" tells the notifier once it has finished, with the row counts.
