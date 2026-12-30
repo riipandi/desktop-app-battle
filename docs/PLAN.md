@@ -45,6 +45,8 @@ flowchart LR
 - GPUI Fast is packaged and passes `make update-e2e` (phase 3), and its screenshots are taken.
 - Order decided by the user: full parity of the four apps first, `VERIFY.md` once for all four apps,
   then the full benchmark.
+- `VERIFY.md` is done as far as an agent can do it, with the demo clips; 13 rows need a person.
+  Before the full benchmark the scenarios must do the same work in every app (KI-167).
 
 ## How to resume
 
@@ -118,8 +120,7 @@ The hands-on checks are listed per app in [`VERIFY.md`](VERIFY.md).
   global hotkey is Ctrl+Opt+Cmd+; since 2026-12-06 (Ctrl+Opt+Cmd+B was held by another process).
 - Static screenshots of every state in docs/test-app.md "Screenshots", light and dark, with
   `screencapture`, into `docs/screenshots/<key>/`.
-- Interaction demos recorded by the user with Screendrop (tray animation, live resize, scrolling,
-  theme switch); agents cut clips through the Screendrop MCP server.
+- Interaction demos (tray animation, live resize, scrolling, theme switch): recorded on 2026-12-30.
 - VoiceOver and IME checks by hand (accessibility and input items).
 
 ## Phase 5: full benchmark
