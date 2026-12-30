@@ -91,9 +91,10 @@ report when a frame reaches the screen. ³ Rune opens child windows one after an
 
 - **CPUI** is the fastest to start and on most data paths, and ships the smallest app. Its CPU
   renderer is the cost: the live chart runs at about 18 frames per second on a full core (KI-102).
-- **GPUI** has the tightest frame times while scrolling (p99 18.7 ms) and the most stable API and
-  async model, but it has no tray and no bundler, and pulled the most crates (626 at 0.2.2). 0.3.0
-  added an accessibility tree; the app labels its main window only (KI-053).
+- **GPUI** scrolls the grid at 60 Hz (p99 18.7 ms; the scroll runs of Rune and CPUI were invalid,
+  KI-166) and has the most stable API and async model, but it has no tray and no bundler, and pulled
+  the most crates (626 at 0.2.2). 0.3.0 added an accessibility tree; the app labels its main window
+  only (KI-053).
 - **Rune** has the most built in (tray, menus, app folders, panels) and ties CPUI on developer
   experience, but it is pre-release, has the largest app (37.5 MB), and is the slowest
   from data to visible rows.
