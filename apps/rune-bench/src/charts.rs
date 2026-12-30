@@ -35,6 +35,8 @@ const ABOVE_SCATTER: f32 = 400.0;
 /// Pointer distance, in points, within which a scatter point is hit.
 const HIT_RADIUS: f32 = 8.0;
 const MAX_ZOOM: f32 = 64.0;
+/// How much one point of scroll with Cmd held zooms (up zooms in).
+const ZOOM_PER_SCROLL: f32 = 0.004;
 
 /// What a scenario shows alone in the main window instead of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -694,7 +696,12 @@ fn scatter_chart(s: &State, t: &Tokens, accent: Color, width: f32, height: f32) 
         }
     })
     .on_wheel(|s: &mut State, e: WheelEvent, _| {
-        s.charts.pan(e.dx, e.dy);
+        if e.mods.cmd {
+            s.charts
+                .zoom_about((e.dy * ZOOM_PER_SCROLL).exp() - 1.0, e.x, e.y);
+        } else {
+            s.charts.pan(e.dx, e.dy);
+        }
         true
     })
     .on_magnify(|s: &mut State, e: MagnifyEvent, _| {
@@ -760,7 +767,7 @@ fn scatter_chart(s: &State, t: &Tokens, accent: Color, width: f32, height: f32) 
             .child(muted(
                 t,
                 1.0,
-                "Scroll or drag to pan, pinch or Ctrl-scroll to zoom.",
+                "Scroll or drag to pan, pinch or Cmd-scroll to zoom.",
             )),
     )
 }

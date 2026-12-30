@@ -393,7 +393,7 @@ impl State {
         tx.open_file(
             crate::ui::database_dialog(),
             |s: &mut State, picked, _tx: &mut Tx| {
-                if let Ok(Some(path)) = picked {
+                if let Some(path) = crate::interop::chosen(picked) {
                     s.db_override = Some(path);
                     s.error = None;
                     s.source = Arc::new(Vec::new());
@@ -406,6 +406,13 @@ impl State {
     /// The database in use: the one chosen in the app, else `--db`.
     pub fn db_path(&self) -> Option<PathBuf> {
         self.db_override.clone().or_else(|| self.cfg.db.clone())
+    }
+
+    /// The database could not be opened or read: the banner, and the status bar in place of
+    /// "Loading…" or "Inserting…".
+    fn database_failed(&mut self) {
+        self.error = Some(ErrorKind::Database);
+        self.status = "Could not open the database.".into();
     }
 
     fn replace_source(&mut self, rows: Vec<Row>) {
@@ -555,7 +562,7 @@ impl State {
         let Some(handle) = self.handle.clone() else {
             match db::first_rows(&path, db::INITIAL_ROWS) {
                 Ok(rows) => self.source = Arc::new(rows),
-                Err(_) => self.error = Some(ErrorKind::Database),
+                Err(_) => self.database_failed(),
             }
             return;
         };
@@ -578,7 +585,7 @@ impl State {
                         s.replace_source(rows);
                         s.resort();
                     }
-                    Err(_) => s.error = Some(ErrorKind::Database),
+                    Err(_) => s.database_failed(),
                     _ => {}
                 }
             });
@@ -596,7 +603,7 @@ impl State {
             return;
         }
         let (Some(path), Some(handle)) = (self.db_path(), self.handle.clone()) else {
-            self.error = Some(ErrorKind::Database);
+            self.database_failed();
             return;
         };
         self.loading = true;
@@ -646,7 +653,7 @@ impl State {
                     fmt_duration(took.as_secs_f64() * 1000.0)
                 );
             }
-            Err(_) => self.error = Some(ErrorKind::Database),
+            Err(_) => self.database_failed(),
         }
         if let Some(b) = self.bench.as_mut() {
             b.load_finished = Some(Instant::now());
@@ -661,7 +668,7 @@ impl State {
             return;
         }
         let (Some(path), Some(handle)) = (self.db_path(), self.handle.clone()) else {
-            self.error = Some(ErrorKind::Database);
+            self.database_failed();
             return;
         };
         self.writing = true;
@@ -701,7 +708,7 @@ impl State {
                         }
                         bench::mark_rows_landed();
                     }
-                    Err(_) => s.error = Some(ErrorKind::Database),
+                    Err(_) => s.database_failed(),
                 }
             });
         });
@@ -724,7 +731,7 @@ impl State {
             return;
         }
         let Some(path) = self.db_path() else {
-            self.error = Some(ErrorKind::Database);
+            self.database_failed();
             return;
         };
         self.search.request(query, move |q| {
@@ -764,7 +771,7 @@ impl State {
                 self.resort();
                 bench::mark_rows_landed();
             }
-            Err(_) => self.error = Some(ErrorKind::Database),
+            Err(_) => self.database_failed(),
         }
         true
     }
@@ -925,7 +932,7 @@ impl State {
         }
     }
 
-    /// "Install update": download, verify the minisign signature, replace the app, relaunch.
+    /// "Install and Relaunch": download, verify the minisign signature, replace the app, relaunch.
     /// Wired but not exercised by the bench (needs a signed bundle).
     pub fn start_install(&mut self) {
         let (Some(update), Some(handle)) = (self.update.clone(), self.handle.clone()) else {
@@ -1112,7 +1119,16 @@ impl State {
         self.file_theme = None;
         self.scheme = choice.scheme();
         self.theme_gen += 1;
-        tx.set_color_scheme(self.scheme);
+        self.apply_scheme(tx);
+    }
+
+    /// The native side of the theme (titlebars, system materials) for every window: a scheme set
+    /// through `Tx` reaches only the window that handled the menu action.
+    fn apply_scheme(&self, tx: &mut Tx) {
+        match &self.handle {
+            Some(handle) => handle.set_color_scheme(self.scheme),
+            None => tx.set_color_scheme(self.scheme),
+        }
     }
 
     /// A theme file was read (or read again after a change): its tokens replace the built-in ones.
@@ -1125,7 +1141,7 @@ impl State {
         bench::theme_applied(&tokens);
         self.file_theme = Some(tokens);
         self.theme_gen += 1;
-        tx.set_color_scheme(self.scheme);
+        self.apply_scheme(tx);
     }
 
     pub fn note_recent(&mut self, label: &str) {
@@ -1243,11 +1259,14 @@ impl State {
             if regular { "regular" } else { "accessory" },
             self.hide_dock
         );
+        if regular && self.hide_dock {
+            // `set_dock_icon` is applied later by the event loop, and macOS drops an activation
+            // that comes before the change: change the policy here, then activate.
+            crate::platform::become_regular();
+            crate::platform::activate();
+        }
         if let Some(handle) = &self.handle {
             handle.set_dock_icon(regular);
-        }
-        if regular && self.hide_dock {
-            crate::platform::activate();
         }
     }
 

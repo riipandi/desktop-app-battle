@@ -23,9 +23,13 @@ pub fn rows_to_json(rows: &[Row], order: Option<&[u32]>) -> String {
     serde_json::to_string_pretty(&values).unwrap_or_else(|_| "[]".into())
 }
 
-/// Reads a JSON array of `{id, name, category, price, created_at}` objects.
+/// Reads a JSON array of `{id, name, category, price, created_at}` objects, or one such object.
 pub fn rows_from_json(text: &str) -> Result<Vec<Row>, String> {
-    let values: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let values = match serde_json::from_str(text).map_err(|e| e.to_string())? {
+        serde_json::Value::Array(values) => values,
+        // One row, as "Copy as JSON" writes it.
+        value => vec![value],
+    };
     values
         .iter()
         .enumerate()
@@ -55,11 +59,16 @@ fn file_name(path: &Path) -> String {
     )
 }
 
-/// The temp file a dragged row is written to: `<temp>/battle-rune/row-<id>.json`.
-pub fn drag_file(id: i64) -> PathBuf {
+/// The temp file a dragged row is written to: `<temp>/battle-rune/<name>.json`, with only
+/// letters, digits, `-` and `_` kept from the name.
+pub fn drag_file(row: &Row) -> PathBuf {
+    let name = row.name.replace(
+        |c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_',
+        "_",
+    );
     std::env::temp_dir()
         .join("battle-rune")
-        .join(format!("row-{id}.json"))
+        .join(format!("{name}.json"))
 }
 
 /// What the confirm dialog before "Delete Row" answers. The native `NSAlert` blocks the UI
@@ -100,6 +109,15 @@ impl Permission {
     }
 }
 
+/// The path a file dialog returned. A dialog that could not open is logged: Rune reports it only
+/// here (for example without its `native-file-dialog` feature), and the menu item would do nothing.
+pub fn chosen(picked: rune::FileDialogResult) -> Option<PathBuf> {
+    picked.unwrap_or_else(|e| {
+        log::error!("file dialog failed: {e}");
+        None
+    })
+}
+
 impl State {
     // ---- export and import ------------------------------------------------------------------
 
@@ -111,7 +129,7 @@ impl State {
         options.file_name = Some("items.json".into());
         options.directory = self.export_dir.clone();
         tx.save_file(options, |s: &mut State, picked, _tx: &mut Tx| {
-            if let Ok(Some(path)) = picked {
+            if let Some(path) = crate::interop::chosen(picked) {
                 s.write_export(path);
             }
         });
@@ -159,7 +177,7 @@ impl State {
         options.title = "Import Items".into();
         options.directory = self.export_dir.clone();
         tx.open_file(options, |s: &mut State, picked, _tx: &mut Tx| {
-            if let Ok(Some(path)) = picked {
+            if let Some(path) = crate::interop::chosen(picked) {
                 s.import_path(path);
             }
         });
@@ -240,7 +258,7 @@ impl State {
         options.title = "Choose Export Folder".into();
         options.directory = self.export_dir.clone();
         tx.open_folder(options, |s: &mut State, picked, _tx: &mut Tx| {
-            if let Ok(Some(path)) = picked {
+            if let Some(path) = crate::interop::chosen(picked) {
                 s.export_dir = Some(path);
             }
         });
@@ -267,9 +285,9 @@ impl State {
     /// The item a row drag carries: the row as a `.json` file in the temp folder.
     pub fn row_drag_item(&self, id: i64) -> Option<DragItem> {
         let row = self.row_by_id(id)?;
-        let path = drag_file(id);
+        let path = drag_file(&row);
         std::fs::create_dir_all(path.parent()?).ok()?;
-        std::fs::write(&path, serde_json::to_string_pretty(&row.json()).ok()?).ok()?;
+        std::fs::write(&path, rows_to_json(std::slice::from_ref(&row), None)).ok()?;
         Some(DragItem::new().file(&path))
     }
 
@@ -364,8 +382,8 @@ mod tests {
         let mut s = State::new(Arc::default(), None);
         s.source = Arc::new(vec![row(7)]);
         assert!(s.row_drag_item(7).is_some());
-        let written = std::fs::read_to_string(drag_file(7)).expect("file");
-        assert_eq!(rows_from_json(&format!("[{written}]")).unwrap(), [row(7)]);
+        let written = std::fs::read_to_string(drag_file(&row(7))).expect("file");
+        assert_eq!(rows_from_json(&written).unwrap(), [row(7)]);
         assert!(s.row_drag_item(8).is_none());
     }
 }

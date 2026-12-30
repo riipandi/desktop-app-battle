@@ -202,9 +202,12 @@ fn report_first_frame(ms: f64) -> bool {
 /// background: Rune's built-in global shortcuts (Carbon hot keys on macOS).
 /// Shows the main window and brings the app to the front, also in tray-only mode.
 pub fn show_window(handle: &rune::AppHandle<State>) {
-    handle.open();
-    handle.update(|s, _| {
+    let opener = handle.clone();
+    handle.update(move |s, _| {
         s.set_main_shown(true);
+        // Before `open`, which activates the app: an accessory app must be a regular one by then.
+        s.sync_policy();
+        opener.open();
         if s.hide_dock {
             platform::activate();
         }

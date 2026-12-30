@@ -17,14 +17,15 @@ default = ["updater"]
 updater = ["dep:cargo-packager-updater", "dep:semver"]
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "7db41ec006a6ab219e24e1d1e7263f150f0b42ee" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "7db41ec006a6ab219e24e1d1e7263f150f0b42ee", features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7db41ec006a6ab219e24e1d1e7263f150f0b42ee", default-features = false, features = ["syntax", "markdown", "table", "code-editor", "shell-layout"] }
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
 ureq = "=3.6.1"
 cargo-packager-updater = { version = "=0.2.3", optional = true }
 semver = { version = "=1.0.28", optional = true }
 serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
+# preserve_order: the exported fields keep the order of the columns.
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 notify = "9"
 csv = "1"
 rio-vt = "0.6.0"

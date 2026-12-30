@@ -203,14 +203,14 @@ pub fn sort_order(rows: &[Row], column: &str, dir: SortDir) -> Vec<u32> {
 }
 
 /// The data grid: Rune-kit's `Table` (sticky header, sort, resizable columns, virtualized rows,
-/// keyboard navigation, selection) over the loaded rows; 80 / 240 / 140 / 110 / flexible columns, then Trend (120).
-/// The narrowest the grid lays out: 80 + 240 + 140 + 110 and the date column's minimum.
+/// keyboard navigation, selection) over the loaded rows; 80 / 220 / 140 / 110 / flexible columns, then Trend (120).
+/// The narrowest the grid lays out: 80 + 220 + 140 + 110 and the date column's minimum.
 const GRID_MIN_CREATED: f32 = 150.0;
 const GRID_TREND: f32 = 120.0;
-// Name is 220 pt, not the spec's 240: with Rune's cell padding the date needs 150 pt, and 1024 pt
-// minus the sidebar leaves 823 pt for the six columns.
+// The date needs 150 pt with the cell padding, and 1024 pt minus the sidebar leaves 823 pt.
 const GRID_NAME: f32 = 220.0;
 const GRID_MIN_WIDTH: f32 = 80.0 + GRID_NAME + 140.0 + 110.0 + GRID_TREND + GRID_MIN_CREATED;
+
 /// The part of the grid that scrolls: the kit's inner viewport. The key of the table itself
 /// (`list`) scrolls nothing.
 pub const GRID_VIEWPORT: &str = "list/viewport-scroll-area/viewport";
@@ -426,7 +426,7 @@ fn toolbar(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
             accent,
             z,
             "install-update",
-            "Install Update",
+            "Install and Relaunch",
             true,
             |s, _| s.start_install(),
         ));

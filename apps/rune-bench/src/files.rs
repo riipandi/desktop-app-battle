@@ -373,7 +373,7 @@ impl State {
     /// File > Open File…: choose a file, then show it on the Files page.
     pub fn open_file_dialog(&mut self, tx: &mut Tx) {
         tx.open_file(files_dialog(), |s: &mut State, picked, tx: &mut Tx| {
-            if let Ok(Some(path)) = picked {
+            if let Some(path) = crate::interop::chosen(picked) {
                 s.open_path(path, tx);
             }
         });

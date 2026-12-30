@@ -426,7 +426,12 @@ impl State {
                 }
                 return true;
             }
-            // Cmd+V arrives through `on_paste`; other Cmd chords are the app's.
+            // Rune's `on_paste` runs only on the root element, so the terminal reads the clipboard.
+            rune::Key::Command('v') => {
+                tx.read_clipboard(|s: &mut State, content, _| s.terminal_paste(content.text()));
+                return true;
+            }
+            // Other Cmd chords are the app's.
             rune::Key::Command(_) => return false,
             rune::Key::Text(text) => {
                 if (mods.ctrl || mods.alt) && text.chars().count() == 1 {
@@ -634,7 +639,6 @@ pub fn content(s: &State, t: &Tokens, width: f32, height: f32) -> El {
         .min_h(0.0)
         .padding(PAD)
         .on_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| s.terminal_key(ev, tx))
-        .on_paste(|s: &mut State, text: &str, _| s.terminal_paste(text))
         .child(rune::row().gap(0.0).child(body).child(bar))
 }
 

@@ -9,21 +9,29 @@ pub fn activate() {
     use objc2_app_kit::NSApplication;
     if let Some(mtm) = MainThreadMarker::new() {
         let app = NSApplication::sharedApplication(mtm);
-        // macOS 14 made `activateIgnoringOtherApps` a no-op and added `activate`.
-        // SAFETY: `respondsToSelector:` takes a selector and returns a BOOL.
-        let has_activate: bool =
-            unsafe { objc2::msg_send![&*app, respondsToSelector: objc2::sel!(activate)] };
-        if has_activate {
-            app.activate();
-        } else {
-            #[allow(deprecated)]
-            app.activateIgnoringOtherApps(true);
-        }
+        // Deprecated in macOS 14, but `activate` only asks: it leaves the app that is in front there
+        // when the request comes from the tray menu.
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn activate() {}
+
+/// macOS: gives the app its Dock icon and menu bar now. UI thread only.
+#[cfg(target_os = "macos")]
+pub fn become_regular() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(mtm)
+            .setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn become_regular() {}
 
 /// macOS: whether Option is held right now (menu clicks do not pass their event to the action).
 #[cfg(target_os = "macos")]
