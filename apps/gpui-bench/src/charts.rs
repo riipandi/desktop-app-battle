@@ -2,8 +2,9 @@
 //! scenarios. Everything is drawn with GPUI's own drawing calls (`canvas`, `PathBuilder`,
 //! `paint_quad`), never a chart library, from the seed database tables: a live line chart of
 //! four `metrics` series, a bar chart of the `items` categories that grows when the data is
-//! loaded again, and a scatter plot of the 100,000 `points` rows with a hover tooltip, wheel zoom
-//! and drag pan. The same `metrics` rows give the sparkline column of the data grid.
+//! loaded again, and a scatter plot of the 100,000 `points` rows with a hover tooltip that pans
+//! with scroll and drag and zooms with a pinch or Cmd-scroll. The same `metrics` rows give the
+//! sparkline column of the data grid.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -13,9 +14,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    Bounds, Context, FontWeight, MouseButton, MouseMoveEvent, PathBuilder, Pixels, Point, Render,
-    Rgba, ScrollDelta, ScrollEvent, SharedString, Task, Window, canvas, div, fill, point,
-    prelude::*, px, size,
+    Bounds, Context, FontWeight, MouseButton, MouseMoveEvent, PathBuilder, PinchEvent, Pixels,
+    Point, Render, Rgba, ScrollDelta, ScrollEvent, SharedString, Task, Window, canvas, div, fill,
+    point, prelude::*, px, size,
 };
 use rusqlite::{Connection, OpenFlags};
 
@@ -24,6 +25,8 @@ use crate::format;
 use crate::theme::Theme;
 
 pub const SERIES: usize = 4;
+/// How far the scatter plot zooms in.
+const MAX_ZOOM: f32 = 64.0;
 /// Points per series on screen, and the rows of each series read as history.
 pub const HISTORY: usize = 10_000;
 /// Rows per series in `metrics`.
@@ -194,25 +197,34 @@ impl Viewport {
         )
     }
 
-    /// Zooms by `factor` (above 1 zooms in) keeping the data under the pixel `(px, py)` fixed.
+    /// Zooms by `factor` (above 1 zooms in) keeping the data under the pixel `(px, py)` fixed. The
+    /// view stays inside the full range, between 1x and `MAX_ZOOM`.
     pub fn zoom(&self, factor: f32, px: f32, py: f32, width: f32, height: f32) -> Viewport {
         let (dx, dy) = self.to_data(px, py, width, height);
-        let factor = factor.clamp(0.1, 10.0);
-        let scale = |low: f32, high: f32, at: f32| {
-            let (new_low, new_high) = (at - (at - low) / factor, at + (high - at) / factor);
-            // Zoomed out beyond the full range or in beyond 0.01 units: stop.
-            if new_high - new_low > 400.0 || new_high - new_low < 0.01 {
-                (low, high)
-            } else {
-                (new_low, new_high)
-            }
+        let zoom = (self.zoom_factor() * factor).clamp(1.0, MAX_ZOOM);
+        let factor = zoom / self.zoom_factor();
+        Viewport {
+            x0: dx - (dx - self.x0) / factor,
+            x1: dx + (self.x1 - dx) / factor,
+            y0: dy - (dy - self.y0) / factor,
+            y1: dy + (self.y1 - dy) / factor,
+        }
+        .inside()
+    }
+
+    /// The same size, moved back inside the full range.
+    fn inside(self) -> Viewport {
+        let fit = |low: f32, high: f32, min: f32, max: f32| {
+            let size = (high - low).min(max - min);
+            let low = low.clamp(min, max - size);
+            (low, low + size)
         };
-        let (x0, x1) = scale(self.x0, self.x1, dx);
-        let (y0, y1) = scale(self.y0, self.y1, dy);
+        let (x0, x1) = fit(self.x0, self.x1, Self::FULL.x0, Self::FULL.x1);
+        let (y0, y1) = fit(self.y0, self.y1, Self::FULL.y0, Self::FULL.y1);
         Viewport { x0, x1, y0, y1 }
     }
 
-    /// Moves the view by a drag of `(dx, dy)` pixels.
+    /// Moves the view (inside the full range) by a drag of `(dx, dy)` pixels.
     pub fn pan(&self, dx: f32, dy: f32, width: f32, height: f32) -> Viewport {
         let (sx, sy) = (
             (self.x1 - self.x0) / width.max(1.0),
@@ -224,6 +236,7 @@ impl Viewport {
             y0: self.y0 + dy * sy,
             y1: self.y1 + dy * sy,
         }
+        .inside()
     }
 }
 
@@ -513,6 +526,15 @@ impl ChartsView {
         cx.notify();
     }
 
+    /// A window position as pixels inside the scatter plot.
+    fn local(&self, position: Point<Pixels>) -> (f32, f32) {
+        let origin = self.plot.get().origin;
+        (
+            f32::from(position.x - origin.x),
+            f32::from(position.y - origin.y),
+        )
+    }
+
     /// Zooms around the pixel `local` by `factor`.
     pub fn zoom_at(&mut self, factor: f32, local: (f32, f32), cx: &mut Context<Self>) {
         let (width, height) = self.plot_size();
@@ -521,6 +543,18 @@ impl ChartsView {
                 .get()
                 .zoom(factor, local.0, local.1, width, height),
         );
+        self.hover = None;
+        cx.notify();
+    }
+
+    /// Shows the square of `size` data units from `(x0, y0)` (the `chart-interact` scenario).
+    pub fn set_view(&mut self, x0: f32, y0: f32, size: f32, cx: &mut Context<Self>) {
+        self.view.set(Viewport {
+            x0,
+            x1: x0 + size,
+            y0,
+            y1: y0 + size,
+        });
         self.hover = None;
         cx.notify();
     }
@@ -846,16 +880,19 @@ impl Render for ChartsView {
                 cx.listener(|this, _, _, _| this.drag_from = None),
             )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                let bounds = this.plot.get();
-                let local = (
-                    f32::from(event.position.x - bounds.origin.x),
-                    f32::from(event.position.y - bounds.origin.y),
-                );
-                let lines = match event.delta {
-                    ScrollDelta::Pixels(delta) => f32::from(delta.y) / 40.0,
-                    ScrollDelta::Lines(delta) => delta.y,
+                const LINE_PX: f32 = 40.0;
+                let (dx, dy) = match event.delta {
+                    ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
+                    ScrollDelta::Lines(delta) => (delta.x * LINE_PX, delta.y * LINE_PX),
                 };
-                this.zoom_at(1.0 + lines * 0.08, local, cx);
+                if event.modifiers.platform {
+                    this.zoom_at((dy * 0.004).exp(), this.local(event.position), cx);
+                } else {
+                    this.pan_by(dx, dy, cx);
+                }
+            }))
+            .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                this.zoom_at(1.0 + event.delta, this.local(event.position), cx);
             }));
         let labels = div()
             .flex()
@@ -915,7 +952,7 @@ impl Render for ChartsView {
                         div()
                             .text_size(px(theme.font_sm))
                             .text_color(theme.text_muted)
-                            .child("Scroll to zoom, drag to pan."),
+                            .child("Scroll or drag to pan, pinch or Cmd-scroll to zoom."),
                     ),
             );
         match self.show {
@@ -1089,14 +1126,20 @@ mod tests {
         assert!((before.0 - after.0).abs() < 0.001 && (before.1 - after.1).abs() < 0.001);
         assert!((zoomed.x1 - zoomed.x0 - (view.x1 - view.x0) / 2.0).abs() < 0.001);
         // Dragging right by 40 px shows data further left.
-        let panned = view.pan(40.0, 0.0, w, h);
-        assert!(panned.x0 < view.x0 && (panned.x1 - panned.x0 - (view.x1 - view.x0)).abs() < 0.001);
-        // Zooming out past the full range stops.
-        let mut far = view;
+        let panned = zoomed.pan(40.0, 0.0, w, h);
+        assert!(panned.x0 < zoomed.x0);
+        assert!((panned.x1 - panned.x0 - (zoomed.x1 - zoomed.x0)).abs() < 0.001);
+        // The view stays inside the data, and zoom stops at 1x and at the maximum.
+        assert_eq!(view.pan(40.0, 40.0, w, h), view, "no room to pan at 1x");
+        let edge = zoomed.pan(-1e6, 1e6, w, h);
+        assert_eq!((edge.x1, edge.y1), (100.0, 100.0));
+        let (mut far, mut near) = (zoomed, zoomed);
         for _ in 0..20 {
             far = far.zoom(0.5, 100.0, 50.0, w, h);
+            near = near.zoom(2.0, 100.0, 50.0, w, h);
         }
-        assert!(far.x1 - far.x0 <= 400.0);
+        assert_eq!(far, view);
+        assert!((near.zoom_factor() - MAX_ZOOM).abs() < 0.1);
     }
 
     #[test]

@@ -28,6 +28,7 @@ mod ops;
 mod platform;
 mod router;
 mod routes;
+mod scatter_view;
 mod scenario;
 mod scrollbar;
 mod settings;
