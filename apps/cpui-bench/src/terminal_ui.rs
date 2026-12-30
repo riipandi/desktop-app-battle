@@ -526,8 +526,10 @@ fn handle_input(ui: &mut Ui<'_>, state: &mut TerminalState) {
     if input.keys.contains(&Key::Copy) {
         copy_selection(ui, state);
     }
+    // On Cmd+V cpui also puts the clipboard into `text`; the shortcut below sends it once, whole.
+    let pasting = input.shortcuts.contains(&Shortcut::command('v'));
     let typed: String = input.text.chars().filter(|c| !c.is_control()).collect();
-    if !typed.is_empty() {
+    if !typed.is_empty() && !pasting {
         send(state, encode_text(&typed));
     }
     for key in &input.keys {

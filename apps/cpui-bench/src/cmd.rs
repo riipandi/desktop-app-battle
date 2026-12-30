@@ -62,7 +62,7 @@ pub enum Cmd {
     ShowTerminal,
     /// View > Web View (Cmd+Shift+W).
     ShowWebView,
-    /// File > Open File…: choose a CSV or Markdown file for the Files window.
+    /// File > Open File…: choose a CSV or Markdown file for the Files page.
     OpenFile,
     /// File > Export: save the loaded rows as JSON (save dialog).
     Export,
@@ -146,7 +146,7 @@ cpui::actions! {
         ChordDark = "chord_dark",
         Docs = "docs",
         OpenEditor = "open_editor",
-        /// Choose a file for the Files window (`mod-alt-o`).
+        /// Choose a file for the Files page (`mod-alt-o`).
         OpenFile = "open_file",
         /// Show the Terminal window (`ctrl-`` `).
         OpenTerminal = "open_terminal",

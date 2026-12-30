@@ -489,6 +489,16 @@ mod mac {
         }
     }
 
+    /// The system "Increase contrast" setting.
+    pub fn increase_contrast() -> bool {
+        // SAFETY: a class method and a property getter on the shared workspace.
+        unsafe {
+            let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let increase: Bool = msg_send![workspace, accessibilityDisplayShouldIncreaseContrast];
+            increase.as_bool()
+        }
+    }
+
     /// Whether the Option key is held right now (`[NSEvent modifierFlags]`).
     pub fn option_key_down() -> bool {
         // SAFETY: a class method that reads the current modifier state.
@@ -498,28 +508,15 @@ mod mac {
         }
     }
 
-    /// `orderFrontStandardAboutPanelWithOptions:` with the name, version, build and copyright.
-    pub fn show_standard_about(name: &str, version: &str, build: &str, copyright: &str) {
-        use std::ffi::CString;
-        // SAFETY: documented AppKit and Foundation calls on the main thread; every string is
-        // copied by `stringWithUTF8String:` and the dictionary is autoreleased.
+    /// `orderFrontStandardAboutPanel:`, which reads the name, version and copyright from the
+    /// bundle's Info.plist, as in the other apps.
+    pub fn show_standard_about() {
+        // SAFETY: documented AppKit calls on the main thread; a null sender is allowed.
         unsafe {
-            let string = |text: &str| -> *mut AnyObject {
-                let text = CString::new(text.replace('\0', "")).unwrap_or_default();
-                msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()]
-            };
-            let options: *mut AnyObject = msg_send![class!(NSMutableDictionary), dictionary];
-            for (key, value) in [
-                ("ApplicationName", name),
-                ("ApplicationVersion", version),
-                ("Version", build),
-                ("Copyright", copyright),
-            ] {
-                let _: () = msg_send![options, setObject: string(value), forKey: string(key)];
-            }
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
-            let _: () = msg_send![app, orderFrontStandardAboutPanelWithOptions: options];
+            let sender: *mut AnyObject = std::ptr::null_mut();
+            let _: () = msg_send![app, orderFrontStandardAboutPanel: sender];
         }
     }
 
@@ -691,6 +688,14 @@ pub fn reduce_motion() -> bool {
     false
 }
 
+/// The system "Increase contrast" setting (macOS; false elsewhere).
+pub fn increase_contrast() -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::increase_contrast();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Whether the Option key is held (macOS; false elsewhere).
 pub fn option_key_down() -> bool {
     #[cfg(target_os = "macos")]
@@ -699,13 +704,10 @@ pub fn option_key_down() -> bool {
     false
 }
 
-/// Opens the standard macOS About panel (`orderFrontStandardAboutPanelWithOptions:`); a no-op
-/// elsewhere.
-pub fn show_standard_about(name: &str, version: &str, build: &str, copyright: &str) {
+/// Opens the standard macOS About panel; a no-op elsewhere.
+pub fn show_standard_about() {
     #[cfg(target_os = "macos")]
-    mac::show_standard_about(name, version, build, copyright);
-    #[cfg(not(target_os = "macos"))]
-    let _ = (name, version, build, copyright);
+    mac::show_standard_about();
 }
 
 /// The system accent color (macOS `controlAccentColor`); `None` elsewhere.

@@ -1,4 +1,4 @@
-//! Markdown for the Files window: `pulldown-cmark` turns the text into blocks (headings,
+//! Markdown for the Files page: `pulldown-cmark` turns the text into blocks (headings,
 //! paragraphs, list items, quotes, code, tables, images), and `layout` turns the blocks into rows
 //! of one fixed height for a width. cpui has no Markdown widget and its virtual list needs equal
 //! rows, so a paragraph is wrapped by hand into one row per line; `ui.rich_text` draws a row.

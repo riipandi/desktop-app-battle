@@ -118,14 +118,6 @@ pub fn layout_options() -> Options {
         .min_size(480, 360)
 }
 
-pub fn files_window() -> Window {
-    Window::named("files")
-}
-
-pub fn files_options() -> Options {
-    Options::new("Files").size(900, 640).min_size(480, 360)
-}
-
 pub const WEB_TITLE: &str = "Web View";
 
 pub fn web_window() -> Window {
@@ -271,7 +263,7 @@ pub enum DialogKind {
     Export,
     Import,
     Folder,
-    /// Choose a CSV or Markdown file for the Files window.
+    /// Choose a CSV or Markdown file for the Files page.
     OpenFile,
 }
 
@@ -472,7 +464,6 @@ pub struct Bench {
     pub web: WebState,
     pub web_seen: bool,
     pub files: FilesState,
-    pub files_seen: bool,
     import_tx: Sender<import::Msg>,
     import_rx: Receiver<import::Msg>,
     /// An image pasted into the editor window (shown, never saved).
@@ -487,6 +478,9 @@ pub struct Bench {
     pub sidebar_px: f32,
     pub sidebar_probe: Option<SidebarProbe>,
     reduce_motion: Option<bool>,
+    /// "Increase contrast" in System Settings: the System theme then shows High Contrast.
+    increase_contrast: bool,
+    was_focused: bool,
     /// The motion tokens of the theme in effect, and the Reduce Motion state the themes were last
     /// built for.
     pub motion: Tokens,
@@ -688,7 +682,6 @@ impl Bench {
             web: WebState::new(),
             web_seen: false,
             files: FilesState::new(files_dir),
-            files_seen: false,
             images_seen: false,
             import_tx,
             import_rx,
@@ -704,6 +697,8 @@ impl Bench {
             },
             sidebar_probe: None,
             reduce_motion: None,
+            increase_contrast: false,
+            was_focused: false,
             motion: Tokens::from_json(theme::LIGHT),
             widget_motion: cpui::Theme::light().motion,
             reduce_applied: false,
@@ -1010,7 +1005,9 @@ impl Bench {
     }
 
     fn show_main(&mut self, main_open: bool, outcome: &mut Outcome) {
-        if self.cfg.tray {
+        // An accessory app becomes a regular one in this same update and is activated then;
+        // activating it before that change makes macOS drop the second request.
+        if self.cfg.tray && !self.applied_accessory {
             platform::activate();
         }
         if !main_open {
@@ -1062,6 +1059,11 @@ impl Bench {
     fn open_file_event(&mut self, path: std::path::PathBuf) {
         println!("FILE_OPENED={}", path.display());
         crate::flush_stdout();
+        self.show_file(path);
+    }
+
+    /// Opens `path` on the Files page (File > Open File…, a drop, the Finder).
+    fn show_file(&mut self, path: std::path::PathBuf) {
         if let Some(waker) = self.waker.clone() {
             self.files.set_waker(waker);
         }
@@ -1155,12 +1157,21 @@ impl Bench {
                 self.theme_dirty = true;
             }
         }
-        // Reduce Motion in System Settings: read about every half second (it has no event here).
-        if self.frame_count >= self.reduce_polled + 30 {
+        // Reduce Motion, Increase contrast and Show scroll bars have no event here: read them about
+        // every half second while frames are drawn, and when the window becomes active.
+        let focused = ui.window_focused();
+        let activated = focused && !self.was_focused;
+        self.was_focused = focused;
+        if activated || self.frame_count >= self.reduce_polled + 30 {
             self.reduce_polled = self.frame_count;
             self.reduce_motion = None;
             if self.cfg.tray {
                 crate::scrollbar::set_legacy(platform::scrollers_always_visible());
+                let contrast = platform::increase_contrast();
+                if contrast != self.increase_contrast {
+                    self.increase_contrast = contrast;
+                    self.theme_dirty = true;
+                }
             }
         }
         let reduce = self.reduce_now();
@@ -1169,10 +1180,10 @@ impl Bench {
             self.theme_dirty = true;
         }
         if std::mem::take(&mut self.theme_dirty) {
-            let mut palette =
-                theme::palette(self.theme_choice, self.custom_theme.as_deref(), self.accent);
+            let choice = self.theme_choice.shown(self.increase_contrast);
+            let mut palette = theme::palette(choice, self.custom_theme.as_deref(), self.accent);
             self.motion = Tokens::from_json(self.custom_theme.as_deref().unwrap_or(
-                match (self.theme_choice, palette.appearance) {
+                match (choice, palette.appearance) {
                     (ThemeChoice::HighContrast, _) => theme::HIGH_CONTRAST,
                     (_, Appearance::Dark) => theme::DARK,
                     _ => theme::LIGHT,
@@ -1501,12 +1512,7 @@ impl Bench {
             }
             // Opening an open window raises it, so a second click focuses the first.
             Cmd::About => host.open(about_window(), about_options()),
-            Cmd::AboutPanel => platform::show_standard_about(
-                about::APP_NAME,
-                about::version(),
-                &about::build(),
-                about::COPYRIGHT,
-            ),
+            Cmd::AboutPanel => platform::show_standard_about(),
             Cmd::Theme(choice) => self.set_theme(choice),
             Cmd::ToggleDock => self.dock_hidden = !self.dock_hidden,
             Cmd::ToggleKeepRunning => self.set_keep_running(!self.keep_running),
@@ -1649,11 +1655,7 @@ impl Bench {
         let Some(waker) = self.waker.clone() else {
             return;
         };
-        if !import::is_json(&path) {
-            self.last_op = "Only .json files can be imported".into();
-            return;
-        }
-        self.last_op = "Importing rows…".into();
+        self.last_op = format!("Importing {}…", import::file_name(&path));
         import::spawn(path, self.import_tx.clone(), waker);
     }
 
@@ -1682,16 +1684,12 @@ impl Bench {
         let Some(waker) = self.waker.clone() else {
             return;
         };
-        let rows = match &self.source {
-            Source::Rows(rows) => Arc::clone(rows),
-            Source::Placeholder => Arc::new(
-                (0..crate::data::PLACEHOLDER_ROWS)
-                    .map(crate::data::placeholder_row)
-                    .collect(),
-            ),
-        };
-        self.last_op = "Exporting rows…".into();
-        import::spawn_export(path, rows, self.import_tx.clone(), waker);
+        // The order of the grid, as shown.
+        let rows: Vec<Row> = (0..self.source.len())
+            .filter_map(|view| self.row_at(view))
+            .collect();
+        self.last_op = format!("Exporting {} rows…", thousands(rows.len()));
+        import::spawn_export(path, Arc::new(rows), self.import_tx.clone(), waker);
     }
 
     fn apply_import(&mut self, message: import::Msg) {
@@ -1708,23 +1706,18 @@ impl Bench {
                     self.start_sort();
                 }
                 log::info!("import: {count} rows from {name} in {ms:.0} ms");
-                self.last_op = format!(
-                    "Imported {} rows from {name} in {}",
-                    thousands(count),
-                    format_duration(ms)
-                );
+                self.last_op = format!("Imported {} from {name}", thousands(count));
             }
             import::Msg::Exported { name, rows, ms } => {
                 log::info!("export: {rows} rows to {name} in {ms:.0} ms");
-                self.last_op = format!(
-                    "Exported {} rows to {name} in {}",
-                    thousands(rows),
-                    format_duration(ms)
-                );
+                self.last_op = format!("Exported to {name} in {}", format_duration(ms));
             }
             import::Msg::Failed { what, name, error } => {
                 log::error!("could not {what} {name}: {error}");
-                self.last_op = format!("Could not {what} {name}: {error}");
+                self.last_op = match what {
+                    "export" => format!("Could not write {name}."),
+                    _ => format!("Could not read rows from {name}."),
+                };
             }
         }
     }
@@ -1809,6 +1802,10 @@ impl Bench {
             db::Msg::Failed(error) => {
                 log::error!("db: {error}");
                 self.db_status = format!("database error: {error}");
+                // The query ends here: the status bar and the empty state stop waiting for rows.
+                self.track = None;
+                self.insert_requested = None;
+                self.last_op = "Could not open the database.".into();
             }
         }
     }
@@ -2277,9 +2274,16 @@ impl Bench {
                 platform::fit_traffic_lights(MAIN_TITLE, platform::TITLE_BAR_HEIGHT);
             }
         }
-        if new_frame && self.router.current() == Route::Home {
+        // The Files page takes its own drops (`files_ui`).
+        if new_frame && self.router.current() != Route::Files {
+            let home = self.router.current() == Route::Home;
             for path in ui.dropped_files().to_vec() {
-                self.start_import(path);
+                if home && import::is_json(&path) {
+                    self.start_import(path);
+                } else {
+                    self.show_file(path);
+                    break;
+                }
             }
         }
         self.main_actions(ui);
@@ -2865,7 +2869,7 @@ impl Bench {
         if let Some((view, name)) = self.pending_delete.clone() {
             let confirmed = ui
                 .alert_dialog("delete-row", format_args!("Delete \u{201c}{name}\u{201d}?"))
-                .description("The row leaves the list. The database is not changed.")
+                .description("The row is removed from the list. The database is not changed.")
                 .confirm("Delete")
                 .danger()
                 .confirmed();
@@ -2923,9 +2927,7 @@ impl Bench {
             self.start_import(path);
         }
         if let Some(path) = first(ui.file_dialog_result("open_file")) {
-            self.files.set_waker(ui.waker());
-            self.files.open(path);
-            ui.open_window(files_window(), files_options());
+            self.show_file(path);
         }
         if let Some(path) = first(ui.file_dialog_result("folder")) {
             self.export_dir = Some(path);
@@ -3123,7 +3125,7 @@ impl Bench {
         });
     }
 
-    /// Files route: the same view as the Files window.
+    /// Files route: the CSV table or the Markdown rows.
     fn files_ui(&mut self, ui: &mut Ui<'_>) {
         let left = self.sidebar_px + 5.0;
         self.files_view(ui, left);
@@ -3596,9 +3598,6 @@ impl Bench {
         } else if window == charts_window() {
             self.charts_seen = true;
             charts_ui::show(ui, &mut self.charts, 0.0);
-        } else if window == files_window() {
-            self.files_seen = true;
-            self.files_view(ui, 0.0);
         } else if window == editor_window() {
             self.editor_seen = true;
             self.editor_window_ui(ui);
@@ -3637,8 +3636,6 @@ impl Bench {
             ("Terminal".to_string(), "terminal".to_string())
         } else if window == charts_window() {
             ("Charts".to_string(), "charts".to_string())
-        } else if window == files_window() {
-            ("Files".to_string(), "files".to_string())
         } else if let Some(n) = child_number(window) {
             (child_title(n), format!("child-{n}"))
         } else {

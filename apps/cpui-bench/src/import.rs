@@ -26,7 +26,7 @@ pub enum Msg {
 }
 
 /// The file's name for messages.
-fn file_name(path: &Path) -> String {
+pub fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into(),
@@ -82,7 +82,7 @@ pub fn spawn_export(path: PathBuf, rows: std::sync::Arc<Vec<Row>>, tx: Sender<Ms
             let file = std::fs::File::create(&path).map_err(|error| error.to_string())?;
             let mut out = std::io::BufWriter::new(file);
             let values: Vec<serde_json::Value> = rows.iter().map(Row::json).collect();
-            serde_json::to_writer(&mut out, &values).map_err(|error| error.to_string())?;
+            serde_json::to_writer_pretty(&mut out, &values).map_err(|error| error.to_string())?;
             std::io::Write::flush(&mut out).map_err(|error| error.to_string())
         };
         let message = match write() {

@@ -1,4 +1,4 @@
-//! The views of the Files window and route: the CSV table and the Markdown rows, with the header
+//! The views of the Files page: the CSV table and the Markdown rows, with the header
 //! (file name, Watch, Cancel, Open File…) and the status bar around them.
 
 use std::time::Duration;
@@ -195,7 +195,7 @@ fn csv_view(ui: &mut Ui<'_>, files: &mut FilesState, left: f32) {
                 .unwrap_or(120.0)
         })
         .sum::<f32>()
-        .max(ui.window_size().0 - left)
+        .max(ui.window_size().0 - left - 24.0)
         + 24.0;
     let mut sort_changed = false;
     ui.scroll().flex_row().fill().children(|ui| {

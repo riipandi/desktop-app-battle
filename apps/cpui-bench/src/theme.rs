@@ -39,6 +39,15 @@ impl ThemeChoice {
         }
     }
 
+    /// The theme on screen: System shows High Contrast while "Increase contrast" is on.
+    pub fn shown(self, increase_contrast: bool) -> ThemeChoice {
+        if increase_contrast && self == ThemeChoice::System {
+            ThemeChoice::HighContrast
+        } else {
+            self
+        }
+    }
+
     pub fn id(self) -> &'static str {
         match self {
             ThemeChoice::System => "theme_system",
@@ -282,6 +291,9 @@ mod tests {
         let hc = palette(ThemeChoice::HighContrast, None, None);
         assert_eq!(hc.appearance, Appearance::Dark);
         assert_eq!(hc.dark.background, Color::hex(0x000000));
+        assert_eq!(ThemeChoice::System.shown(true), ThemeChoice::HighContrast);
+        assert_eq!(ThemeChoice::System.shown(false), ThemeChoice::System);
+        assert_eq!(ThemeChoice::Light.shown(true), ThemeChoice::Light);
         let file = palette(ThemeChoice::Dark, Some(LIGHT), None);
         assert_eq!(file.appearance, Appearance::Light);
         assert_eq!(file.background(true), Color::hex(0xFFFFFF));

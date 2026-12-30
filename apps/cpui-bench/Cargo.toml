@@ -25,7 +25,8 @@ tray-icon = "=0.29.0"
 ureq = "=3.6.1"
 cargo-packager-updater = "=0.2.3"
 serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
+# preserve_order: the exported fields keep the order of the columns.
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 libc = "=0.2.192"
 png = "=0.18.1"
 global-hotkey = "=0.11.0"

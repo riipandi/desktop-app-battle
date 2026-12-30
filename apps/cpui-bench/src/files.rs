@@ -1,4 +1,4 @@
-//! The Files window and route: state, background loading, sorting and watching. A CSV is parsed
+//! The Files page: state, background loading, sorting and watching. A CSV is parsed
 //! with the `csv` crate on a worker and streamed to the UI thread in chunks of rows, so the first
 //! rows are on screen while the rest still parse; a Markdown file is parsed and highlighted on a
 //! worker (`markdown.rs`). The window can watch the file (`notify`) and reload when it changes.

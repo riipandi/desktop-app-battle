@@ -630,6 +630,24 @@ fn counts_and_durations_follow_the_design_formats() {
 }
 
 #[test]
+fn a_database_that_does_not_open_ends_the_loading_state() {
+    let config = Config {
+        tray: false,
+        db: Some("/nonexistent/battle.db".into()),
+        ..Config::default()
+    };
+    let mut harness = Harness::new(Bench::new(config, default_keymap()));
+    harness.frame();
+    harness.app.start_query_limit(None, Some(10));
+    harness.wait_for("the error", |app| {
+        app.db_status.starts_with("database error")
+    });
+    harness.frame();
+    assert!(harness.has_label("No data loaded"));
+    assert!(harness.has_label("0 rows \u{b7} Could not open the database."));
+}
+
+#[test]
 fn the_empty_state_and_no_match_message_use_the_design_text() {
     // No database and no placeholder rows: nothing loaded.
     let config = Config {
@@ -1463,12 +1481,7 @@ fn dropping_a_json_file_imports_its_rows_off_the_ui_thread() {
         (row.id, row.name(), row.category()),
         (8, "dropped-b", "games")
     );
-    assert!(
-        harness
-            .app
-            .last_op
-            .starts_with("Imported 2 rows from rows.json in ")
-    );
+    assert!(harness.app.last_op.starts_with("Imported 2 from rows.json"));
     // A single object (what "Copy as JSON" puts on the clipboard) is one row.
     let single = drop_json(
         "one.json",
@@ -1481,13 +1494,17 @@ fn dropping_a_json_file_imports_its_rows_off_the_ui_thread() {
 #[test]
 fn dropping_the_wrong_kind_of_file_says_why() {
     let mut harness = Harness::new(bench(None));
-    harness.app.start_import(drop_json("notes.txt", "hello"));
-    assert_eq!(harness.app.last_op, "Only .json files can be imported");
+    harness.ctx.input.dropped = vec![drop_json("notes.txt", "hello")];
+    harness.frame();
+    assert_eq!(harness.app.router.current(), Route::Files);
+    assert!(harness.has_label("Could not open the file"));
+    harness.app.navigate(Route::Home);
     harness
         .app
         .start_import(drop_json("bad.json", "{ not json"));
     harness.wait_for("the failure", |app| {
-        app.last_op.starts_with("Could not import bad.json")
+        app.last_op
+            .starts_with("Could not read rows from bad.json.")
     });
     assert_eq!(
         harness.app.source.len(),
@@ -1549,7 +1566,7 @@ fn export_saves_the_rows_as_json_and_import_reads_them_back() {
         harness
             .app
             .last_op
-            .starts_with("Exported 10,000 rows to items.json in ")
+            .starts_with("Exported to items.json in ")
     );
     let written: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -1822,11 +1839,8 @@ fn files_dir(name: &str) -> PathBuf {
 }
 
 fn files_harness() -> Harness {
-    use crate::app::files_window;
     let mut harness = Harness::new(bench(None));
-    harness
-        .ctx
-        .set_windows(files_window(), &[Window::MAIN, files_window()]);
+    harness.app.navigate(Route::Files);
     harness.frame();
     harness
 }
@@ -1837,7 +1851,7 @@ fn files_ready(harness: &mut Harness) {
 }
 
 #[test]
-fn the_files_window_starts_empty_and_shows_a_csv_in_a_table() {
+fn the_files_page_starts_empty_and_shows_a_csv_in_a_table() {
     let dir = files_dir("csv");
     let path = dir.join("people.csv");
     std::fs::write(&path, "name,age\nAda,36\nGrace,45\n").unwrap();
@@ -1876,7 +1890,7 @@ fn a_header_click_sorts_the_csv_rows_off_the_ui_thread() {
 }
 
 #[test]
-fn the_files_window_renders_markdown_and_reloads_when_the_file_changes() {
+fn the_files_page_renders_markdown_and_reloads_when_the_file_changes() {
     let dir = files_dir("md");
     let path = dir.join("doc.md");
     std::fs::write(&path, "# First title\n\nSome **bold** text.\n").unwrap();
@@ -2202,6 +2216,17 @@ fn typed_text_and_special_keys_reach_the_program_as_terminal_bytes() {
     harness.frame();
     harness.ctx.input.keys.clear();
     assert_eq!(harness.app.terminal.sent, b"\x03\x1b[A");
+    // cpui reports a paste as text and as Cmd+V in one frame: the text must not be sent too.
+    harness.app.terminal.sent.clear();
+    harness.ctx.input.text = "pasted".into();
+    harness
+        .ctx
+        .input
+        .shortcuts
+        .push(cpui::Shortcut::command('v'));
+    harness.frame();
+    let sent = String::from_utf8_lossy(&harness.app.terminal.sent).into_owned();
+    assert!(!sent.contains("pasted"), "{sent}");
 }
 
 #[test]

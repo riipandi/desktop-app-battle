@@ -5,7 +5,6 @@ use cpui::Bitmap;
 
 pub const APP_NAME: &str = "Battle CPUI";
 pub const WINDOW_TITLE: &str = "About Battle CPUI";
-pub const COPYRIGHT: &str = "desktop-app-battle";
 pub const FRAMEWORK: &str = "CPUI";
 pub const DOCS_URL: &str = "https://cpui.io";
 pub const PROJECT_URL: &str = "https://github.com/riipandi/desktop-app-battle";

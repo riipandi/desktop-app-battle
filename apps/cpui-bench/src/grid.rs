@@ -15,8 +15,9 @@ use crate::data::Row;
 pub const TITLES: [&str; 5] = ["ID", "Name", "Category", "Price", "Created"];
 /// The database column behind each grid column, as the scenarios report it.
 pub const KEYS: [&str; 5] = ["id", "name", "category", "price", "created_at"];
-/// Declared widths in logical pixels (docs/design.md); Created takes the rest and Trend is `TREND_WIDTH`.
-pub const WIDTHS: [f32; 4] = [80.0, 190.0, 120.0, 96.0];
+/// Declared widths in logical pixels (docs/design.md; cpui adds a 12 px gap to each, and Name gives
+/// up a little more so that the longest date fits); Created takes the rest and Trend is `TREND_WIDTH`.
+pub const WIDTHS: [f32; 4] = [80.0, 176.0, 120.0, 96.0];
 /// The column the `table-resize` scenario drags, and its declared width.
 pub const NAME_COLUMN: usize = 1;
 pub const NAME_WIDTH: f32 = WIDTHS[NAME_COLUMN];

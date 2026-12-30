@@ -41,7 +41,7 @@ const TOP: f32 = 8.0;
 const BOTTOM: f32 = 8.0;
 /// A point this close to the pointer (px) is the hovered one.
 const HOVER_RADIUS: f32 = 8.0;
-/// Scroll that zooms by a factor of two with Cmd held, and the pan per scroll unit.
+/// How much one point of scroll with Cmd held zooms (up zooms in, as in the other apps).
 const ZOOM_PER_SCROLL: f32 = 0.004;
 
 fn line_plot(rect: Rect) -> Rect {
@@ -311,7 +311,7 @@ fn handle_input(ui: &Ui<'_>, charts: &mut ChartsState) {
                 let about = charts.view.to_data(plot, at.0, at.1);
                 charts
                     .view
-                    .zoom((-input.scroll * ZOOM_PER_SCROLL).exp(), about);
+                    .zoom((input.scroll * ZOOM_PER_SCROLL).exp(), about);
             } else if input.scroll != 0.0 || input.scroll_x != 0.0 {
                 let view = charts.view;
                 charts.view.pan(
