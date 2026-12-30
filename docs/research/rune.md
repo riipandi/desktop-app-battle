@@ -697,7 +697,7 @@ for apps without their own.
   `update available: vX` after the manifest check; the `update-check` scenario additionally
   downloads the tiny fixture payload and verifies it (`payload_verify_ms`, `payload_signature_ok`).
   The tampered manifest is rejected (`payload_signature_ok: false`).
-- "Install update" (shown once an update is found) runs download, verify, install and
+- "Install and Relaunch" (shown once an update is found) runs download, verify, install and
   `tx.relaunch()`. The button path was not clicked in a bundle. The same calls run in the
   windowless `--scenario=update-install` (`update::install_scenario`): check, `Update::download`,
   `Update::install`, one JSON line, then the process spawns its own executable with
@@ -2155,6 +2155,15 @@ history; the other agents were compiling at the same time on this machine.
   - Build: no friction in the logger itself. Several `Err(_)` arms dropped the error text, so
     the result is logged before it is mapped to the error banner.
   - AI-assistant fit: 0 invented APIs.
+- **2026-12-30, checks with a real pointer.** Three things the headless tests could not show:
+  - Every file dialog did nothing. `tx.open_file` and `tx.save_file` need the feature
+    `native-file-dialog`, which is off by default; without it the error goes to the callback only,
+    and nothing is printed. The tests passed, because `resolve_file_dialog` answers for the panel.
+  - `Tx::set_color_scheme` changes the window of the handler only. Child windows stayed light until
+    the app used `AppHandle::set_color_scheme`.
+  - `Tx::scroll_to_y` with a key that is not a scroll area does nothing and reports nothing. The
+    grid needs the full key of its inner viewport (`list/viewport-scroll-area/viewport`), so the
+    `scroll` scenario measured a still grid for three weeks (KI-166).
 
 ## Quick benchmark follow-up
 

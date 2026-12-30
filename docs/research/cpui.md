@@ -2209,6 +2209,11 @@ Friction log, in the order it happened. Times are rough.
     messages are applied (`apply_db`, `apply_http`, `Files::apply`), so the durations come from the
     messages already there and the UI thread logs only once per operation.
 
+**2026-12-30, checks with a real pointer.** `cpui-notify` 0.4.3 asks for notification permission
+with alert and sound only. Once that is given, macOS hides the Dock badge although
+`dockTile.badgeLabel` is set, and no call returns an error (KI-172). Increase contrast has no API in
+cpui; the app polls `NSWorkspace` every 30 frames and when a window becomes active.
+
 ## Next steps
 
 Phase 2 batch C is built for cpui, with tests, scenarios and ledger cells: Files window (16),
