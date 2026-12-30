@@ -11,6 +11,7 @@ code and the comparison stays fair. They are plain Rust with no framework types 
 | `term_input.rs`    | `apps/<key>-bench/src/term_input.rs`    | Key, paste, and mouse encoder for the embedded terminal (KI-026), item 19                                                                   |
 | `app_log.rs`       | `apps/<key>-bench/src/app_log.rs`       | App data and log folders (`APP_DATA_DIR`, `APP_LOG_DIR`) and the file logger                                                                |
 | `launch_events.rs` | `apps/<key>-bench/src/launch_events.rs` | Reads the link or file a second process was launched for, so it can pass it on (KI-164); no unit tests, checked with two copies of a bundle |
+| `scatter_view.rs`  | `apps/<key>-bench/src/scatter_view.rs`  | The pan and zoom path of `chart-interact`, so every app draws the same points (KI-166)                                                      |
 
 ## Use
 
