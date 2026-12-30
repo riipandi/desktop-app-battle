@@ -11,18 +11,14 @@ use serde_json::{Map, Value, json};
 
 use super::{SETTLE, fail, insert_percentiles, run_stage_age};
 use crate::app::Bench;
-use crate::charts::{self, DOMAIN, HoverProbe, POINTS_PER_S, SERIES, View};
+use crate::charts::{self, HoverProbe, POINTS_PER_S, SERIES, View};
 use crate::cli::Scenario;
 use crate::metrics::{self, ms};
+use crate::scatter_view;
 
 /// `chart-interact`: probes, the pause between two, and the pan and zoom phases.
 const HOVER_PROBES: usize = 100;
 const HOVER_PAUSE: Duration = Duration::from_millis(100);
-const PAN_SECONDS: f64 = 1.0;
-const ZOOM_SECONDS: f64 = 1.0;
-/// The widest view of the pan (half the domain) and the deepest zoom (16 times).
-const PAN_VIEW: f32 = DOMAIN / 2.0;
-const ZOOM_DEPTH: f32 = 16.0;
 
 impl Bench {
     fn charts_ready(&self) -> bool {
@@ -146,26 +142,14 @@ impl Bench {
             }
             (Scenario::ChartInteract, 5) => {
                 let started = self.run().mark.unwrap_or(now);
-                let e = now.duration_since(started).as_secs_f64();
-                if e < PAN_SECONDS {
-                    // Pan: a half-domain view sweeps from the left edge to the right edge.
-                    let x0 = (e / PAN_SECONDS) as f32 * (DOMAIN - PAN_VIEW);
+                let e = now.duration_since(started).as_secs_f32();
+                if e < scatter_view::PAN_SECONDS + scatter_view::ZOOM_SECONDS {
+                    let [x0, y0, size] = scatter_view::at(e);
                     self.charts.view = View {
                         x0,
-                        x1: x0 + PAN_VIEW,
-                        y0: DOMAIN / 4.0,
-                        y1: DOMAIN / 4.0 + PAN_VIEW,
-                    };
-                } else if e < PAN_SECONDS + ZOOM_SECONDS {
-                    // Zoom: in to 1/16 of the domain and back out, around the center.
-                    let z = ((e - PAN_SECONDS) / ZOOM_SECONDS) as f32;
-                    let size = DOMAIN * ZOOM_DEPTH.powf(-(std::f32::consts::PI * z).sin());
-                    let c = DOMAIN / 2.0;
-                    self.charts.view = View {
-                        x0: c - size / 2.0,
-                        x1: c + size / 2.0,
-                        y0: c - size / 2.0,
-                        y1: c + size / 2.0,
+                        x1: x0 + size,
+                        y0,
+                        y1: y0 + size,
                     };
                 } else {
                     let times: Vec<f64> =
@@ -179,7 +163,7 @@ impl Bench {
                     insert_percentiles(&mut extra, "hover_to_visible_ms", &times, true);
                     extra.insert(
                         "pan_zoom_ms".into(),
-                        json!((PAN_SECONDS + ZOOM_SECONDS) * 1000.0),
+                        json!((scatter_view::PAN_SECONDS + scatter_view::ZOOM_SECONDS) * 1000.0),
                     );
                     self.run().notes.push(
                         "the pointer is set from the scenario (cpui cannot inject pointer \

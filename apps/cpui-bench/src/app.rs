@@ -837,9 +837,9 @@ impl Bench {
                 self.files.set_waker(waker.clone());
                 self.files.open(path);
             }
-            // The grid starts with the first rows of the database; scenarios and screenshot
-            // states load what they need themselves.
-            if self.cfg.db.is_some() && self.cfg.scenario.is_none() && self.cfg.state.is_none() {
+            // The grid starts with the first rows of the database, in scenarios too (as in the
+            // other apps, so all measure the same screen); screenshot states load their own.
+            if self.cfg.db.is_some() && self.cfg.state.is_none() {
                 self.start_query_limit(None, Some(INITIAL_ROWS));
             }
         }

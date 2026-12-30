@@ -26,7 +26,7 @@ pub const CATEGORIES: usize = 8;
 /// Both axes of the scatter plot run from 0 to 100 in the seed data.
 pub const DOMAIN: f32 = 100.0;
 /// The most the scatter plot zooms in: a view this many times narrower than the domain.
-pub const MAX_ZOOM: f32 = 32.0;
+pub const MAX_ZOOM: f32 = 64.0;
 
 /// Every point of the four `metrics` series, for the sparklines.
 pub struct MetricsData {

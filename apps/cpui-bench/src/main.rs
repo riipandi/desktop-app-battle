@@ -34,6 +34,7 @@ mod metrics;
 mod motion;
 mod platform;
 mod router;
+mod scatter_view;
 mod scenario;
 mod scrollbar;
 mod settings;

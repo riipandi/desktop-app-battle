@@ -685,7 +685,7 @@ impl Bench {
             (Scenario::Scroll, 1) => {
                 let started = self.run().mark.unwrap_or(now);
                 let elapsed = now.duration_since(started).as_secs_f64();
-                let rows = crate::data::PLACEHOLDER_ROWS;
+                let rows = self.source.len().max(1);
                 // The table scrolls a changed selection into view: that is the programmatic scroll.
                 self.selected = Some((elapsed * SCROLL_ROWS_PER_S) as usize % rows);
                 if elapsed >= self.cfg.duration {
