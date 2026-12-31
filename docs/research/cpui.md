@@ -2211,8 +2211,10 @@ Friction log, in the order it happened. Times are rough.
 
 **2026-12-30, checks with a real pointer.** `cpui-notify` 0.4.3 asks for notification permission
 with alert and sound only. Once that is given, macOS hides the Dock badge although
-`dockTile.badgeLabel` is set, and no call returns an error (KI-172). Increase contrast has no API in
-cpui; the app polls `NSWorkspace` every 30 frames and when a window becomes active.
+`dockTile.badgeLabel` is set, and no call returns an error (KI-172). The app now calls
+`requestAuthorizationWithOptions:` itself with the badge option (through `objc2` and `block2`)
+before `cpui-notify` does. Increase contrast has no API in cpui; the app polls `NSWorkspace` every
+30 frames and when a window becomes active.
 
 ## Next steps
 

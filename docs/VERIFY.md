@@ -7,11 +7,11 @@ gestures, and System Settings changes that scripts cannot make. Each row points 
 Mark each cell `pass`, `fail` (add a note), or `n/a`, then tell the main session; it moves the KI
 entry and the ledger cell.
 
-Cells marked `auto` need nobody: on 2026-12-30 an agent ran the check on the four bundles in `dist/`
-with a real pointer, real key presses, System Events, real changes in System Settings (all put back
-afterwards), and screenshots. For Keep Running the Dock click was replaced by `open -a`, which sends
-the same reopen event. `fail` and `n/a` cells have a note under their table. An empty cell needs a
-person.
+Cells marked `auto` need nobody: on 2026-12-30 and 2026-12-31 an agent ran the check on the four
+bundles in `dist/` with a real pointer, real key presses, System Events, real changes in System
+Settings (all put back afterwards), and screenshots. For Keep Running the Dock click was replaced by
+`open -a`, which sends the same reopen event. `fail` and `n/a` cells have a note under their table.
+An empty cell needs a person.
 
 ## Before you start
 
@@ -30,7 +30,7 @@ person.
 | Tray icon readable on a light menu bar                                                                     |      |      |      |           | KI-041                         |
 | Tray-only mode: Show from the tray brings the window to the front                                          | auto | auto | auto | auto      | KI-044, KI-045                 |
 | Dock: right-click → Open Window                                                                            | auto | auto | auto | auto      | KI-115, KI-117, KI-131         |
-| Dock: the badge counts child windows                                                                       | auto | fail | auto | auto      | KI-115, KI-117, KI-131, KI-172 |
+| Dock: the badge counts child windows                                                                       | auto | auto | auto | auto      | KI-115, KI-117, KI-131, KI-172 |
 | Settings → Launch at Login, then log out and in                                                            |      |      |      |           | KI-117, KI-131                 |
 | App menu → About with Option held opens the standard About panel                                           | auto | auto | auto | auto      | KI-046                         |
 | Services submenu filled                                                                                    | auto | auto | auto | auto      | KI-040                         |
@@ -42,8 +42,6 @@ person.
 | Tray-only with a window open: menu bar shows; Dock icon shows until the last window closes                 | auto | auto | auto | auto      |                                |
 | Keep Running When Closed on, regular mode: close main keeps Dock and tray; Dock click reopens; Cmd+Q quits | auto | auto | auto | auto      |                                |
 
-- CPUI badge: the count is set, but the notification permission it asks for has no badge option, so
-  macOS hides it (KI-172).
 - GPUI and GPUI Fast: the first double-click fills the screen; a second one does not bring the old
   size back (KI-171).
 
