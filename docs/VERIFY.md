@@ -13,6 +13,9 @@ Settings (all put back afterwards), and screenshots. For Keep Running the Dock c
 `open -a`, which sends the same reopen event. `fail` and `n/a` cells have a note under their table.
 An empty cell needs a person.
 
+For the swipe, open another page from Home first, so there is a page to go back to. Files keeps
+sideways scrolling for the CSV table.
+
 ## Before you start
 
 1. `make bundles`, then open the apps from `dist/` (deep links and Dock items need the bundle).
@@ -27,7 +30,7 @@ An empty cell needs a person.
 | ---------------------------------------------------------------------------------------------------------- | ---- | ---- | ---- | --------- | ------------------------------ |
 | Tray menu: Show, Hide, Open Window, Check for Updates…, Hide from Dock                                     | auto | auto | auto | auto      | KI-040, KI-045                 |
 | Tray icon readable on a dark menu bar                                                                      | auto | auto | auto | auto      | KI-041                         |
-| Tray icon readable on a light menu bar                                                                     |      |      |      |           | KI-041                         |
+| Tray icon readable on a light menu bar                                                                     |      | pass | pass |           | KI-041                         |
 | Tray-only mode: Show from the tray brings the window to the front                                          | auto | auto | auto | auto      | KI-044, KI-045                 |
 | Dock: right-click → Open Window                                                                            | auto | auto | auto | auto      | KI-115, KI-117, KI-131         |
 | Dock: the badge counts child windows                                                                       | auto | auto | auto | auto      | KI-115, KI-117, KI-131, KI-172 |
@@ -60,7 +63,7 @@ An empty cell needs a person.
 | --------------------------------------------------------- | ---- | ---- | ---- | --------- | ---------------------- |
 | Two-finger swipe goes back                                |      |      |      |           | KI-058, KI-069         |
 | Mouse back button goes back                               | auto | n/a  | auto | auto      | KI-057, KI-058, KI-069 |
-| Charts: pinch to zoom the scatter plot                    |      | n/a  |      |           | KI-102, KI-122         |
+| Charts: pinch to zoom the scatter plot                    |      | n/a  | pass |           | KI-102, KI-122         |
 | Charts: Cmd-scroll zooms and scroll pans the scatter plot | auto | auto | auto | auto      | KI-122                 |
 | Sidebar divider dragged below 120 px collapses it         | auto | auto | auto | auto      | KI-087, KI-120         |
 | Scrollbar thumb drag                                      | auto | auto | auto | auto      | KI-104, KI-125         |
@@ -76,9 +79,9 @@ An empty cell needs a person.
 | Appearance light ↔ dark: every open window follows                      | auto | auto | auto | auto      | KI-043                 |
 | Accent color change; Increase contrast picks High Contrast under System | auto | auto | auto | auto      | KI-060, KI-073         |
 | Reduce Motion on: the sidebar jumps instead of sliding                  | auto | auto | auto | auto      | KI-087, KI-120, KI-135 |
-| Reduce Motion on: banners, windows, and chart bars do not move or scale |      |      |      |           | KI-087, KI-120, KI-135 |
+| Reduce Motion on: banners, windows, and chart bars do not move or scale |      | pass | pass |           | KI-087, KI-120, KI-135 |
 | Show scroll bars: When scrolling, Always                                | auto | n/a  | auto | auto      | KI-104, KI-123, KI-125 |
-| Show scroll bars: Automatic (follows the pointing device)               |      |      |      |           | KI-104, KI-125         |
+| Show scroll bars: Automatic (follows the pointing device)               |      | pass | pass |           | KI-104, KI-125         |
 
 - CPUI has no always-visible scroll bar in the grid (KI-123).
 
@@ -92,7 +95,7 @@ An empty cell needs a person.
 | Drag a row out to Finder                                                                 | auto | n/a  | auto | auto      | KI-075, KI-097         |
 | Delete Row asks for confirmation                                                         | auto | auto | auto | auto      | KI-097                 |
 | Watch: an editor saving the open file reloads the view                                   | auto | auto | auto | auto      | KI-112                 |
-| Insert 10,000 Rows shows a notification; its Show button opens the app                   |      |      |      |           | KI-081, KI-089, KI-097 |
+| Insert 10,000 Rows shows a notification; its Show button opens the app                   |      | pass | pass |           | KI-081, KI-089, KI-097 |
 
 - CPUI has no drag source (KI-075).
 
@@ -100,10 +103,10 @@ An empty cell needs a person.
 
 | Check                                                               | Rune | CPUI | GPUI | GPUI Fast | KI                     |
 | ------------------------------------------------------------------- | ---- | ---- | ---- | --------- | ---------------------- |
-| Japanese and Pinyin composition in the search box and the editor    |      |      |      |           | KI-071, KI-072, KI-093 |
+| Japanese and Pinyin composition in the search box and the editor    |      | pass | pass |           | KI-071, KI-072, KI-093 |
 | Terminal: type in the shell, select with the mouse, Cmd+C and Cmd+V | auto | auto | auto | auto      | KI-107, KI-127         |
-| Terminal: Japanese and Pinyin composition                           |      |      |      |           | KI-107, KI-127         |
-| VoiceOver reads the toolbar, the search box, and the grid rows      |      |      |      |           | KI-053, KI-071, KI-093 |
+| Terminal: Japanese and Pinyin composition                           |      | pass |      |           | KI-107, KI-127         |
+| VoiceOver reads the toolbar, the search box, and the grid rows      |      | pass | pass |           | KI-053, KI-071, KI-093 |
 
 ## Update, links, and storage
 
@@ -111,10 +114,10 @@ An empty cell needs a person.
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ---- | ---- | --------- | ---------------------- |
 | Check for Updates… → Install and Relaunch (needs `make update-e2e` setup)                                                                                 | auto | auto | auto | auto      | KI-136                 |
 | `battle-<key>://row/12` sent with `open -a <bundle>` opens the row in that app                                                                            | auto | auto | auto | auto      | KI-114, KI-117, KI-130 |
-| The same link clicked in Safari                                                                                                                           |      |      |      |           | KI-114, KI-117, KI-130 |
+| The same link clicked in Safari                                                                                                                           |      | pass | pass |           | KI-114, KI-117, KI-130 |
 | Second launch brings the first window forward from behind another app                                                                                     | auto | auto | auto | auto      | KI-114, KI-130         |
-| Keychain token from the bundled app; access prompt if any                                                                                                 |      |      |      |           | KI-132                 |
-| Installed app after `make install-data`: grid loads `battle.db`; Help → Show Log Folder opens `~/Library/Logs/dev.battle.<key>` with startup and DB lines |      |      |      |           |                        |
+| Keychain token from the bundled app; access prompt if any                                                                                                 |      | pass | pass |           | KI-132                 |
+| Installed app after `make install-data`: grid loads `battle.db`; Help → Show Log Folder opens `~/Library/Logs/dev.battle.<key>` with startup and DB lines |      | pass | pass |           |                        |
 
 ## Recordings
 

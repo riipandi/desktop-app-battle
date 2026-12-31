@@ -999,10 +999,11 @@ tests and by the `routes` scenario; a physical swipe, mouse button and Cmd+[ pre
   Files and Editor are placeholders with a disabled action until items 16 and 3 give them content.
 - Back and forward: `cmd+[` and `cmd+]` are `nav_back` and `nav_forward` in the keymap (rebindable
   with `--keymap`), handled by the main window's `on_key` after a focused field passes the key up.
-  Rune has no swipe-gesture event for the page: the root `El::on_wheel` accumulates horizontal
-  precise scroll (120 px, only when `|dx| > 2|dy|`) and `El::on_button` takes the mouse Back and
-  Forward buttons (`input/canvas_input.rs`). Rune's `on_edge_drag` is touch-only ("a mouse never
-  starts an edge drag").
+  (Changed in KI-177: a handler must take a gesture from its first delta, or Rune gives it to the
+  scroll views; now `shared/swipe.rs`.) Rune has no swipe-gesture event for the page: the root
+  `El::on_wheel` accumulates horizontal precise scroll (120 px, only when `|dx| > 2|dy|`) and
+  `El::on_button` takes the mouse Back and Forward buttons (`input/canvas_input.rs`). Rune's
+  `on_edge_drag` is touch-only ("a mouse never starts an edge drag").
 - Per-route state: the search text lives in the titlebar's `TextEdit` in `State`, so Home keeps it.
   The grid's scroll offset is not readable from outside `Table` (its viewport is internal), so
   leaving Home runs two `Tx::read_layout` reads (`viewport` and `rows`, key paths resolve by plain

@@ -1040,10 +1040,10 @@ Verdict: **no router in GPUI 0.2.2; hand-built (`router.rs` 140 lines with tests
   page of the current route. `--route=<path>` sets the start route (an unknown path exits with
   status 2).
 - Back and forward: `cmd-[` and `cmd-]` are key bindings (`nav_back`, `nav_forward`, rebindable with
-  `--keymap`). The trackpad swipe needs no platform code: GPUI 0.2.2 maps `swipeWithEvent:` to a
-  `MouseButton::Navigate(Back | Forward)` press (`platform/mac/events.rs:188`, the same event a
-  mouse back button sends), and the root div handles it with `on_mouse_down`. A test sends that
-  press. No menu item was added: AGENTS.md lists none.
+  `--keymap`). The trackpad swipe was fixed later (KI-177: two fingers arrive as scrolling). First
+  version: GPUI 0.2.2 maps `swipeWithEvent:` to a `MouseButton::Navigate(Back | Forward)` press
+  (`platform/mac/events.rs:188`, the same event a mouse back button sends), and the root div handles
+  it with `on_mouse_down`. A test sends that press. No menu item was added: AGENTS.md lists none.
 - Per-route state: Home is the grid, the scroll handle and the search box, all owned by `MainView`,
   so they survive a visit elsewhere (test: scroll offset and the text `delta` are the same after
   Settings or About). Settings is a view entity built on entering and dropped on leaving (test

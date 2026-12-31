@@ -903,8 +903,8 @@ dark: `Window::appearance`, `observe_window_appearance`; forced chrome appearanc
 
 ## Screen and page routing
 
-Level: own code. No router. Swipe navigation arrives as `MouseButton::Navigate` as in 0.2.2
-(`gpui_macos/src/events.rs`).
+Level: own code. No router. A two-finger swipe arrives as scrolling (KI-177); only a three-finger
+swipe arrives as `MouseButton::Navigate`, as in 0.2.2 (`gpui_macos/src/events.rs`).
 
 ## Web view embedding
 

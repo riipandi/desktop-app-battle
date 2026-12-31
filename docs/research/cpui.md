@@ -1196,11 +1196,12 @@ Verdict: **no router in cpui; hand-built** (`apps/cpui-bench/src/router.rs`, 150
   `/data` and `/item/42` into values for `--route=<path>`. A detail route highlights the Home entry.
 - Back and forward: the actions `go_back` (`mod-[`) and `go_forward` (`mod-]`) are in the keymap, so
   `--keymap` can rebind them. Both are tested headless.
-- Trackpad swipe: **partial and unverified on hardware.** cpui gets no swipe gesture and no mouse
-  back/forward buttons (`app/view.rs` handles `MouseButton::Left` and `Right` only). A two-finger
-  horizontal swipe arrives as `Input::scroll_x`; the app adds it up, goes back or forward after 120
-  px and ignores the inertia events that follow (250 ms of quiet re-arms it). The headless test
-  pushes synthetic `scroll_x`. Shift plus wheel also produces `scroll_x` and is ignored.
+- Trackpad swipe: **partial and unverified on hardware** (now `shared/swipe.rs`, 80 px, not on
+  Files; KI-177). cpui gets no swipe gesture and no mouse back/forward buttons (`app/view.rs`
+  handles `MouseButton::Left` and `Right` only). A two-finger horizontal swipe arrives as
+  `Input::scroll_x`; the app adds it up, goes back or forward after 120 px and ignores the inertia
+  events that follow (250 ms of quiet re-arms it). The headless test pushes synthetic `scroll_x`.
+  Shift plus wheel also produces `scroll_x` and is ignored.
 - **Home keeps its state.** The search text and the selection are fields of the app, so they live
   on. The scroll position does not: cpui drops the scroll state of any widget not drawn in a frame
   (`context.rs:1162-1168`), and `Table` has no public scroll offset. The app records the last row
