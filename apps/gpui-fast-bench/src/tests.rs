@@ -1582,6 +1582,35 @@ fn ui_import_dialog_imports_the_chosen_file(cx: &mut TestAppContext) {
     assert!(status.contains("Imported 1 from"), "{status}");
 }
 
+/// Choose Database: the rows, the Trend column and an open Charts window read the chosen file.
+#[gpui::test]
+fn ui_choose_database_reloads_the_trend_and_the_charts(cx: &mut TestAppContext) {
+    let (main, visual) = open_main(cx, None);
+    main.update(visual, |view, _, cx| view.open_charts_window(cx))
+        .expect("charts");
+    visual.run_until_parked();
+    main.update(visual, |view, window, cx| view.choose_database(window, cx))
+        .expect("choose");
+    visual.run_until_parked();
+    let chosen = crate::charts::tests::database("choose");
+    visual.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    visual.run_until_parked();
+    let (rows, trend) = main
+        .read_with(visual, |view, _| (view.row_count(), view.metrics.is_some()))
+        .expect("read");
+    assert_eq!(rows, 200);
+    assert!(trend, "the Trend column reads the chosen file");
+    let points = visual.update(|_, cx| {
+        cx.windows()
+            .into_iter()
+            .find_map(|w| w.downcast::<crate::charts::ChartsView>())
+            .expect("the Charts window")
+            .read_with(cx, |view, _| view.points_len())
+            .expect("read charts")
+    });
+    assert_eq!(points, 200);
+}
+
 /// "Insert 10,000 Rows" tells the notifier once it has finished, with the row counts.
 #[gpui::test]
 fn ui_finished_insert_sends_a_notification(cx: &mut TestAppContext) {
