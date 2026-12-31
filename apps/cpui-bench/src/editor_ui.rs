@@ -67,6 +67,9 @@ pub struct EditorState {
     focused: bool,
     dragging: bool,
     pub want_focus: bool,
+    /// Byte offset the caret of the plain text goes to in the next pass.
+    plain_caret: Option<usize>,
+    pub caret_placed: bool,
     last_click: Option<(Instant, usize)>,
     rx: Option<Receiver<Result<Loaded, String>>>,
     pub dir: Option<PathBuf>,
@@ -97,6 +100,8 @@ impl EditorState {
             focused: false,
             dragging: false,
             want_focus: false,
+            plain_caret: None,
+            caret_placed: false,
             last_click: None,
             rx: None,
             dir,
@@ -170,6 +175,23 @@ impl EditorState {
 
     pub fn lines(&self) -> usize {
         self.code.as_ref().map_or(0, Editor::line_count)
+    }
+
+    /// Puts the caret of both views at the start of `line` (from 0), on screen.
+    pub fn place_caret(&mut self, line: usize) {
+        self.caret_placed = true;
+        self.plain_caret = Some(
+            self.plain
+                .split_inclusive('\n')
+                .take(line)
+                .map(str::len)
+                .sum(),
+        );
+        if let Some(code) = &mut self.code {
+            code.place(Pos { line, col: 0 }, false);
+            let half = self.rect.map_or(400.0, |r| r.h) / 2.0;
+            self.scroll = (code.caret.line as f32 * LINE_HEIGHT - half).max(0.0);
+        }
     }
 
     /// Select all and delete, as Cmd+A then Backspace do; returns the version that shows it.
@@ -303,6 +325,9 @@ fn plain_view(ui: &mut Ui<'_>, state: &mut EditorState, height: f32) {
             .response();
         if std::mem::take(&mut state.want_focus) {
             ui.focus(&response);
+        }
+        if let Some(at) = state.plain_caret.take() {
+            ui.select_text(&response, at..at);
         }
         state.focused = response.focused();
         state.seen = state.plain.len() as u64;

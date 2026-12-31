@@ -198,6 +198,8 @@ fn csv_view(ui: &mut Ui<'_>, files: &mut FilesState, left: f32) {
         .max(ui.window_size().0 - left - 24.0)
         + 24.0;
     let mut sort_changed = false;
+    let watching = files.probe.is_some();
+    let mut texts: Vec<String> = Vec::new();
     ui.scroll().flex_row().fill().children(|ui| {
         ui.column().w(total).h_fill().children(|ui| {
             let table = ui
@@ -215,6 +217,9 @@ fn csv_view(ui: &mut Ui<'_>, files: &mut FilesState, left: f32) {
                     };
                     for col in 0..count {
                         let text = csv.cell(row, col);
+                        if watching {
+                            texts.push(text.to_string());
+                        }
                         if text.contains('\n') {
                             cells.text(text.replace('\n', " "));
                         } else {
@@ -233,6 +238,9 @@ fn csv_view(ui: &mut Ui<'_>, files: &mut FilesState, left: f32) {
     files.csv.sort = sort;
     if drew {
         files.note_drawn();
+    }
+    for text in texts {
+        files.note_text(&text);
     }
     if sort_changed {
         files.start_sort();

@@ -15,8 +15,9 @@ use crate::cli::{Scenario, State};
 use crate::files::{Phase, Probe};
 use crate::markdown::ROW_H;
 use crate::metrics::{self, ms};
+use crate::workload::{sweep, watch_csv};
 
-/// `md-scroll` moves the document this many pixels per second (wrapping at the end).
+/// `md-scroll` moves the document this many pixels per second (turning around at the ends).
 pub const SCROLL_PX_PER_S: f64 = 2_000.0;
 /// `file-watch`: writes per run, and the pause before each.
 const WATCH_WRITES: usize = 20;
@@ -190,8 +191,8 @@ impl Bench {
             (Scenario::MdScroll, 2) => {
                 let started = self.run().mark.unwrap_or(now);
                 let elapsed = now.duration_since(started).as_secs_f64();
-                let rows = self.files.md.row_count().max(1);
-                let row = (elapsed * SCROLL_PX_PER_S / f64::from(ROW_H)) as usize % rows;
+                let last = self.files.md.row_count().saturating_sub(1) as f64;
+                let row = sweep(elapsed * SCROLL_PX_PER_S / f64::from(ROW_H), last) as usize;
                 self.files.scroll_to = Some(row);
                 if elapsed >= self.cfg.duration {
                     let mut extra = self.run().extra_pending.take().unwrap_or_default();
@@ -208,18 +209,18 @@ impl Bench {
             }
 
             // file-watch: rewrite the watched file twenty times, 250 ms apart, and time each
-            // write to the first frame that shows its new heading.
+            // write to the first frame that shows its new row.
             (Scenario::FileWatch, 0) if settled => {
                 let dir =
                     std::env::temp_dir().join(format!("cpui-bench-watch-{}", std::process::id()));
                 if std::fs::create_dir_all(&dir).is_err() {
                     fail("cannot create the watch folder");
                 }
-                let path = dir.join("watched.md");
-                write_revision(&path, 0);
+                let path = dir.join("watch.csv");
+                write_rows(&path, 1);
                 self.run().scratch = Some(dir);
                 self.files.probe = Some(Probe {
-                    text: "revision 0.".into(),
+                    text: "row-1".into(),
                     written: now,
                     visible: None,
                 });
@@ -242,16 +243,16 @@ impl Bench {
                 }
             }
             (Scenario::FileWatch, 2) if run_stage_age(&self.scenario) >= WATCH_PAUSE => {
-                let n = self.run().index + 1;
+                let rows = self.run().index + 2;
                 let Some(path) = self.files.path.clone() else {
                     fail("the watched file is gone")
                 };
                 self.files.probe = Some(Probe {
-                    text: format!("revision {n}."),
+                    text: format!("row-{rows}"),
                     written: Instant::now(),
                     visible: None,
                 });
-                write_revision(&path, n);
+                write_rows(&path, rows);
                 self.run().goto(3);
             }
             (Scenario::FileWatch, 3) => {
@@ -269,9 +270,9 @@ impl Bench {
                         super::insert_percentiles(&mut extra, "write_to_visible_ms", &times, true);
                         extra.insert("watcher".into(), json!("notify"));
                         run.notes.push(
-                            "each write is a temp file renamed over the watched Markdown file; \
+                            "each write is a temp file renamed over a small CSV (2 to 21 rows); \
                              the clock starts at the write call and stops at the first presented \
-                             frame whose rows contain the new heading"
+                             frame that draws the new row"
                                 .into(),
                         );
                         if let Some(dir) = run.scratch.take() {
@@ -331,16 +332,11 @@ impl Bench {
     }
 }
 
-/// Rewrites the watched file as revision `n`: written next to it and renamed over it, which is
-/// how most editors save, so a reader never sees half a file.
-fn write_revision(path: &std::path::Path, n: usize) {
-    let text = format!(
-        "# Watch revision {n}.\n\nThis file is rewritten by the file-watch scenario. The heading \
-         above names the revision the view must show.\n\n- written by the scenario\n- \
-         watched with notify\n"
-    );
-    let tmp = path.with_extension("md.tmp");
-    if std::fs::write(&tmp, text).is_err() || std::fs::rename(&tmp, path).is_err() {
+/// Rewrites the watched CSV with `rows` data rows: written next to it and renamed over it, which
+/// is how most editors save, so a reader never sees half a file.
+fn write_rows(path: &std::path::Path, rows: usize) {
+    let tmp = path.with_extension("csv.tmp");
+    if std::fs::write(&tmp, watch_csv(rows)).is_err() || std::fs::rename(&tmp, path).is_err() {
         fail("cannot write the watched file");
     }
 }

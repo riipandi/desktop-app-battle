@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::{SETTLE, fail, insert_percentiles, run_stage_age};
 use crate::app::Bench;
-use crate::charts::{self, HoverProbe, POINTS_PER_S, SERIES, View};
+use crate::charts::{self, HoverProbe, POINTS_PER_S, SERIES, Scene, View};
 use crate::cli::Scenario;
 use crate::metrics::{self, ms};
 use crate::scatter_view;
@@ -22,7 +22,13 @@ const HOVER_PAUSE: Duration = Duration::from_millis(100);
 
 impl Bench {
     fn charts_ready(&self) -> bool {
-        self.charts.drawn_frames > 0 && self.charts.rects.iter().all(Option::is_some)
+        let drawn = |n: usize| self.charts.rects[n].is_some();
+        self.charts.drawn_frames > 0
+            && match self.charts.scene {
+                Some(Scene::Live) => drawn(0),
+                Some(Scene::Scatter) => drawn(2),
+                None => (0..3).all(drawn),
+            }
     }
 
     pub(super) fn charts_scenario(
@@ -37,7 +43,11 @@ impl Bench {
             // chart-stream: show the charts, wait for the history, then run for the duration.
             (Scenario::ChartStream | Scenario::ChartInteract, 0) if settled => {
                 self.run().rss_before = metrics::rss_bytes();
-                self.charts.in_main = true;
+                self.charts.scene = Some(if kind == Scenario::ChartStream {
+                    Scene::Live
+                } else {
+                    Scene::Scatter
+                });
                 self.run().goto(1);
             }
             (Scenario::ChartStream, 1) => {
@@ -104,7 +114,7 @@ impl Bench {
                 else {
                     return true;
                 };
-                let point = (index * 997 + 13) % data.xs.len();
+                let point = index * 997 % data.xs.len();
                 let at = self
                     .charts
                     .view
@@ -169,8 +179,8 @@ impl Bench {
                         "the pointer is set from the scenario (cpui cannot inject pointer \
                          events), the plot finds the nearest of 100,000 points by a linear scan \
                          and the frame that paints the tooltip is the one counted; the pan and \
-                         zoom set the view on every frame and redraw every visible dot as a \
-                         stroke"
+                         zoom set the view on every frame and redraw every visible point as a 2 px \
+                         rectangle, in data order"
                             .into(),
                     );
                     self.finish(Some(ui), extra);

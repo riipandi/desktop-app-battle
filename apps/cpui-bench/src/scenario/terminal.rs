@@ -15,13 +15,12 @@ use crate::metrics::{self, ms};
 use crate::term_input::encode_text;
 use crate::terminal::SCROLLBACK;
 use crate::terminal_ui::EchoProbe;
+use crate::workload::{TERM_SHRINK, fill_program, flood_script};
 
 const ECHO_KEYS: usize = 100;
 const ECHO_PAUSE: Duration = Duration::from_millis(100);
 /// A return after this many typed characters keeps the line from wrapping.
 const ECHO_LINE: usize = 50;
-/// `term-resize`: the window gets this much narrower.
-const RESIZE_SHRINK: f32 = 320.0;
 /// The last line of `term-10mb.txt` starts with this number.
 const FLOOD_MARKER: &str = "00250875";
 
@@ -49,14 +48,7 @@ impl Bench {
             (Scenario::TermEcho | Scenario::TermResize, 0) if settled => {
                 self.terminal.command = Some(match kind {
                     Scenario::TermEcho => ("/bin/cat".to_string(), Vec::new()),
-                    _ => (
-                        "/usr/bin/awk".to_string(),
-                        vec![format!(
-                            "BEGIN {{ for (i = 1; i <= {SCROLLBACK}; i++) \
-                                 printf \"%08d %s\\n\", i, \"{}\" }}",
-                            "wrapped scrollback text ".repeat(4).trim_end()
-                        )],
-                    ),
+                    _ => ("/usr/bin/awk".to_string(), vec![fill_program(SCROLLBACK)]),
                 });
                 self.terminal.in_main = true;
                 self.run().goto(1);
@@ -65,18 +57,29 @@ impl Bench {
                 let Some(path) = self.files.fixture("term-10mb.txt") else {
                     fail("no terminal fixture: run scripts/file-fixtures.sh");
                 };
-                self.terminal.command =
-                    Some(("/bin/cat".into(), vec![path.to_string_lossy().into_owned()]));
+                self.terminal.command = Some((
+                    "/bin/sh".into(),
+                    vec!["-c".into(), flood_script(&path.to_string_lossy())],
+                ));
                 self.terminal.marker = Some(FLOOD_MARKER.into());
                 self.terminal.in_main = true;
-                self.begin_window();
-                self.run().mark = Some(now);
                 self.run().goto(1);
+            }
+            (Scenario::TermFlood, 1) => {
+                self.terminal_failed();
+                if self.terminal_ready() && run_stage_age(&self.scenario) >= SETTLE {
+                    self.begin_window();
+                    self.run().mark = Some(Instant::now());
+                    if let Some(term) = &self.terminal.term {
+                        term.write(b"\n".to_vec());
+                    }
+                    self.run().goto(2);
+                }
             }
 
             // term-flood: from the start of `cat` to the child's exit (every byte parsed), and to
             // the first frame that shows the final screen.
-            (Scenario::TermFlood, 1) => {
+            (Scenario::TermFlood, 2) => {
                 self.terminal_failed();
                 if let Some(visible) = self.terminal.final_visible
                     && let Some(exited) = self.terminal.term.as_ref().and_then(|t| t.exited_at())
@@ -100,7 +103,7 @@ impl Bench {
                     self.run().notes.push(format!(
                         "rio-vt reads the PTY and parses on its own thread; drain_done_ms ends \
                          when the engine reports the child's exit (all output parsed), \
-                         drain_visible_ms at the first row painted after the UI refreshed the \
+                         drain_visible_ms at the frame drawn after the UI refreshed the \
                          grid for it; the last line of the file {} on screen",
                         if marker { "was" } else { "was NOT" }
                     ));
@@ -164,7 +167,7 @@ impl Bench {
                     self.run().notes.push(
                         "the key is written to the PTY of /bin/cat, the tty driver echoes it, \
                          the reader thread parses it, the UI snapshots the changed row, and the \
-                         clock stops when that row is painted with the glyph; keys are 100 ms \
+                         clock stops at the presented frame with the glyph; keys are 100 ms \
                          apart and a return is sent after every 50 (not counted)"
                             .into(),
                     );
@@ -194,7 +197,7 @@ impl Bench {
                     self.begin_window();
                     self.run().mark = Some(Instant::now());
                     let (w, h) = ui.window_size();
-                    ui.set_window_size(w - RESIZE_SHRINK, h);
+                    ui.set_window_size(w - TERM_SHRINK, h);
                     self.run().goto(2);
                 }
             }
@@ -225,10 +228,10 @@ impl Bench {
                     );
                     extra.insert("rss_full_bytes".into(), json!(self.run_ref_rss_before()));
                     self.run().notes.push(format!(
-                        "10,000 lines of 105 characters fill the scrollback; the window is made \
-                         {RESIZE_SHRINK:.0} px narrower with Ui::set_window_size; resize_done_ms \
+                        "10,000 lines of 156 characters fill the scrollback; the window is made \
+                         {TERM_SHRINK:.0} px narrower with Ui::set_window_size; resize_done_ms \
                          is the call to the end of rio-vt's reflow (the reflow alone took \
-                         {took:.2} ms), resize_visible_ms the first row painted at the new size"
+                         {took:.2} ms), resize_visible_ms the first frame at the new size"
                     ));
                     self.finish(Some(ui), extra);
                 }

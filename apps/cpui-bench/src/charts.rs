@@ -190,8 +190,8 @@ pub struct ChartsState {
     pub probe: Option<HoverProbe>,
     pub dragging: Option<(f32, f32)>,
     pub error: Option<String>,
-    /// The charts replace the page of the main window (the stream and interact scenarios).
-    pub in_main: bool,
+    /// The chart a scenario shows alone instead of the page of the main window.
+    pub scene: Option<Scene>,
     pub reduce_motion: bool,
     /// Draw the live lines with one segment pair per pixel column instead of one per point.
     pub decimate: bool,
@@ -203,7 +203,13 @@ pub struct ChartsState {
     feed: Option<Arc<AtomicBool>>,
     /// Scratch buffers reused every frame.
     pub scratch: Vec<cpui::Stroke>,
-    pub dots: Vec<Vec<cpui::Stroke>>,
+}
+
+/// The chart `chart-stream` or `chart-interact` measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scene {
+    Live,
+    Scatter,
 }
 
 pub const BAR_SECONDS: f32 = 0.6;
@@ -233,7 +239,7 @@ impl ChartsState {
             probe: None,
             dragging: None,
             error: None,
-            in_main: false,
+            scene: None,
             reduce_motion: false,
             decimate,
             drawn_frames: 0,
@@ -242,7 +248,6 @@ impl ChartsState {
             seen: Arc::new(AtomicU64::new(0)),
             feed: None,
             scratch: Vec::new(),
-            dots: vec![Vec::new(); CATEGORIES],
         }
     }
 

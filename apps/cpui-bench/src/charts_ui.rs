@@ -12,8 +12,9 @@ use cpui::{Color, Font, Frame, IconName, Place, Rect, Sizing, Stroke, Ui};
 
 use crate::app::thousands;
 use crate::charts::{
-    CATEGORIES, ChartsState, DOMAIN, HISTORY, POINTS_PER_S, Palette, SERIES, View,
+    CATEGORIES, ChartsState, DOMAIN, HISTORY, POINTS_PER_S, Palette, SERIES, Scene, View,
 };
+use crate::workload::PLOT_HEIGHT;
 
 /// Tags of the custom areas (`App::paint` receives them).
 pub const TAG_LINE: u32 = 200;
@@ -67,8 +68,11 @@ pub fn show(ui: &mut Ui<'_>, charts: &mut ChartsState, left: f32) {
     if charts.growing() {
         ui.request_repaint();
     }
+    let scene = charts.scene;
     // The live chart moves with every new point.
-    ui.request_repaint();
+    if scene != Some(Scene::Scatter) {
+        ui.request_repaint();
+    }
     let _ = left;
     let status = match (&charts.error, charts.live_ready()) {
         (Some(error), _) => format!("Could not read the data: {error}"),
@@ -80,7 +84,13 @@ pub fn show(ui: &mut Ui<'_>, charts: &mut ChartsState, left: f32) {
     };
     // The lower panels fill the window: less the live panel, the gaps, and their own padding,
     // title and buttons.
-    let panel = (ui.window_size().1 - ABOVE_PLOT - LINE_HEIGHT).max(PANEL_MIN);
+    let (line, panel) = match scene {
+        Some(_) => (PLOT_HEIGHT + TOP + BOTTOM, PLOT_HEIGHT),
+        None => (
+            LINE_HEIGHT,
+            (ui.window_size().1 - ABOVE_PLOT - LINE_HEIGHT).max(PANEL_MIN),
+        ),
+    };
     // The bars and the scatter plot repaint only when what they show changes; the live chart
     // repaints every frame.
     let theme_bits = u64::from(theme.is_dark());
@@ -102,51 +112,58 @@ pub fn show(ui: &mut Ui<'_>, charts: &mut ChartsState, left: f32) {
     let mut zoom_step: Option<f32> = None;
     let mut reset = false;
     ui.column().fill().p(PAD).gap(INSET).children(|ui| {
-        panel_box(
-            ui,
-            (Sizing::FILL, false),
-            &theme,
-            "Live Metrics",
-            &status,
-            |ui| {
-                ui.row().gap(12).items_center().children(|ui| {
-                    for (n, color) in palette.series.iter().enumerate() {
-                        ui.row().gap(4).items_center().children(|ui| {
-                            ui.column().w(8).h(8).bg(*color).rounded(4).children(|_| {});
-                            ui.text(format_args!("Series {}", n + 1)).muted().text_sm();
-                        });
-                    }
-                });
-                ui.custom_area(TAG_LINE, Sizing::FILL, LINE_HEIGHT);
-            },
-        );
+        if scene != Some(Scene::Scatter) {
+            panel_box(
+                ui,
+                (Sizing::FILL, false),
+                &theme,
+                "Live Metrics",
+                &status,
+                |ui| {
+                    ui.row().gap(12).items_center().children(|ui| {
+                        for (n, color) in palette.series.iter().enumerate() {
+                            ui.row().gap(4).items_center().children(|ui| {
+                                ui.column().w(8).h(8).bg(*color).rounded(4).children(|_| {});
+                                ui.text(format_args!("Series {}", n + 1)).muted().text_sm();
+                            });
+                        }
+                    });
+                    ui.custom_area(TAG_LINE, Sizing::FILL, line);
+                },
+            );
+        }
+        if scene == Some(Scene::Live) {
+            return;
+        }
         ui.row()
             .w_fill()
-            .h_fill()
+            .when(scene.is_none(), |row| row.h_fill())
             .gap(INSET)
             .items_start()
             .children(|ui| {
-                panel_box(
-                    ui,
-                    (Sizing::Fixed(BARS_WIDTH), true),
-                    &theme,
-                    "Items per Category",
-                    "",
-                    |ui| {
-                        ui.custom_area(TAG_BARS, Sizing::FILL, BARS_HEIGHT)
-                            .revision(bars_rev);
-                        if ui.button("Reload").clicked() {
-                            reload = true;
-                        }
-                    },
-                );
+                if scene.is_none() {
+                    panel_box(
+                        ui,
+                        (Sizing::Fixed(BARS_WIDTH), true),
+                        &theme,
+                        "Items per Category",
+                        "",
+                        |ui| {
+                            ui.custom_area(TAG_BARS, Sizing::FILL, BARS_HEIGHT)
+                                .revision(bars_rev);
+                            if ui.button("Reload").clicked() {
+                                reload = true;
+                            }
+                        },
+                    );
+                }
                 let caption = format!(
                     "{} points \u{b7} {zoom:.1}\u{d7}",
                     thousands(charts.scatter.as_ref().map_or(0, |d| d.xs.len()))
                 );
                 panel_box(
                     ui,
-                    (Sizing::FILL, true),
+                    (Sizing::FILL, scene.is_none()),
                     &theme,
                     "Scatter",
                     &caption,
@@ -554,18 +571,11 @@ fn scatter_plot(charts: &mut ChartsState, palette: &Palette, frame: &mut Frame<'
         return;
     };
     let view = charts.view;
-    let mut dots = std::mem::take(&mut charts.dots);
-    for bucket in &mut dots {
-        bucket.clear();
-    }
     for (i, (&x, &y)) in data.xs.iter().zip(&data.ys).enumerate() {
         let (sx, sy) = view.to_screen(plot, x, y);
         if sx >= plot.x && sx <= plot.x + plot.w && sy >= plot.y && sy <= plot.y + plot.h {
-            dots[data.cats[i] as usize % CATEGORIES].push(Stroke::Line(sx, sy, sx + 0.01, sy));
+            let color = palette.categories[data.cats[i] as usize % CATEGORIES];
+            frame.rect_clipped(Rect::new(sx - 1.0, sy - 1.0, 2.0, 2.0), 0.0, color, plot);
         }
     }
-    for (bucket, color) in dots.iter().zip(palette.categories) {
-        frame.stroke(bucket, 2.0, color, plot);
-    }
-    charts.dots = dots;
 }

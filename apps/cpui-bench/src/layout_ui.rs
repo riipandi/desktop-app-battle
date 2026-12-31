@@ -9,6 +9,8 @@
 
 use cpui::{Align, Color, Place, Sizing, Ui};
 
+use crate::workload::{STRESS_FONT, STRESS_LINE};
+
 /// Items of a row in reading order: reversed when the layout is right-to-left.
 fn order(count: usize, rtl: bool) -> Vec<usize> {
     let mut items: Vec<usize> = (0..count).collect();
@@ -146,53 +148,76 @@ pub fn demo(ui: &mut Ui<'_>, rtl: &mut bool) {
     });
 }
 
-/// A deterministic tree of exactly `budget` nodes: nested containers that alternate between
-/// row, column and a three-column grid, six children each, with small boxes as leaves. The first
-/// leaf shows the number `leaf`, so a scenario can change one leaf.
-pub fn stress(ui: &mut Ui<'_>, budget: usize, leaf: u64) {
-    let mut state = Stress {
-        left: budget,
-        first_leaf: true,
-        leaf,
+/// Exactly `nodes` nested flex and grid nodes, the same shape in every app: sections (grids of
+/// four columns) of cells (a column with two leaves and a row of two leaves), then single leaves
+/// to fill the count. It covers the window. `first_leaf` is the text of the first leaf (the
+/// scenario changes it to lay out one leaf again). Returns the number of nodes built.
+pub fn stress(ui: &mut Ui<'_>, nodes: usize, first_leaf: &str) -> usize {
+    let mut tree = Stress {
+        count: 1,
+        number: 0,
+        first_leaf,
     };
-    ui.overlay(Place::Fill).bg_surface().children(|ui| {
-        state.node(ui, 0);
-    });
-}
-
-struct Stress {
-    left: usize,
-    first_leaf: bool,
-    leaf: u64,
-}
-
-impl Stress {
-    fn node(&mut self, ui: &mut Ui<'_>, depth: usize) {
-        if self.left == 0 {
-            return;
-        }
-        self.left -= 1;
-        let container = match depth % 3 {
-            0 => ui.row(),
-            1 => ui.column(),
-            _ => ui.grid_cols(3),
-        };
-        container.gap(2).p(2).children(|ui| {
-            for _ in 0..6 {
-                if depth < 4 {
-                    self.node(ui, depth + 1);
-                } else if self.left > 0 {
-                    self.left -= 1;
-                    if std::mem::take(&mut self.first_leaf) {
-                        ui.text(self.leaf).text_sm();
-                    } else {
-                        ui.row()
-                            .size(10, 6)
-                            .bg_muted()
-                            .rounded_sm()
-                            .children(|_| {});
-                    }
+    let background = ui.theme().background;
+    ui.overlay(Place::Fill).bg(background).children(|ui| {
+        ui.column()
+            .w_fill()
+            .p(8)
+            .gap(2)
+            .text_size(STRESS_FONT)
+            .line_height(STRESS_LINE)
+            .children(|ui| {
+                while tree.count + 7 <= nodes {
+                    tree.section(ui, nodes);
                 }
+                while tree.count < nodes {
+                    tree.leaf(ui, true);
+                }
+            });
+    });
+    tree.count
+}
+
+struct Stress<'a> {
+    count: usize,
+    /// Number of the next leaf.
+    number: usize,
+    first_leaf: &'a str,
+}
+
+impl Stress<'_> {
+    fn section(&mut self, ui: &mut Ui<'_>, nodes: usize) {
+        self.count += 1;
+        let border = ui.theme().border;
+        ui.grid_cols(4).w_fill().gap(2).children(|ui| {
+            for _ in 0..8 {
+                if self.count + 6 > nodes {
+                    break;
+                }
+                self.count += 2;
+                // cpui's border takes no room: the padding makes the cell as large as elsewhere.
+                ui.column().p(1).border(1, border).children(|ui| {
+                    self.leaf(ui, true);
+                    self.leaf(ui, true);
+                    ui.row().gap(2).children(|ui| {
+                        self.leaf(ui, false);
+                        self.leaf(ui, false);
+                    });
+                });
+            }
+        });
+    }
+
+    fn leaf(&mut self, ui: &mut Ui<'_>, stretch: bool) {
+        self.count += 1;
+        let number = self.number;
+        self.number += 1;
+        let row = ui.row().when(stretch, |row| row.w_fill());
+        row.px(4).bg_muted().children(|ui| {
+            if number == 0 {
+                ui.text(self.first_leaf);
+            } else {
+                ui.text(number);
             }
         });
     }
@@ -201,6 +226,7 @@ impl Stress {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workload::STRESS_LEAF;
 
     #[test]
     fn rtl_reverses_the_reading_order() {
@@ -208,10 +234,10 @@ mod tests {
         assert_eq!(order(3, true), vec![2, 1, 0]);
     }
 
-    struct Tree(u64);
+    struct Tree(usize, usize);
     impl cpui::App for Tree {
         fn ui(&mut self, ui: &mut Ui<'_>) {
-            stress(ui, 5_000, self.0);
+            self.1 = stress(ui, 5_000, STRESS_LEAF[self.0]);
         }
     }
 
@@ -222,7 +248,7 @@ mod tests {
         use cpui::{Context, Offscreen, Theme};
         let mut target = Offscreen::new(1024.0, 768.0, 1.0).expect("a system font");
         let mut ctx = Context::new(Theme::light());
-        let mut tree = Tree(0);
+        let mut tree = Tree(0, 0);
         let started = std::time::Instant::now();
         ctx.frame(&mut target, &mut tree);
         eprintln!("stress first frame: {:?}", started.elapsed());
@@ -234,6 +260,7 @@ mod tests {
                 .filter(|p| **p != target.snapshot().pixels[0])
                 .count()
         };
+        assert_eq!(tree.1, 5_000);
         assert!(ink(&target) > 10_000, "boxes are drawn");
         let nodes = ctx.accessibility().nodes.len();
         eprintln!("accessibility nodes: {nodes}");

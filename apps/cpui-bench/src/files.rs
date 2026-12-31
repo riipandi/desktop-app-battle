@@ -627,7 +627,7 @@ impl FilesState {
         self.drawn = true;
     }
 
-    /// A view drew a Markdown row with this text.
+    /// A view drew a cell or a Markdown row with this text.
     pub fn note_text(&mut self, text: &str) {
         if let Some(probe) = &self.probe
             && probe.visible.is_none()

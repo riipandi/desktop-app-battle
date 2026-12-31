@@ -2488,7 +2488,7 @@ impl Bench {
                                 );
                                 return;
                             }
-                            if self.charts.in_main {
+                            if self.charts.scene.is_some() {
                                 charts_ui::show(ui, &mut self.charts, sidebar_before + 5.0);
                                 return;
                             }
@@ -2815,7 +2815,8 @@ impl Bench {
             }
         }
         if let Some(leaf) = self.stress {
-            layout_ui::stress(ui, crate::scenario::STRESS_NODES, leaf);
+            let text = crate::workload::STRESS_LEAF[usize::from(leaf > 0)];
+            layout_ui::stress(ui, crate::scenario::STRESS_NODES, text);
         }
         // The scenario may have shown or changed the tree after this pass began.
         if let Some(pass) = &mut self.pass {

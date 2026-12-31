@@ -48,6 +48,7 @@ mod update;
 mod webview;
 mod webview_ui;
 mod work;
+mod workload;
 
 #[cfg(test)]
 mod tests;

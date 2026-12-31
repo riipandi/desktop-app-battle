@@ -175,6 +175,8 @@ impl Editor {
         let (start, end) = self.selection();
         let typing = !self.has_selection() && text.chars().count() == 1 && text != "\n";
         self.replace(start, end, &text, typing);
+        // The version counts characters: one pass can bring two keys, and each is timed.
+        self.version += text.chars().count() as u64 - 1;
     }
 
     /// Enter: a new line with the indentation of the current one.
@@ -708,6 +710,7 @@ mod tests {
         e.insert("\n");
         e.insert("x");
         assert_eq!(e.text(), "hello\nx");
+        assert_eq!(e.version, 7, "one per character");
         assert!(e.undo());
         assert_eq!(e.text(), "hello\n");
         assert!(e.undo());

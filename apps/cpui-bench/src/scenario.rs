@@ -22,6 +22,7 @@ use crate::images;
 use crate::metrics::{self, ms};
 use crate::router::Route;
 use crate::theme::{self, ThemeChoice};
+use crate::workload::{self, sweep};
 
 mod charts;
 mod files;
@@ -36,16 +37,16 @@ const IDLE_SETTLE: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const SEARCH_TEXT: &str = "alpha-00";
 const SLOW_DELAY_MS: u32 = 2000;
-/// `scroll` moves the list this many rows per second (wrapping at the end).
+/// `scroll` moves the list this many rows per second (turning around at the ends).
 pub const SCROLL_ROWS_PER_S: f64 = 2_000.0;
 /// Pause between two simulated keystrokes of `db-search` (not a debounce: each keystroke starts
 /// its query at once).
 const KEY_PAUSE: Duration = Duration::from_millis(100);
 const HTTP_CLIENT: &str = "ureq";
-/// `table-resize`: the Name column goes from its declared width to double over one second.
+/// `table-resize`: the Name column goes from one width to the other over one second.
 const RESIZE_SECONDS: f32 = 1.0;
-const RESIZE_FROM_PX: f32 = grid::NAME_WIDTH;
-const RESIZE_TO_PX: f32 = grid::NAME_WIDTH * 2.0;
+const RESIZE_FROM_PX: f32 = workload::NAME_WIDTHS.0;
+const RESIZE_TO_PX: f32 = workload::NAME_WIDTHS.1;
 /// `routes`: pass 1 makes the first visits (cold), in this order, from the start route Home;
 /// passes 2 to `ROUTE_PASSES` visit all seven routes again (warm).
 const ROUTES_COLD: [Route; 6] = [
@@ -85,7 +86,6 @@ const SIDEBAR_TOGGLES: usize = 10;
 const RESIZE_STEPS: usize = 60;
 const RESIZE_FROM: (f32, f32) = (800.0, 600.0);
 const RESIZE_TO: (f32, f32) = (1600.0, 1000.0);
-const STRESS_RESIZE: (f32, f32) = (1280.0, 800.0);
 
 /// One measured window: from the scenario's trigger to its end.
 struct Window {
@@ -676,7 +676,7 @@ impl Bench {
         match (kind, stage) {
             (Scenario::Idle, _) => {}
 
-            // Scroll the 10,000-row list at a fixed rate, wrapping at the end.
+            // Scroll the 10,000-row list at a fixed rate, down and back up.
             (Scenario::Scroll, 0) if settled => {
                 self.begin_window();
                 let run = self.run();
@@ -688,7 +688,8 @@ impl Bench {
                 let elapsed = now.duration_since(started).as_secs_f64();
                 let rows = self.source.len().max(1);
                 // The table scrolls a changed selection into view: that is the programmatic scroll.
-                self.selected = Some((elapsed * SCROLL_ROWS_PER_S) as usize % rows);
+                let row = sweep(elapsed * SCROLL_ROWS_PER_S, (rows - 1) as f64);
+                self.selected = Some(row as usize);
                 if elapsed >= self.cfg.duration {
                     let mut extra = Map::new();
                     extra.insert("rows".into(), json!(rows));
@@ -895,7 +896,7 @@ impl Bench {
                     self.finish(Some(ui), extra);
                 }
             }
-            // Drag the Name column border from its declared width to twice that over 1 s.
+            // Drag the Name column border from one width to the other over 1 s.
             (Scenario::TableResize, 2) if settled => {
                 self.begin_window();
                 let run = self.run();
@@ -1171,7 +1172,11 @@ impl Bench {
                 if let editor_ui::Load::Failed(error) = &self.ed.load {
                     fail(error);
                 }
-                if ready && run_stage_age(&self.scenario) >= SETTLE {
+                if ready && !self.ed.caret_placed {
+                    // Type in the middle of the file, with the view following the caret.
+                    self.ed.place_caret(workload::TYPE_LINE);
+                    self.run().goto(1);
+                } else if ready && run_stage_age(&self.scenario) >= SETTLE {
                     self.ed.want_focus = false;
                     self.ed.probes.clear();
                     self.begin_window();
@@ -1334,9 +1339,9 @@ impl Bench {
             (Scenario::EditorScroll, 2) => {
                 let started = self.run().mark.unwrap_or(now);
                 let elapsed = now.duration_since(started).as_secs_f64();
-                let lines = self.ed.lines().max(1) as f64;
+                let last = self.ed.lines().saturating_sub(1) as f64;
                 self.ed.scroll =
-                    ((elapsed * EDITOR_LINES_PER_S) % lines) as f32 * editor_ui::LINE_HEIGHT;
+                    sweep(elapsed * EDITOR_LINES_PER_S, last) as f32 * editor_ui::LINE_HEIGHT;
                 if elapsed >= self.cfg.duration {
                     let mut extra = Map::new();
                     extra.insert("lines".into(), json!(self.ed.lines()));
@@ -1374,8 +1379,9 @@ impl Bench {
             (Scenario::Images, 2) => {
                 let started = self.run().mark.unwrap_or(now);
                 let elapsed = now.duration_since(started).as_secs_f64();
-                let rows = self.images.row_count().max(1);
-                self.images.scroll_to = Some((elapsed * images::ROWS_PER_SECOND) as usize % rows);
+                let last = self.images.row_count().saturating_sub(1) as f64;
+                self.images.scroll_to =
+                    Some(sweep(elapsed * images::ROWS_PER_SECOND, last) as usize);
                 if elapsed >= self.cfg.duration {
                     let mut extra = self.run().extra_pending.take().unwrap_or_default();
                     extra.insert("rows_per_s".into(), json!(images::ROWS_PER_SECOND));
@@ -1612,7 +1618,8 @@ impl Bench {
                 }
             }
             (Scenario::LayoutStress, 2) if run_stage_age(&self.scenario) >= SETTLE / 2 => {
-                ui.set_window_size(STRESS_RESIZE.0, STRESS_RESIZE.1);
+                let (width, height) = workload::STRESS_RESIZE;
+                ui.set_window_size(width, height);
                 let frames = self.frame_count;
                 let run = self.run();
                 (run.trigger, run.trigger_frames) = (Some(now), frames);
@@ -1642,9 +1649,8 @@ impl Bench {
                          to the presented-frame mark of the same frame, so it holds the app's \
                          tree building and cpui's layout of all passes (cpui rebuilds and \
                          relays out the whole tree on every frame, so the three cases cost \
-                         about the same); *_visible_ms is the trigger to that mark; the tree \
-                         is 1,555 nested containers (row, column, 3-column grid) and 3,445 \
-                         leaf boxes"
+                         about the same); *_visible_ms is the trigger to that mark; a leaf is a \
+                         row with a text in it, counted as one node"
                             .into(),
                     );
                     self.finish(Some(ui), extra);

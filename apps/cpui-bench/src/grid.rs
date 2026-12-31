@@ -18,9 +18,8 @@ pub const KEYS: [&str; 5] = ["id", "name", "category", "price", "created_at"];
 /// Declared widths in logical pixels (docs/design.md; cpui adds a 12 px gap to each, and Name gives
 /// up a little more so that the longest date fits); Created takes the rest and Trend is `TREND_WIDTH`.
 pub const WIDTHS: [f32; 4] = [80.0, 176.0, 120.0, 96.0];
-/// The column the `table-resize` scenario drags, and its declared width.
+/// The column the `table-resize` scenario drags.
 pub const NAME_COLUMN: usize = 1;
-pub const NAME_WIDTH: f32 = WIDTHS[NAME_COLUMN];
 /// The column the `table-sort` scenario sorts.
 pub const PRICE_COLUMN: usize = 3;
 
