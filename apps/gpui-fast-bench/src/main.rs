@@ -33,6 +33,7 @@ mod scenario;
 mod scrollbar;
 mod settings;
 mod sidebar;
+mod swipe;
 mod term;
 mod term_input;
 mod terminal;

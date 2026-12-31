@@ -746,7 +746,7 @@ fn ui_sidebar_and_navigation_keys_walk_the_history(cx: &mut TestAppContext) {
     assert_eq!(route(visual), Route::Data);
     visual.simulate_keystrokes("cmd-]");
     assert_eq!(route(visual), Route::Settings);
-    // A trackpad swipe reaches the app as the same press as a mouse back button.
+    // The back and forward buttons of a mouse.
     visual.simulate_mouse_down(
         point(px(500.0), px(300.0)),
         gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
@@ -759,6 +759,17 @@ fn ui_sidebar_and_navigation_keys_walk_the_history(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
     assert_eq!(route(visual), Route::Settings);
+    // A two-finger swipe to the right arrives as horizontal scrolling.
+    for _ in 0..10 {
+        visual.simulate_event(ScrollEvent {
+            position: point(px(500.0), px(300.0)),
+            delta: ScrollDelta::Pixels(point(px(20.0), px(0.0))),
+            modifiers: Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+    }
+    assert_eq!(route(visual), Route::Data, "one step per swipe");
 }
 
 #[gpui::test]

@@ -7,13 +7,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
     AnyElement, AppContext as _, ClipboardItem, Context, Div, FontWeight, MouseButton,
-    NavigationDirection, Render, SharedString, Window, accesskit::Role, div, prelude::*, px,
+    NavigationDirection, Render, ScrollDelta, ScrollEvent, SharedString, Window, accesskit::Role,
+    div, prelude::*, px,
 };
 
 use crate::actions::{self, UiState};
 use crate::db::{self, Row};
 use crate::fonts::Fonts;
 use crate::router::Route;
+use crate::swipe::Step;
 use crate::ui::{MainView, Theme, button, enabled_when, layout};
 
 pub const SIDEBAR_WIDTH: f32 = 200.0;
@@ -432,8 +434,8 @@ impl MainView {
     }
 }
 
-/// Mouse navigation buttons and trackpad swipes: GPUI Fast turns a two-finger swipe (and the
-/// back/forward buttons of a mouse) into `MouseButton::Navigate` presses.
+/// Mouse navigation buttons and trackpad swipes. GPUI Fast turns the back and forward buttons of a
+/// mouse into `MouseButton::Navigate` presses; a two-finger swipe arrives as scrolling.
 pub fn on_navigation_buttons(
     root: gpui::Stateful<Div>,
     cx: &mut Context<MainView>,
@@ -446,6 +448,26 @@ pub fn on_navigation_buttons(
         MouseButton::Navigate(NavigationDirection::Forward),
         cx.listener(|this, _, window, cx| this.go_forward(window, cx)),
     )
+    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+        let ScrollDelta::Pixels(delta) = event.delta else {
+            return;
+        };
+        // Pages that scroll sideways keep the gesture.
+        let sideways = match this.router.current() {
+            Route::Files => true,
+            Route::Home => this.grid_h_scroll.max_offset().x > px(0.0),
+            _ => false,
+        };
+        if sideways || event.modifiers.shift {
+            return;
+        }
+        let now = std::time::Instant::now();
+        match this.swipe.add(delta.x.into(), delta.y.into(), now) {
+            Some(Step::Back) => this.go_back(window, cx),
+            Some(Step::Forward) => this.go_forward(window, cx),
+            None => {}
+        }
+    }))
 }
 
 /// Settings. Built again on every visit, so a change that was not applied is gone when you
