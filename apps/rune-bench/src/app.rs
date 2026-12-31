@@ -398,6 +398,7 @@ impl State {
                     s.error = None;
                     s.source = Arc::new(Vec::new());
                     s.start_initial_load();
+                    s.reload_chart_data();
                 }
             },
         );

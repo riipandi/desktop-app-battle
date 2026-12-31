@@ -1421,7 +1421,8 @@ fn settings_choose_folder_and_choose_database_use_the_native_dialogs() {
     rt.frame(DT);
     assert_eq!(rt.state.export_dir, Some(dir));
     // "Choose Database…" opens the open dialog and loads the rows of the chosen file.
-    let other = temp_db("folder-db");
+    let other = crate::charts::tests::chart_db("folder-db");
+    assert!(rt.state.charts.metrics.is_none());
     click(&mut rt, "settings-route-database");
     assert_eq!(
         format!("{:?}", rt.file_dialog().expect("an open dialog").0),
@@ -1431,7 +1432,11 @@ fn settings_choose_folder_and_choose_database_use_the_native_dialogs() {
     rt.frame(DT);
     rt.frame(DT);
     assert_eq!(rt.state.db_override, Some(other));
-    assert_eq!(rt.state.visible_len(), TABLE_ROWS);
+    assert!(rt.state.visible_len() > 0);
+    assert!(
+        rt.state.charts.metrics.is_some(),
+        "the Trend column reads the chosen file"
+    );
 }
 
 #[test]

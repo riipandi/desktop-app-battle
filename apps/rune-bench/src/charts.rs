@@ -216,6 +216,18 @@ impl Charts {
 }
 
 impl State {
+    /// Another database was chosen: the sparklines and the charts read it.
+    pub fn reload_chart_data(&mut self) {
+        self.charts.metrics = None;
+        self.charts.scatter = None;
+        self.charts.hover = None;
+        self.charts.load = Load::Idle;
+        self.start_metrics_load();
+        if self.charts.running() {
+            self.ensure_charts();
+        }
+    }
+
     /// Reads `metrics` on a task thread (the sparklines need it from the start).
     pub fn start_metrics_load(&mut self) {
         let Some(path) = self.db_path() else { return };
@@ -229,6 +241,10 @@ impl State {
             let result = db::metrics(&path);
             handle.update(move |s, tx| {
                 tx.instant();
+                // Another database was chosen meanwhile.
+                if s.db_path().as_ref() != Some(&path) {
+                    return;
+                }
                 if let Ok(m) = result {
                     s.charts.metrics = Some(Arc::new(m));
                     s.reset_live();
@@ -247,6 +263,7 @@ impl State {
             return;
         };
         self.charts.load = Load::Loading;
+        let source = path.clone();
         let read = move || -> Result<(Scatter, Vec<(String, u32)>), String> {
             Ok((db::scatter(&path)?, db::category_counts(&path)?))
         };
@@ -259,7 +276,9 @@ impl State {
             let result = read();
             handle.update(move |s, tx| {
                 tx.instant();
-                s.finish_charts(result);
+                if s.db_path().as_ref() == Some(&source) {
+                    s.finish_charts(result);
+                }
             });
         });
         if let Err(e) = spawned {
