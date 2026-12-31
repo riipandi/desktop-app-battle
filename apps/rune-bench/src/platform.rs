@@ -45,6 +45,39 @@ pub fn option_held() -> bool {
     false
 }
 
+/// macOS: asks the key window to close, as its close button does (the window delegate queues the
+/// request). A menu action runs in the main window's turn, so `Tx::close_window` would close main.
+/// Returns whether a window was asked. UI thread only.
+#[cfg(target_os = "macos")]
+pub fn close_key_window() -> bool {
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{MainThreadMarker, msg_send, sel};
+    use objc2_app_kit::NSApplication;
+    let Some(window) =
+        MainThreadMarker::new().and_then(|mtm| NSApplication::sharedApplication(mtm).keyWindow())
+    else {
+        return false;
+    };
+    // SAFETY: documented AppKit calls on the main thread with a live window; the optional delegate
+    // method is called only when it exists. Rune's delegate always answers no.
+    unsafe {
+        let delegate: *mut AnyObject = msg_send![&*window, delegate];
+        if delegate.is_null() {
+            return false;
+        }
+        let asks: Bool = msg_send![delegate, respondsToSelector: sel!(windowShouldClose:)];
+        if asks.as_bool() {
+            let _: Bool = msg_send![delegate, windowShouldClose: &*window];
+        }
+        asks.as_bool()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn close_key_window() -> bool {
+    false
+}
+
 /// macOS: the standard About panel (`orderFrontStandardAboutPanel:`), filled from the bundle's
 /// `Info.plist` (outside a bundle it shows only the process name). UI thread only.
 #[cfg(target_os = "macos")]

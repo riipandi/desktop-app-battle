@@ -1172,7 +1172,11 @@ impl State {
                 self.note_recent("Fetch from HTTP");
             }
             "insert" => self.start_insert(),
-            "close_window" => tx.close_window(),
+            "close_window" => {
+                if !crate::platform::close_key_window() {
+                    tx.close_window();
+                }
+            }
             "find" => tx.focus("search", true),
             "toggle_dark" => self.toggle_dark(tx),
             "show_fonts" => self.open_fonts(tx),
@@ -1553,8 +1557,7 @@ pub fn menu_items(
             .menu("File"),
     );
     items.push(MenuItem::separator().menu("File"));
-    // keys_first: Cmd+W goes to the key window first (a child or About window closes itself);
-    // the menu item alone would close the main window, whichever window is key.
+    // keys_first: Cmd+W goes to the key window first (a child or About window closes itself).
     items.push(
         menu_action("Close Window", "close_window")
             .keys_first()
