@@ -1289,8 +1289,9 @@ hot-reload trial.
    rejected), and, from the bundle with `open -a`, `battle-gpui-fast://route/files` cold,
    `battle-gpui-fast://row/12`, `data.csv`, and `doc.md` warm; `open -n` left one process. A link
    clicked in a browser was not tried. Screenshots are done. Still to do: the hands-on checks of
-   `docs/VERIFY.md`, the Keychain round trip, and a comparison of every state with and without
-   `GPUI_VIEW_RETENTION=0` to catch stale frames.
+   `docs/VERIFY.md` and a comparison of every state with and without `GPUI_VIEW_RETENTION=0` to
+   catch stale frames. The Keychain round trip passes (the ignored test, run by hand on
+   2026-12-31).
 3. The headline run (phase 6): retention and scroll layers on, as shipped; add a labeled
    `GPUI_VIEW_RETENTION=0` run. Check first whether the `scroll` scenario engages scroll layers
    (`scroll_to_item` once per frame may not count as a scroll).
