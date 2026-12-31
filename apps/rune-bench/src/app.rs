@@ -207,8 +207,7 @@ pub struct State {
     /// Home's scroll offset (points) saved when leaving it, and the one still to restore.
     pub home_scroll: f32,
     pub home_restore: Option<f32>,
-    /// Horizontal scroll accumulated by the current trackpad gesture.
-    pub swipe: f32,
+    pub swipe: crate::swipe::Swipe,
     home_vp_top: f32,
     /// Settings is rebuilt on every visit: the draft text size resets, `settings_builds` counts.
     pub settings_draft: f32,
@@ -338,7 +337,7 @@ impl State {
             router,
             home_scroll: 0.0,
             home_restore: None,
-            swipe: 0.0,
+            swipe: Default::default(),
             home_vp_top: 0.0,
             settings_draft: 1.0,
             settings_builds: 0,

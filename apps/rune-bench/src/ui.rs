@@ -2,6 +2,7 @@
 //! for word, every state designed (empty, loading, loaded, error, disabled).
 
 use std::borrow::Cow;
+use std::time::Instant;
 
 use rune::{
     Align, Color, Cx, El, Family, FileDialogOptions, IntoTextStr, ScrollSpec, SystemMaterial,
@@ -12,6 +13,7 @@ use rune_kit::{Cell as GridCell, ScrollBar, SidebarRow, SortDir, Table, TableCol
 use crate::app::{CHILD_BAR_H, ErrorKind, MAX_CHILDREN, State, TITLEBAR_H, search_changed};
 use crate::db::Row;
 use crate::router::Route;
+use crate::swipe::Step;
 use crate::theme::{self, Theme, Tokens};
 
 // ---- formatting (design.md "Formatting") --------------------------------------------------
@@ -306,7 +308,7 @@ fn grid(s: &State, t: &Tokens, accent: Color, z: f32) -> El {
     .on_open(|s: &mut State, id, tx| s.open_row(id, tx))
     // Wider than the page (the minimum of every column): scroll sideways, with bars on both axes.
     // Otherwise the flexible column fills the width and only the vertical bar shows.
-    .scroll_wide(s.win_size.get().0 - s.sidebar.shown() - 1.0 < GRID_MIN_WIDTH)
+    .scroll_wide(grid_is_wide(s))
     .scroll_bar_styled(theme::scrollbar(t, &kit))
     .zebra(true)
     .style(style)
@@ -699,24 +701,30 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .accepts_extensions(&["csv", "md", "markdown"])
 }
 
-/// Horizontal trackpad scroll past `SWIPE_PX` navigates (right goes back, left forward). One
-/// navigation per gesture: the accumulator resets when the gesture ends.
+/// A sideways trackpad scroll goes back (fingers to the right) or forward, one step per swipe.
+/// The handler takes the gesture from its first sideways delta: Rune gives a gesture that no
+/// handler took at once to the scroll views, and the handler hears nothing more of it.
 fn swipe_nav(s: &mut State, e: rune::WheelEvent, tx: &mut Tx) -> bool {
-    const SWIPE_PX: f32 = 120.0;
-    if !e.precise || e.dx.abs() <= e.dy.abs() * 2.0 {
+    // Pages that scroll sideways keep the gesture.
+    let sideways = match s.route() {
+        Route::Files => true,
+        Route::Home => grid_is_wide(s),
+        _ => false,
+    };
+    if !e.precise || e.mods.shift || sideways {
         return false;
     }
-    s.swipe += e.dx;
-    if s.swipe.abs() < SWIPE_PX {
-        return false;
-    }
-    let back = s.swipe > 0.0;
-    s.swipe = 0.0;
-    if back {
-        s.nav_back(tx)
-    } else {
-        s.nav_forward(tx)
-    }
+    match s.swipe.add(e.dx, e.dy, Instant::now()) {
+        Some(Step::Back) => s.nav_back(tx),
+        Some(Step::Forward) => s.nav_forward(tx),
+        None => false,
+    };
+    e.dx.abs() > e.dy.abs()
+}
+
+/// The columns need more room than the window gives, so the grid scrolls sideways.
+fn grid_is_wide(s: &State) -> bool {
+    s.win_size.get().0 - s.sidebar.shown() - 1.0 < GRID_MIN_WIDTH
 }
 
 /// The sidebar: Rune-kit's `Sidebar` with one row per route, in the collapsible pane.

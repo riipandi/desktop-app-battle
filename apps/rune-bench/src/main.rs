@@ -32,6 +32,7 @@ mod scatter_view;
 mod secure;
 mod settings;
 mod sidebar;
+mod swipe;
 mod term_input;
 mod terminal;
 mod terminal_ui;
