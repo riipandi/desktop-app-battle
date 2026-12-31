@@ -20,6 +20,7 @@ use crate::theme::{self, ThemeChoice};
 use crate::theme_file;
 use crate::tray;
 use crate::ui::{MAX_CHILDREN, MainView, RecordMode, SCROLL_ROWS_PER_SECOND, measure_refresh};
+use crate::workload::{self, watch_csv};
 
 /// Seconds `idle` waits after the first frame before its window starts.
 const IDLE_SETTLE_SECONDS: f64 = 5.0;
@@ -48,7 +49,6 @@ const SORT_COLUMN: &str = "score";
 const WEBVIEW_TIMEOUT_S: u64 = 45;
 /// Keystrokes of `term-echo`, and the lines `term-resize` puts in the scrollback.
 const ECHO_KEYS: usize = 100;
-const RESIZE_LINES: usize = 10_000;
 /// Hover probes of `chart-interact`.
 const HOVER_PROBES: usize = 100;
 /// Rewrites of the watched file in `file-watch`, one every `WATCH_INTERVAL_S`.
@@ -536,8 +536,7 @@ pub async fn run(
             probe.end(&this, cx)?
         }
         Scenario::TableResize => {
-            let from = this.update(cx, |view, _| view.column_width(Column::Name))?;
-            let to = from + 200.0;
+            let (from, to) = workload::NAME_WIDTHS;
             let probe = Probe::begin(
                 &this,
                 cx,
@@ -790,7 +789,7 @@ pub async fn run(
             let (editor, ..) = open_editor(&this, cx, kind).await?;
             // Type in the middle of the file, with the view following the caret.
             let lines = editor.update(cx, |editor, cx| {
-                editor.set_cursor(Pos::new(5_000, 0), cx);
+                editor.set_cursor(Pos::new(workload::TYPE_LINE, 0), cx);
                 editor.line_count()
             });
             let focus = editor.update(cx, |editor, _| editor.focus_handle_ref().clone());
@@ -862,8 +861,7 @@ pub async fn run(
             extra.insert("lines_per_s".into(), json!(SCROLL_ROWS_PER_SECOND));
             extra.insert("duration_s".into(), json!(duration_seconds));
             notes.push(
-                "the first view of each line is colored while scrolling (lines are parsed once and cached); \
-                 the scroll stops at the last line"
+                "the first view of each line is colored while scrolling (lines are parsed once and cached)"
                     .into(),
             );
             probe.end(&this, cx)?
@@ -994,7 +992,8 @@ pub async fn run(
                 .context("no frame")?;
             let (start, presented) = cx.update(|window, _| {
                 let start = Instant::now();
-                window.resize(gpui::size(gpui::px(old.0 + 160.0), gpui::px(old.1 + 100.0)));
+                let (width, height) = workload::STRESS_RESIZE;
+                window.resize(gpui::size(gpui::px(width), gpui::px(height)));
                 (start, crate::ui::frame_presented(window))
             })?;
             let resize_visible = elapsed_ms(start, presented.recv().await.context("no frame")?);
@@ -1012,7 +1011,7 @@ pub async fn run(
             let (start, presented) = this.update_in(cx, |view, window, cx| {
                 let start = Instant::now();
                 if let Some(stress) = view.stress.as_mut() {
-                    stress.leaf = "changed".into();
+                    stress.leaf = workload::STRESS_LEAF[1].into();
                 }
                 cx.notify();
                 (start, crate::ui::frame_presented(window))
@@ -1332,7 +1331,7 @@ pub async fn run(
             extra.extend(percentiles("write_to_reload_done_ms", &to_done, false));
             extra.extend(percentiles("write_to_visible_ms", &to_visible, true));
             notes.push(
-                "each write rewrites a small CSV (2 to 11 rows) with std::fs::write from the \
+                "each write rewrites a small CSV (2 to 21 rows) with std::fs::write from the \
                  scenario driver, no debounce; write_to_event_ms ends when the notify event \
                  (FSEvents) reaches the app, write_to_reload_done_ms when the background parse \
                  ended, write_to_visible_ms at the presented frame that shows all the new rows; \
@@ -1440,7 +1439,7 @@ pub async fn run(
                 .len();
             // The shell waits for a newline, so the flood starts at the trigger, after the
             // terminal has its size.
-            let script = format!("IFS= read -r _; exec /bin/cat '{}'", path.display());
+            let script = crate::workload::flood_script(&path.to_string_lossy());
             let (terminal, exits) =
                 show_terminal(&this, cx, Some(("/bin/sh", &["-c", &script]))).await?;
             sleep(cx, SETTLE_SECONDS).await;
@@ -1516,18 +1515,10 @@ pub async fn run(
             probe.end(&this, cx)?
         }
         Scenario::TermResize => {
-            let line = "0".repeat(150);
-            let script =
-                format!("yes {line} | head -n {RESIZE_LINES}; echo FILLED; exec sleep 600");
-            let (terminal, _exits) =
-                show_terminal(&this, cx, Some(("/bin/sh", &["-c", &script]))).await?;
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while !terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("FILLED")) {
-                if Instant::now() > deadline {
-                    return Err(anyhow!("the scrollback was not filled"));
-                }
-                sleep(cx, 0.1).await;
-            }
+            let program = workload::fill_program(crate::term::SCROLLBACK);
+            let (terminal, exits) =
+                show_terminal(&this, cx, Some(("/usr/bin/awk", &[&program]))).await?;
+            recv_within(cx, &exits, 60.0, "the scrollback was not filled").await?;
             sleep(cx, SETTLE_SECONDS).await;
             let (history, _) = terminal.read_with(cx, |terminal, _| terminal.history());
             let rss_full = rss_bytes();
@@ -1537,8 +1528,8 @@ pub async fn run(
             let presented = this.update_in(cx, |_, window, _| {
                 let current = window.viewport_size();
                 window.resize(gpui::size(
-                    current.width + gpui::px(320.0),
-                    current.height + gpui::px(180.0),
+                    current.width - gpui::px(workload::TERM_SHRINK),
+                    current.height,
                 ));
                 crate::ui::frame_presented(window)
             })?;
@@ -1572,9 +1563,8 @@ pub async fn run(
             extra.insert("reflow_call_ms".into(), json!(r2(call_ms)));
             extra.insert("rss_full_bytes".into(), json!(rss_full));
             notes.push(
-                "10,000 lines of 150 characters fill the scrollback (the history is capped at \
-                 scrollback_lines; each line wraps to two rows at 80 columns); the window grows by \
-                 320 x 180 px, the terminal sees the new size in its next paint and calls \
+                "10,000 lines of 156 characters fill the scrollback (the history is capped at \
+                 scrollback_lines); the window gets 224 px narrower, the terminal sees the new size in its next paint and calls \
                  Crosswords::resize (reflow under the lock, reflow_call_ms); resize_done_ms runs \
                  from the window change to that call's return, resize_visible_ms to a frame \
                  presented after it"
@@ -1869,15 +1859,6 @@ fn webkit_processes() -> (usize, u64) {
             * 1024;
     }
     (count, bytes)
-}
-
-/// A small CSV with `rows` data rows (the file `file-watch` rewrites).
-fn watch_csv(rows: usize) -> String {
-    let mut text = String::from("id,name,balance\n");
-    for id in 1..=rows {
-        text.push_str(&format!("{id},row {id},{}.50\n", id * 10));
-    }
-    text
 }
 
 /// Shows the Files page, opens `path` in it and waits for the load report.

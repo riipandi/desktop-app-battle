@@ -302,7 +302,8 @@ impl Terminal {
             .collect()
     }
 
-    /// The text of visible row `y` (trailing blanks trimmed), for tests and the scenarios.
+    /// The text of visible row `y` (trailing blanks trimmed), for tests.
+    #[cfg(test)]
     pub fn row_text(&self, y: usize) -> String {
         let text: String = self
             .row(y)
@@ -314,6 +315,7 @@ impl Terminal {
     }
 
     /// All visible rows as text.
+    #[cfg(test)]
     pub fn screen_text(&self) -> String {
         (0..self.rows.len())
             .map(|y| self.row_text(y))

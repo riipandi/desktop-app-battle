@@ -2,6 +2,7 @@
 //! GPUI Fast has flexbox and a basic grid (equal columns, spans); no `direction: rtl`, so the
 //! right-to-left toggle mirrors rows (`flex_row_reverse`), alignment and the overlay by hand.
 
+use crate::workload::{STRESS_FONT, STRESS_LEAF, STRESS_LINE};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
@@ -263,7 +264,7 @@ impl Stress {
     pub fn new() -> Self {
         Self {
             probe: Rc::default(),
-            leaf: "0".into(),
+            leaf: STRESS_LEAF[0].into(),
         }
     }
 
@@ -303,28 +304,33 @@ fn build_tree(theme: Theme, nodes: usize, first_leaf: &str) -> (gpui::Div, usize
         leaf_number += 1;
         div().px(px(4.0)).bg(theme.surface_alt).child(text)
     };
-    let mut root = div().flex().flex_col().size_full().gap(px(2.0)).p(px(8.0));
+    let mut root = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(2.0))
+        .p(px(8.0))
+        .text_size(px(STRESS_FONT))
+        .line_height(px(STRESS_LINE));
     while count + 7 <= nodes {
         let mut section = div().grid().grid_cols(4).gap(px(2.0));
         count += 1;
         let mut cells = 0;
         while cells < 8 && count + 6 <= nodes {
             count += 2;
+            let cell = div()
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(theme.border)
+                .child(leaf(&mut count))
+                .child(leaf(&mut count));
             let inner = div()
                 .flex()
                 .gap(px(2.0))
                 .child(leaf(&mut count))
                 .child(leaf(&mut count));
-            section = section.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(leaf(&mut count))
-                    .child(leaf(&mut count))
-                    .child(inner),
-            );
+            section = section.child(cell.child(inner));
             cells += 1;
         }
         root = root.child(section);
