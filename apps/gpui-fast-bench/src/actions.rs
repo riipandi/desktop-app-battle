@@ -616,11 +616,17 @@ fn fullscreen_menu_items() -> Vec<MenuItem> {
     }
 }
 
-/// Runs `f` on the active window once the current event is done: an action that reached a global
+/// Runs `f` on the window with the keyboard focus once the current event is done: an action that reached a global
 /// handler through a window is still inside that window's update, where updating it again fails.
 fn on_active(cx: &mut App, f: impl FnOnce(&mut gpui::Window, &mut App) + 'static) {
     cx.defer(move |cx| {
-        if let Some(window) = cx.active_window() {
+        // `App::active_window` is AppKit's main window, which a frameless child window never is.
+        let focused = cx.windows().into_iter().find(|handle| {
+            handle
+                .update(cx, |_, window, _| window.is_window_active())
+                .unwrap_or(false)
+        });
+        if let Some(window) = focused.or_else(|| cx.active_window()) {
             window.update(cx, |_, window, cx| f(window, cx)).ok();
         }
     });
