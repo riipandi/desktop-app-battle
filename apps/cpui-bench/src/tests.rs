@@ -2026,6 +2026,18 @@ fn the_charts_read_the_seed_tables_off_the_ui_thread() {
 }
 
 #[test]
+fn another_database_reloads_the_trend_column() {
+    let (first, second) = (TempDb::new("trend-first"), chart_db("trend-second"));
+    let mut harness = Harness::new(bench(Some(&first)));
+    harness.frame();
+    assert!(harness.app.charts.metrics.is_none());
+    harness.app.use_database(second.0.clone());
+    harness.wait_for("the metrics of the second file", |app| {
+        app.charts.metrics.is_some()
+    });
+}
+
+#[test]
 fn the_live_chart_appends_the_next_rows_at_a_fixed_rate() {
     let db = chart_db("charts-live");
     let mut harness = charts_harness(&db);

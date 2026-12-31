@@ -1327,7 +1327,8 @@ impl Bench {
     }
 
     /// Switches to another database file and reloads the first rows.
-    fn use_database(&mut self, path: std::path::PathBuf) {
+    pub fn use_database(&mut self, path: std::path::PathBuf) {
+        self.charts.set_db(path.clone());
         self.cfg.db = Some(path);
         self.db = None;
         self.db_rx = None;

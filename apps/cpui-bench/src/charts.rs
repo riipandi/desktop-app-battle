@@ -268,6 +268,24 @@ impl ChartsState {
             });
     }
 
+    /// Another database was chosen: the next pass reads everything from it.
+    pub fn set_db(&mut self, path: PathBuf) {
+        if let Some(stop) = self.feed.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        // A new channel, so late answers from the old file are dropped.
+        (self.tx, self.rx) = channel();
+        self.db = Some(path);
+        self.metrics = None;
+        self.metrics_requested = false;
+        self.live = Default::default();
+        self.bars = Vec::new();
+        self.bars_at = None;
+        self.scatter = None;
+        self.hover = None;
+        self.error = None;
+    }
+
     /// Loads every metric for the sparklines, once.
     pub fn ensure_metrics(&mut self) {
         if self.metrics_requested {
