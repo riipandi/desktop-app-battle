@@ -177,7 +177,8 @@ pub fn layout_view(s: &State, cx: &mut Cx<State>) -> El {
 pub fn stress_tree(t: &Tokens, nodes: usize, first_leaf: &str) -> (El, usize) {
     let mut count = 1usize;
     let mut number = 0usize;
-    let font = rune::TextStyle::new(t.font_sm, 400.0);
+    let font =
+        rune::TextStyle::new(crate::workload::STRESS_FONT, 400.0).lh(crate::workload::STRESS_LINE);
     let mut leaf = |count: &mut usize| {
         *count += 1;
         let caption = if number == 0 {
@@ -207,17 +208,15 @@ pub fn stress_tree(t: &Tokens, nodes: usize, first_leaf: &str) -> (El, usize) {
         let mut cells = 0;
         while cells < 8 && count + 6 <= nodes {
             count += 2;
+            let cell = col()
+                .border(1.0, t.border)
+                .child(leaf(&mut count))
+                .child(leaf(&mut count));
             let inner = row()
                 .gap(2.0)
                 .child(leaf(&mut count))
                 .child(leaf(&mut count));
-            section = section.child(
-                col()
-                    .border(1.0, t.border)
-                    .child(leaf(&mut count))
-                    .child(leaf(&mut count))
-                    .child(inner),
-            );
+            section = section.child(cell.child(inner));
             cells += 1;
         }
         root = root.child(section);

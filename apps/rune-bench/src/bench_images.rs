@@ -106,8 +106,7 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             let row_h = f64::from(THUMB + GAP);
             let max = (rows * row_h - 400.0).max(row_h);
             // Triangle wave down the grid and back at a fixed number of rows per second.
-            let at = (elapsed.as_secs_f64() * ROWS_PER_S * row_h) % (2.0 * max);
-            let y = if at <= max { at } else { 2.0 * max - at };
+            let y = crate::workload::sweep(elapsed.as_secs_f64() * ROWS_PER_S * row_h, max);
             tx.scroll_to_y("scroll", y as f32);
             false
         }

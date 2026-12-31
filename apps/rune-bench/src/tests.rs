@@ -1891,7 +1891,6 @@ fn a_resize_reflows_the_grid_and_the_scrollback() {
     wait_for(&mut rt, "the output", |s| {
         s.terminal.engine.as_ref().is_some_and(|e| e.history > 200)
     });
-    rt.state.terminal.fixed = true;
     let before = rt
         .state
         .terminal
@@ -1899,7 +1898,15 @@ fn a_resize_reflows_the_grid_and_the_scrollback() {
         .as_ref()
         .map(|e| e.history)
         .unwrap_or(0);
-    assert!(rt.state.terminal_resize(30, 12).is_some());
+    let lines = rt.state.terminal.rows.len();
+    rt.state.terminal.want.set((30, lines));
+    assert!(
+        rt.state.terminal_poll(),
+        "a new width alone rebuilds the rows"
+    );
+    rt.state.terminal.want.set((30, 12));
+    assert!(rt.state.terminal_poll());
+    assert!(rt.state.terminal.reflow.is_some());
     let e = rt.state.terminal.engine.as_ref().expect("engine");
     assert_eq!((e.cols, e.lines), (30, 12));
     assert!(e.history > before, "narrower lines wrap into more rows");

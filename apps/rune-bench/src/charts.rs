@@ -22,13 +22,12 @@ use crate::db;
 use crate::motion::Motion;
 use crate::theme::Tokens;
 use crate::ui::{fmt_count, label, muted, theme_for, title};
+use crate::workload::PLOT_HEIGHT;
 
 pub const SERIES: usize = 4;
 /// Points per series on screen: the history, then the newest as it streams.
 pub const HISTORY: usize = 10_000;
 pub const POINTS_PER_S: f64 = 60.0;
-/// Scatter plot height in points.
-pub const SCATTER_H: f32 = 300.0;
 /// The Charts window above and around the plot: the live panel, the gaps, and the scatter panel's
 /// padding, title and buttons.
 const ABOVE_SCATTER: f32 = 400.0;
@@ -109,7 +108,7 @@ impl Charts {
             zoom: 1.0,
             center: [50.0, 50.0],
             hover: None,
-            plot: Rc::new(Cell::new([800.0, SCATTER_H])),
+            plot: Rc::new(Cell::new([800.0, PLOT_HEIGHT])),
             drag_last: [0.0, 0.0],
         }
     }
@@ -491,7 +490,7 @@ pub fn content(s: &State, t: &Tokens, accent: Color, z: f32, width: f32, height:
         bar_chart(s, t, accent, z, bar_w - 2.0 * t.space_md),
     );
     // What is left of the window under the live chart and around the plot.
-    let scatter_h = (height - ABOVE_SCATTER).max(SCATTER_H);
+    let scatter_h = (height - ABOVE_SCATTER).max(PLOT_HEIGHT);
     let scatter = panel(
         t,
         z,
@@ -536,7 +535,7 @@ pub fn scene_content(s: &State, t: &Tokens, accent: Color, z: f32, width: f32) -
             "chart-scatter",
             "Scatter",
             scatter_detail(s),
-            scatter_chart(s, t, accent, width - 2.0 * t.space_md, SCATTER_H),
+            scatter_chart(s, t, accent, width - 2.0 * t.space_md, PLOT_HEIGHT),
         ),
         _ => panel(
             t,
@@ -544,7 +543,7 @@ pub fn scene_content(s: &State, t: &Tokens, accent: Color, z: f32, width: f32) -
             "chart-live",
             "Live Metrics",
             String::new(),
-            live_chart(s, t, accent, z, 300.0),
+            live_chart(s, t, accent, z, PLOT_HEIGHT),
         ),
     };
     col()

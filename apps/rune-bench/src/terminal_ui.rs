@@ -45,16 +45,14 @@ pub struct Terminal {
     pub pending: Option<Command>,
     /// Columns and lines the last view fits (written by the view).
     pub want: Cell<(usize, usize)>,
-    /// A scenario sets the size itself; the view's size is ignored.
-    pub fixed: bool,
     pub cell_w: f32,
     built_dark: bool,
-    pub started: Option<Instant>,
     /// The last refresh rebuilt rows at this size.
     pub final_marked: bool,
     /// Screen cells holding an `x` (the `term-echo` scenario).
     pub count_x: Option<usize>,
-    pub reflow_ms: Option<f64>,
+    /// The latest reflow for a new size: its time in milliseconds and when it ended.
+    pub reflow: Option<(f64, Instant)>,
     wheel: f32,
 }
 
@@ -68,13 +66,11 @@ impl Terminal {
             error: None,
             pending: None,
             want: Cell::new((0, 0)),
-            fixed: false,
             cell_w: mono_advance(crate::EMBEDDED_FONTS[3], FONT_PX).unwrap_or(7.8),
             built_dark: false,
-            started: None,
             final_marked: false,
             count_x: None,
-            reflow_ms: None,
+            reflow: None,
             wheel: 0.0,
         }
     }
@@ -321,7 +317,6 @@ impl State {
         };
         match spawn {
             Ok(term) => {
-                self.terminal.started = Some(Instant::now());
                 self.terminal.engine = Some(term);
             }
             Err(e) => self.terminal.error = Some(e.to_string()),
@@ -348,14 +343,17 @@ impl State {
         let Some(engine) = t.engine.as_mut() else {
             return false;
         };
-        if !t.fixed && want != (0, 0) && want != (engine.cols, engine.lines) {
-            t.reflow_ms = Some(engine.resize(want.0, want.1, (0, 0)));
+        let resized = want != (0, 0) && want != (engine.cols, engine.lines);
+        if resized {
+            let ms = engine.resize(want.0, want.1, (0, 0));
+            t.reflow = Some((ms, Instant::now()));
         }
-        let theme_changed = t.built_dark != dark;
-        if !engine.damaged() && t.rows.len() == engine.lines && !theme_changed {
+        // A new width alone leaves the engine undamaged, but every row is another one.
+        let rebuild = resized || t.built_dark != dark;
+        if !engine.damaged() && t.rows.len() == engine.lines && !rebuild {
             return false;
         }
-        let refreshed = engine.refresh(theme_changed);
+        let refreshed = engine.refresh(rebuild);
         t.built_dark = dark;
         if refreshed.full || t.rows.len() != engine.lines {
             t.rows = (0..engine.lines)
@@ -378,22 +376,6 @@ impl State {
         }
         bench::mark_rows_landed();
         true
-    }
-
-    /// The terminal's size changed to `cols` x `lines` (the `term-resize` scenario): reflow, then
-    /// build every row again. Returns the reflow time in milliseconds.
-    pub fn terminal_resize(&mut self, cols: usize, lines: usize) -> Option<f64> {
-        let palette = self.terminal_palette();
-        let t = &mut self.terminal;
-        let engine = t.engine.as_mut()?;
-        let ms = engine.resize(cols, lines, (0, 0));
-        engine.refresh(true);
-        t.rows = (0..engine.lines)
-            .map(|y| build_row(engine, y, &palette))
-            .collect();
-        t.reflow_ms = Some(ms);
-        bench::mark_rows_landed();
-        Some(ms)
     }
 
     // ---- input ----------------------------------------------------------------------------------

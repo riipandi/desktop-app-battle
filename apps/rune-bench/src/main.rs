@@ -44,6 +44,7 @@ mod ui;
 mod update;
 mod web;
 mod web_ui;
+mod workload;
 
 use std::io::Write;
 use std::path::PathBuf;

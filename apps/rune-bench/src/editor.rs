@@ -340,6 +340,7 @@ fn editor_body(s: &State, t: &Tokens, kit: &rune_kit::Kit, height: f32) -> El {
             });
             TextArea::new(&s.editor.plain)
                 .label("Plain text")
+                .width(None)
                 .rows(rows)
                 .max_height(height)
                 .scroll_bar_styled(theme::scrollbar(t, &k))

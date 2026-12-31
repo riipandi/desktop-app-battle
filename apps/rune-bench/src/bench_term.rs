@@ -12,6 +12,7 @@ use crate::bench::{self, Run, Scenario, percentile, round2};
 use crate::editor::fixture_dir;
 use crate::terminal::SCROLLBACK;
 use crate::terminal_ui::Command;
+use crate::workload;
 
 const KEYS: usize = 100;
 const KEY_GAP: Duration = Duration::from_millis(100);
@@ -40,7 +41,6 @@ pub struct TermRun {
     trigger: Option<Instant>,
     from: String,
     rss_full: Option<u64>,
-    done_at: Option<Instant>,
 }
 
 impl TermRun {
@@ -54,7 +54,6 @@ impl TermRun {
             trigger: None,
             from: String::new(),
             rss_full: None,
-            done_at: None,
         }
     }
 }
@@ -73,17 +72,11 @@ pub fn start(s: &mut State, tx: &mut Tx, run: &mut Run) {
             else {
                 bench::fail(run, "no term-10mb.txt (run scripts/file-fixtures.sh)");
             };
-            program("/bin/cat", &[&file.to_string_lossy()])
-        }
-        Scenario::TermEcho => program("/bin/cat", &[]),
-        _ => {
-            // 6,000 lines of 190 characters wrap into two rows each at about 100 columns.
-            let line = "abcdefghij".repeat(19);
-            let script = format!(
-                "/usr/bin/awk 'BEGIN{{for(i=1;i<=6000;i++) printf \"%05d %s\\n\", i, \"{line}\"}}'"
-            );
+            let script = workload::flood_script(&file.to_string_lossy());
             program("/bin/sh", &["-c", &script])
         }
+        Scenario::TermEcho => program("/bin/cat", &[]),
+        _ => program("/usr/bin/awk", &[&workload::fill_program(SCROLLBACK)]),
     });
     run.term_mut().stage = Stage::Start;
     // An event-driven run draws only on change: the first view measures the window.
@@ -100,21 +93,33 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
     match (run.scenario(), run.term_mut().stage) {
         (_, Stage::Start) => {
             if s.terminal.engine.is_some() {
-                let started = s.terminal.started;
-                let t = run.term_mut();
-                t.trigger = started;
-                t.stage = Stage::Wait;
-                match run.scenario() {
-                    Scenario::TermFlood => bench::rec_start(true),
-                    _ => bench::rec_start(false),
-                }
+                run.term_mut().stage = Stage::Wait;
+                bench::rec_start(false);
             } else {
                 run.set_dirty();
             }
             tx.wake_after(POLL);
             false
         }
-        (Scenario::TermFlood, Stage::Wait) => {
+        (Scenario::TermFlood, Stage::Settle) => {
+            let until = run.term_mut().until.unwrap_or_else(Instant::now);
+            if Instant::now() < until {
+                tx.wake_after(until - Instant::now());
+                return false;
+            }
+            bench::rec_start(true);
+            let t = run.term_mut();
+            t.trigger = Some(Instant::now());
+            t.stage = Stage::Send;
+            if let Some(engine) = &s.terminal.engine {
+                engine.write(b"\n".to_vec());
+            }
+            // The waiting terminal draws nothing: ask for the first frame of the heartbeat.
+            run.set_dirty();
+            tx.wake_after(POLL);
+            false
+        }
+        (Scenario::TermFlood, Stage::Send) => {
             // Marks of the chunks on the way are not the final screen.
             run.take_first_visible();
             if !s.terminal.final_marked {
@@ -150,7 +155,7 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             bench::emit(Scenario::TermFlood, f, tx);
             true
         }
-        (Scenario::TermEcho, Stage::Wait) => {
+        (Scenario::TermFlood | Scenario::TermEcho, Stage::Wait) => {
             if s.terminal.rows.is_empty() {
                 tx.wake_after(POLL);
                 return false;
@@ -251,7 +256,7 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                 .engine
                 .as_ref()
                 .map_or((100, 30), |e| (e.cols, e.lines));
-            s.terminal.fixed = true;
+            s.terminal.reflow = None;
             bench::reset_mark();
             run.take_first_visible();
             let t = run.term_mut();
@@ -260,22 +265,24 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             t.trigger = Some(Instant::now());
             t.stage = Stage::Final;
             // Narrower columns wrap every long line again: the whole scrollback reflows.
-            let to = (cols * 3 / 5, lines);
-            s.terminal_resize(to.0, to.1);
-            run.term_mut().done_at = Some(Instant::now());
-            run.set_dirty();
+            let (w, h) = s.win_size.get();
+            tx.resize_window_instant((w - workload::TERM_SHRINK, h));
             tx.wake_after(POLL);
             false
         }
         (Scenario::TermResize, Stage::Final) => {
             let trigger = run.term_mut().trigger.unwrap_or_else(Instant::now);
-            let Some(at) = run.take_first_visible() else {
+            // A mark counts once the grid has the new size.
+            let Some((at, (reflow_ms, done_at))) = s
+                .terminal
+                .reflow
+                .and_then(|reflow| Some((run.take_first_visible()?, reflow)))
+            else {
                 tx.wake_after(POLL);
                 return false;
             };
             let t = run.term_mut();
             let (from, rss_full) = (t.from.clone(), t.rss_full);
-            let done_at = t.done_at.unwrap_or(trigger);
             let (cols, lines) = s
                 .terminal
                 .engine
@@ -285,11 +292,7 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             f.insert("scrollback_lines".into(), json!(SCROLLBACK));
             f.insert("from".into(), json!(from));
             f.insert("to".into(), json!(format!("{cols}x{lines}")));
-            // The reflow itself, and the snapshot and row build that followed it.
-            f.insert(
-                "resize_reflow_ms".into(),
-                json!(s.terminal.reflow_ms.map(round2)),
-            );
+            f.insert("resize_reflow_ms".into(), json!(round2(reflow_ms)));
             f.insert(
                 "resize_done_ms".into(),
                 json!(round2(

@@ -13,6 +13,7 @@ use crate::app::State;
 use crate::bench::{self, Run, Scenario, percentile, round2};
 use crate::editor::fixture_dir;
 use crate::files::Load;
+use crate::workload::{sweep, watch_csv};
 
 /// `csv-sort`: the column sorted by the synthetic header click.
 const SORT_COLUMN: &str = "score";
@@ -70,15 +71,6 @@ impl FilesRun {
 
 fn fixture(s: &State, name: &str) -> Option<PathBuf> {
     fixture_dir(s.cfg.fixtures.as_deref(), "files", name).map(|d| d.join(name))
-}
-
-/// The CSV the `file-watch` scenario rewrites: a header and `rows` data rows.
-fn watch_csv(rows: usize) -> String {
-    let mut text = String::from("id,name,value\n");
-    for id in 1..=rows {
-        text.push_str(&format!("{id},row-{id},{}\n", id * 7));
-    }
-    text
 }
 
 fn since(at: Option<Instant>, from: Instant) -> Value {
@@ -278,8 +270,7 @@ pub fn step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             let (viewport, content) = s.files.md_heights;
             let max = f64::from((content - viewport).max(1.0));
             // Triangle wave down the document and back at a fixed number of pixels per second.
-            let at = (elapsed.as_secs_f64() * PX_PER_S) % (2.0 * max);
-            let y = if at <= max { at } else { 2.0 * max - at };
+            let y = sweep(elapsed.as_secs_f64() * PX_PER_S, max);
             tx.scroll_to_y("md-scroll", y as f32);
             // No heartbeat (the view is not rebuilt): the driver asks for the next frame itself.
             tx.wake_after(Duration::ZERO);

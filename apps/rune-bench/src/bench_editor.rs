@@ -18,10 +18,10 @@ use crate::app::State;
 use crate::bench::{self, Run, Scenario};
 use crate::editor::{LINE_PX, Load, Tab};
 use crate::router::Route;
+use crate::workload;
 
 const KEYS: usize = 300;
 const KEYS_PER_S: f64 = 30.0;
-const TARGET_LINE: usize = 5_000;
 const SCROLL_LINES_PER_S: f64 = 2000.0;
 const CLICKS: usize = 100;
 const LATENCY_KEYS: usize = 100;
@@ -334,7 +334,7 @@ fn typing_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                 return false;
             }
             let edit = s.editor.edit_mut(tab);
-            let at = byte_of_line(&edit.text, TARGET_LINE);
+            let at = byte_of_line(&edit.text, workload::TYPE_LINE + 1);
             edit.set_caret(at);
             edit.focused = true;
             let ed = run.ed_mut();
@@ -474,8 +474,7 @@ fn typing_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             }
             // Triangle wave over the file: down at a fixed rate, then back up.
             let lines = s.editor.lines.max(1) as f64;
-            let at = (elapsed.as_secs_f64() * SCROLL_LINES_PER_S) % (2.0 * lines);
-            let line = if at <= lines { at } else { 2.0 * lines - at };
+            let line = workload::sweep(elapsed.as_secs_f64() * SCROLL_LINES_PER_S, lines);
             tx.scroll_to_y("scroll", line as f32 * LINE_PX);
             false
         }

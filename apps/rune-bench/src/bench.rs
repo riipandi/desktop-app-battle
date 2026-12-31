@@ -265,7 +265,7 @@ impl Scenario {
                 "event driven, so frame_ms_* and dropped_frames are null: 300 keys on a fixed \
                  30 per second schedule go through Tx::send_key (Rune has no input-method \
                  injection) into the Rune-kit TextArea or CodeEditor of the Editor route, the \
-                 caret on line 5,000; each key is timed to the first presented frame whose view \
+                 caret on line 5,001; each key is timed to the first presented frame whose view \
                  already held its character, several keys can be in flight. editor-type also \
                  times Cmd+A with Backspace and then Cmd+Z, each to the frame whose view holds an \
                  empty buffer or the whole text again"
@@ -381,13 +381,13 @@ impl Scenario {
                  Rune cannot inject a pointer event (KI-085): a probe calls the hover handler \
                  with the screen position of a data point, 100 ms apart, timed to the first \
                  presented frame with the tooltip; the plot is drawn as 100,000 Shape rects \
-                 rebuilt for the visible range on every change; pan is 6 px per frame for 1 s \
-                 at 4x, then zoom steps of 3% in and out about the centre for 1 s"
+                 rebuilt for the visible range on every change; the pan and \
+                 the zoom follow shared/scatter_view.rs"
             }
             Scenario::TermFlood => {
                 "per-frame heartbeat; the terminal fills the main window and runs `cat` on the \
                  10 MB fixture through rio-vt 0.6.0 (reader thread, 10,000 lines of scrollback); \
-                 the trigger is the spawn, drain_done_ms ends at the child-exited event (every \
+                 the trigger is a newline to the waiting shell, drain_done_ms ends at the child-exited event (every \
                  byte parsed), drain_visible_ms at the first presented frame drawn after the \
                  refresh that follows it; the frames in between redraw only the rows the engine \
                  reports dirty"
@@ -399,11 +399,10 @@ impl Scenario {
                  frame whose grid shows that many x characters (the PTY's echo)"
             }
             Scenario::TermResize => {
-                "event driven, so frame_ms_* are null: awk prints 6,000 lines of 190 characters \
-                 (two rows each at about 100 columns) until the scrollback holds 10,000 lines; \
-                 after 1 s the terminal goes to 60 percent of its columns with the view's own \
-                 resize path (reflow, a full snapshot, every row built again); resize_done_ms is \
-                 the call's duration, resize_reflow_ms the engine's reflow alone, \
+                "event driven, so frame_ms_* are null: awk prints 10,000 lines of 156 \
+                 characters, which fill the scrollback; after 1 s the window gets 224 px narrower \
+                 and the terminal follows it as in normal use; resize_done_ms ends when the \
+                 engine has reflowed, resize_reflow_ms is the engine's reflow alone, \
                  resize_visible_ms ends at the first presented frame at the new size"
             }
             Scenario::Webview => {
@@ -832,8 +831,8 @@ const SCENARIO_TIMEOUT: Duration = Duration::from_secs(90);
 const SCROLL_ROWS_PER_S: f64 = 2000.0;
 /// `table-resize`: the column, and its width before and after (points).
 const RESIZE_COLUMN: &str = "name";
-const RESIZE_FROM: f32 = 240.0;
-const RESIZE_TO: f32 = 400.0;
+const RESIZE_FROM: f32 = crate::workload::NAME_WIDTHS.0;
+const RESIZE_TO: f32 = crate::workload::NAME_WIDTHS.1;
 /// `table-sort`: the column sorted by the synthetic header click.
 const SORT_COLUMN: &str = "price";
 
@@ -1161,8 +1160,7 @@ fn run_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
             }
             // Triangle wave over the list: down at a fixed rate, then back up.
             let rows = s.visible_len().max(1) as f64;
-            let at = (elapsed.as_secs_f64() * SCROLL_ROWS_PER_S) % (2.0 * rows);
-            let row = if at <= rows { at } else { 2.0 * rows - at };
+            let row = crate::workload::sweep(elapsed.as_secs_f64() * SCROLL_ROWS_PER_S, rows);
             tx.scroll_to_y(crate::ui::GRID_VIEWPORT, row as f32 * ROW_H);
             false
         }

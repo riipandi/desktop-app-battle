@@ -14,11 +14,10 @@ use serde_json::json;
 use crate::app::State;
 use crate::bench::{self, Run, Scenario};
 use crate::layout::Stress;
+use crate::workload::{STRESS_LEAF, STRESS_RESIZE};
 
 const SETTLE: Duration = Duration::from_millis(500);
 const POLL: Duration = Duration::from_millis(5);
-/// `layout-stress`: the window is resized once to this size (points).
-const STRESS_RESIZE: (f32, f32) = (1200.0, 800.0);
 /// `resize`: sizes of the sweep and steps per direction.
 const FROM: (f32, f32) = (800.0, 600.0);
 const TO: (f32, f32) = (1600.0, 1000.0);
@@ -87,7 +86,7 @@ pub fn start(s: &mut State, tx: &mut Tx, run: &mut Run) {
             bench::rec_start(false);
             begin_phase(run, Stage::First);
             s.stress = Some(Stress {
-                leaf: "0".into(),
+                leaf: STRESS_LEAF[0].into(),
                 nodes: Cell::new(0),
             });
             bench::reset_mark();
@@ -178,7 +177,7 @@ fn stress_step(s: &mut State, tx: &mut Tx, run: &mut Run) -> bool {
                 bench::mark_rows_landed();
                 begin_phase(run, Stage::Leaf);
                 if let Some(stress) = s.stress.as_mut() {
-                    stress.leaf = "changed".into();
+                    stress.leaf = STRESS_LEAF[1].into();
                 }
                 run.set_dirty();
             }
