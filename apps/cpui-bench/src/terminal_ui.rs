@@ -593,7 +593,19 @@ fn handle_input(ui: &mut Ui<'_>, state: &mut TerminalState) {
 
 // ---- painting -------------------------------------------------------------------------------
 
-pub fn paint(state: &mut TerminalState, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+impl TerminalState {
+    /// See `Bench::restamp_presented`.
+    pub fn restamp(&mut self, fix: &dyn Fn(&mut Option<Instant>)) {
+        if let Some(probe) = &mut self.probe {
+            fix(&mut probe.visible);
+        }
+        fix(&mut self.final_visible);
+        fix(&mut self.resize_visible);
+    }
+}
+
+/// `now` is the time of this paint; the marks set here move to the present of the frame later.
+pub fn paint(state: &mut TerminalState, tag: u32, frame: &mut Frame<'_>, rect: Rect, now: Instant) {
     if tag == TAG_INPUT {
         return;
     }
@@ -689,8 +701,7 @@ pub fn paint(state: &mut TerminalState, tag: u32, frame: &mut Frame<'_>, rect: R
             );
         }
     }
-    // Probes: this paint is when the frame that shows the glyph or the final screen goes out.
-    let now = Instant::now();
+    // Probes: this paint draws the frame that shows the glyph or the final screen.
     if let Some(probe) = state.probe.as_mut()
         && probe.visible.is_none()
         && probe.row == y

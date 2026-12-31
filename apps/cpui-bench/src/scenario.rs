@@ -417,10 +417,11 @@ pub fn build_report(common: Common<'_>, extra: Map<String, Value>) -> Value {
                 .into(),
         );
     }
-    if extra
-        .keys()
-        .any(|k| k.contains("visible") || k.contains("key_to_frame"))
-    {
+    if extra.keys().any(|k| {
+        ["visible", "to_frame", "to_glyph"]
+            .iter()
+            .any(|p| k.contains(p))
+    }) {
         notes.push(PRESENTED_NOTE.into());
     }
     let mut out = Map::new();

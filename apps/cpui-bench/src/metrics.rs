@@ -72,7 +72,9 @@ pub fn percentile(values: &[f64], percent: f64) -> f64 {
 
 /// Frame intervals: time between consecutive presented frames of the main window while a
 /// recording runs. A frame is the `App::paint` callback of the heartbeat area, which runs once
-/// per drawn frame, just before the frame is presented (cpui has no present callback).
+/// per drawn frame, just before the frame is presented (cpui has no present callback). The app
+/// passes the first display tick after the draw, so two draws before one tick are one frame: the
+/// screen shows only the later one.
 #[derive(Default)]
 pub struct FrameRecorder {
     recording: bool,
@@ -80,6 +82,10 @@ pub struct FrameRecorder {
     last: Option<Instant>,
     intervals_ms: Vec<f64>,
 }
+
+/// Two ticks closer than this are the same display tick (120 Hz is 8.3 ms, the callback jitters
+/// by well under 1 ms).
+const SAME_TICK: std::time::Duration = std::time::Duration::from_millis(4);
 
 impl FrameRecorder {
     pub fn start(&mut self) {
@@ -95,7 +101,11 @@ impl FrameRecorder {
     }
 
     pub fn tick(&mut self, now: Instant) {
-        if !self.recording {
+        if !self.recording
+            || self
+                .last
+                .is_some_and(|last| now.saturating_duration_since(last) < SAME_TICK)
+        {
             return;
         }
         self.ticks += 1;
@@ -387,6 +397,18 @@ mod tests {
         assert_eq!(stats["frames"], 1);
         assert!(stats["frame_ms_p50"].is_null());
         assert_eq!(stats["dropped_frames"], 0);
+    }
+
+    #[test]
+    fn two_draws_before_one_display_tick_are_one_frame() {
+        let mut recorder = FrameRecorder::default();
+        recorder.start();
+        let base = Instant::now();
+        for at in [0, 0, 17, 17, 33] {
+            recorder.tick(base + std::time::Duration::from_millis(at));
+        }
+        assert_eq!(recorder.stats(16.67)["frames"], 3);
+        assert_eq!(recorder.intervals(), [17.0, 16.0]);
     }
 
     #[test]

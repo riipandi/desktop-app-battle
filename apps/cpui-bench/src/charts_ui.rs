@@ -354,7 +354,8 @@ pub fn sparkline(ui: &mut Ui<'_>, points: Option<&[f32]>, color: Color) {
 
 // ---- painting -------------------------------------------------------------------------------
 
-pub fn paint(charts: &mut ChartsState, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+/// `now` is the time of this paint; the probe's mark moves to the present of the frame later.
+pub fn paint(charts: &mut ChartsState, tag: u32, frame: &mut Frame<'_>, rect: Rect, now: Instant) {
     let Some(palette) = charts.palette else {
         return;
     };
@@ -374,9 +375,9 @@ pub fn paint(charts: &mut ChartsState, tag: u32, frame: &mut Frame<'_>, rect: Re
         }
         TAG_TOOLTIP => {
             // The tooltip card is a cpui overlay; this 1 px area inside it is painted with it, so
-            // this is the moment the frame that shows it is handed to the display.
+            // this is the frame that shows it.
             if let Some(probe) = &mut charts.probe {
-                probe.visible.get_or_insert_with(Instant::now);
+                probe.visible.get_or_insert(now);
             }
         }
         _ => {}

@@ -3528,11 +3528,13 @@ impl App for Bench {
         if (terminal_ui::TAG_ROW..=terminal_ui::TAG_ROW_END).contains(&tag)
             || tag == terminal_ui::TAG_INPUT
         {
-            terminal_ui::paint(&mut self.terminal, tag, frame, rect);
+            let now = self.scenario_stamp();
+            terminal_ui::paint(&mut self.terminal, tag, frame, rect, now);
             return;
         }
         if (charts_ui::TAG_LINE..=charts_ui::TAG_TOOLTIP).contains(&tag) {
-            charts_ui::paint(&mut self.charts, tag, frame, rect);
+            let now = self.scenario_stamp();
+            charts_ui::paint(&mut self.charts, tag, frame, rect, now);
             return;
         }
         if tag != HEARTBEAT {
@@ -3543,7 +3545,8 @@ impl App for Bench {
         if self.counted_stamp != Some(self.frame_stamp) {
             self.counted_stamp = Some(self.frame_stamp);
             let now = Instant::now();
-            self.frames.tick(now);
+            self.frames
+                .tick(metrics::next_tick_after(now, self.refresh_ms).unwrap_or(now));
             self.drawn_stamps.push(now);
             self.mark_visible(now);
         }
@@ -3672,6 +3675,16 @@ impl Bench {
         }
     }
 
+    /// The time of a paint that may set a visible mark; kept in a scenario run, so that
+    /// `restamp_presented` can move the mark to the present.
+    fn scenario_stamp(&mut self) -> Instant {
+        let now = Instant::now();
+        if self.scenario.is_some() {
+            self.drawn_stamps.push(now);
+        }
+        now
+    }
+
     /// `App::paint` runs while a frame is drawn, before it is presented, and cpui has no present
     /// hook. The marks are decided at paint time (what the frame shows), but their time is the
     /// later of two lower bounds on the present: the start of the next main-window frame (the
@@ -3706,6 +3719,10 @@ impl Bench {
         self.ed.restamp(&fix);
         self.images.restamp(&fix);
         self.files.restamp(&fix);
+        self.terminal.restamp(&fix);
+        if let Some(probe) = &mut self.charts.probe {
+            fix(&mut probe.visible);
+        }
         if let Some(probe) = &mut self.sidebar_probe {
             fix(&mut probe.visible);
         }
