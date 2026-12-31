@@ -118,6 +118,9 @@ mod mac {
             );
             let export = item("export", "Export\u{2026}", keymap, None);
             let import = item("import", "Import\u{2026}", keymap, None);
+            // Not the predefined item: `performClose:` only closes windows with a native close
+            // button, and the child windows have none.
+            let close = item("close", "Close Window", keymap, Some(Command::CloseWindow));
             let recent = [0, 1, 2]
                 .map(|n| MenuItem::with_id(MenuId::new(format!("recent{n}")), "-", false, None));
             let recent_menu = submenu("Recent", &[&recent[0], &recent[1], &recent[2]])?;
@@ -135,7 +138,7 @@ mod mac {
                     &separator(),
                     &recent_menu,
                     &separator(),
-                    &PredefinedMenuItem::close_window(None),
+                    &close,
                 ],
             )?;
 

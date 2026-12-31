@@ -68,6 +68,8 @@ pub enum Cmd {
     Export,
     /// File > Import: read rows from a JSON file (open dialog).
     Import,
+    /// File > Close Window (Cmd+W): the window with the keyboard focus.
+    CloseWindow,
     /// View > Hide Sidebar / Show Sidebar, the titlebar button, and Ctrl+Cmd+S.
     ToggleSidebar,
 }
@@ -84,6 +86,7 @@ impl Cmd {
             "logs" => Cmd::ShowLogs,
             "app_quit" => Cmd::QuitApp,
             "settings" => Cmd::Settings,
+            "close" => Cmd::CloseWindow,
             "load" => Cmd::LoadDb,
             "fetch" => Cmd::FetchHttp,
             "fetch_many" => Cmd::FetchMany,

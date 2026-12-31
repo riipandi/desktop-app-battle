@@ -508,6 +508,35 @@ mod mac {
         }
     }
 
+    /// Asks the key window to close, as `performClose:` does but also without a close button:
+    /// winit's delegate reports the request to cpui and answers no.
+    pub fn close_key_window() {
+        // SAFETY: documented AppKit calls on the main thread; every object is null-checked and
+        // the optional delegate method is called only when it exists.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let window: *mut AnyObject = msg_send![app, keyWindow];
+            if window.is_null() {
+                return;
+            }
+            let delegate: *mut AnyObject = msg_send![window, delegate];
+            let asks: Bool = if delegate.is_null() {
+                Bool::NO
+            } else {
+                msg_send![delegate, respondsToSelector: objc2::sel!(windowShouldClose:)]
+            };
+            if asks.as_bool() {
+                let close: Bool = msg_send![delegate, windowShouldClose: window];
+                if close.as_bool() {
+                    let _: () = msg_send![window, close];
+                }
+            } else {
+                let sender: *mut AnyObject = std::ptr::null_mut();
+                let _: () = msg_send![window, performClose: sender];
+            }
+        }
+    }
+
     /// `orderFrontStandardAboutPanel:`, which reads the name, version and copyright from the
     /// bundle's Info.plist, as in the other apps.
     pub fn show_standard_about() {
@@ -702,6 +731,12 @@ pub fn option_key_down() -> bool {
     return mac::option_key_down();
     #[cfg(not(target_os = "macos"))]
     false
+}
+
+/// Closes the window with the keyboard focus (macOS, where the menu owns Cmd+W).
+pub fn close_key_window() {
+    #[cfg(target_os = "macos")]
+    mac::close_key_window();
 }
 
 /// Opens the standard macOS About panel; a no-op elsewhere.

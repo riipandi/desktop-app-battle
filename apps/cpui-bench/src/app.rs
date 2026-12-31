@@ -1521,6 +1521,7 @@ impl Bench {
             // Opening an open window raises it, so a second click focuses the first.
             Cmd::About => host.open(about_window(), about_options()),
             Cmd::AboutPanel => platform::show_standard_about(),
+            Cmd::CloseWindow => platform::close_key_window(),
             Cmd::Theme(choice) => self.set_theme(choice),
             Cmd::ToggleDock => self.dock_hidden = !self.dock_hidden,
             Cmd::ToggleKeepRunning => self.set_keep_running(!self.keep_running),
