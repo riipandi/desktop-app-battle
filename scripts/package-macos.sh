@@ -180,12 +180,16 @@ make_dmg() {
     [[ -z "$dev" ]] || detach_retry "$dev"
     return 1
   }
-  # Custom volume icon (flag 0x0400 on the volume root), hidden extension (0x0010) on the app.
+  # Custom volume icon: flag 0x0400 on the volume root. No Finder flag on the app: it breaks
+  # "codesign --strict", and Finder hides the .app extension without one.
   xattr -wx com.apple.FinderInfo "$(finder_info 0400)" "$mnt"
-  xattr -wx com.apple.FinderInfo "$(finder_info 0010)" "$mnt/$product.app"
   uv run --quiet --with ds_store --with mac_alias python -I "$ROOT/scripts/dmg-ds-store.py" \
     "$mnt" "$product.app" >"$tmp/ds-store.log" 2>&1 || {
     cat "$tmp/ds-store.log" >&2
+    detach_retry "$dev"
+    return 1
+  }
+  codesign --verify --deep --strict "$mnt/$product.app" || {
     detach_retry "$dev"
     return 1
   }
