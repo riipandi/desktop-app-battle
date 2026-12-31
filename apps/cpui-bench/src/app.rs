@@ -38,6 +38,7 @@ use crate::motion::{self, Tokens};
 use crate::platform;
 use crate::router::{Route, Router, SIDEBAR};
 use crate::scenario::Run;
+use crate::swipe::{Step, Swipe};
 use crate::terminal_ui::{self, TerminalState};
 use crate::theme::{self, ThemeChoice};
 use crate::tray::Tray;
@@ -536,10 +537,7 @@ pub struct Bench {
     home_saved: Option<usize>,
     /// Frames left that the grid shows a stand-in selection, and the real selection to return to.
     home_restore: Option<(u8, Option<usize>)>,
-    /// Horizontal scroll collected for a trackpad swipe, and when it last grew.
-    swipe: f32,
-    swipe_at: Option<Instant>,
-    swiped: bool,
+    swipe: Swipe,
     pub recent: Vec<(String, Cmd)>,
     /// The selected row of the grid, as a row of the sorted view.
     pub selected: Option<usize>,
@@ -742,9 +740,7 @@ impl Bench {
             home_rows: None,
             home_saved: None,
             home_restore: None,
-            swipe: 0.0,
-            swipe_at: None,
-            swiped: false,
+            swipe: Swipe::default(),
             recent: Vec::new(),
             selected: Some(0),
             sort: None,
@@ -1384,31 +1380,20 @@ impl Bench {
         self.nudge();
     }
 
-    /// A two-finger horizontal swipe on the trackpad arrives as horizontal scroll (cpui gets no
-    /// swipe gesture and no mouse back/forward buttons): enough of it goes back or forward, once
-    /// per swipe, because the system keeps sending inertia events after the fingers lift.
+    /// A two-finger swipe on the trackpad arrives as horizontal scroll (cpui gets no swipe gesture
+    /// and no mouse back/forward buttons): it goes back or forward, one step per swipe.
     fn swipe_step(&mut self, ui: &Ui<'_>) {
-        const THRESHOLD: f32 = 120.0;
-        const QUIET: Duration = Duration::from_millis(250);
         let input = ui.input();
-        let dx = if input.shift { 0.0 } else { input.scroll_x };
-        let now = Instant::now();
-        if dx != 0.0 {
-            if self.swipe_at.is_none_or(|at| at.elapsed() > QUIET) {
-                (self.swipe, self.swiped) = (0.0, false);
-            }
-            self.swipe_at = Some(now);
-            if !self.swiped {
-                self.swipe += dx;
-                // Fingers moving right give a negative delta: back, as in Safari.
-                if self.swipe <= -THRESHOLD {
-                    (self.swiped, self.swipe) = (true, 0.0);
-                    self.go_back();
-                } else if self.swipe >= THRESHOLD {
-                    (self.swiped, self.swipe) = (true, 0.0);
-                    self.go_forward();
-                }
-            }
+        // The CSV table of Files scrolls sideways and keeps the gesture.
+        if input.shift || self.router.current() == Route::Files {
+            return;
+        }
+        // cpui's deltas move the content, so fingers to the right are negative.
+        let (dx, dy) = (-input.scroll_x, -input.scroll);
+        match self.swipe.add(dx, dy, Instant::now()) {
+            Some(Step::Back) => self.go_back(),
+            Some(Step::Forward) => self.go_forward(),
+            None => {}
         }
     }
 

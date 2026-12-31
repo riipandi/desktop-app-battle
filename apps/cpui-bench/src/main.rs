@@ -38,6 +38,7 @@ mod scatter_view;
 mod scenario;
 mod scrollbar;
 mod settings;
+mod swipe;
 mod term_input;
 mod terminal;
 mod terminal_ui;
