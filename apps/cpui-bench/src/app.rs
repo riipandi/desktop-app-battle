@@ -609,6 +609,15 @@ pub struct Bench {
     heartbeat: Instant,
 }
 
+/// Open child windows once `outcome` is applied: `windows` is the list from before the pass.
+pub fn children_after(windows: &[Window], outcome: &Outcome) -> usize {
+    (1..=MAX_CHILDREN)
+        .map(child_window)
+        .filter(|child| windows.contains(child) || outcome.open.iter().any(|(w, _)| w == child))
+        .filter(|child| !outcome.close.contains(child))
+        .count()
+}
+
 impl Bench {
     pub fn new(cfg: Config, keymap: Keymap) -> Bench {
         let source = if cfg.placeholder {
@@ -918,9 +927,7 @@ impl Bench {
             }
         }
         if self.cfg.tray && self.cfg.scenario.is_none() {
-            let open = (1..=MAX_CHILDREN)
-                .filter(|n| windows.contains(&child_window(*n)))
-                .count();
+            let open = children_after(windows, &outcome);
             if open != self.badge_shown {
                 self.badge_shown = open;
                 dock::set_badge(open);

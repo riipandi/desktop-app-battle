@@ -460,8 +460,13 @@ fn commands_open_at_most_five_children_and_track_recent_actions() {
         app.cmd_tx.send(Cmd::OpenChild).unwrap();
         let outcome = app.update_core(&windows, &waker, false);
         assert_eq!(outcome.open.len(), 1, "child {expected}");
+        // The Dock badge counts the child this pass opens.
+        assert_eq!(crate::app::children_after(&windows, &outcome), expected);
         windows.push(outcome.open[0].0);
     }
+    let mut closing = crate::app::Outcome::default();
+    closing.close.push(child_window(2));
+    assert_eq!(crate::app::children_after(&windows, &closing), 4);
     app.cmd_tx.send(Cmd::OpenChild).unwrap();
     assert!(app.update_core(&windows, &waker, false).open.is_empty());
     assert_eq!(app.recent.len(), 1);
