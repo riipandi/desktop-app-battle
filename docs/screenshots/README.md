@@ -13,8 +13,9 @@ How they were taken:
   gradient backdrop, with the menu opened through System Events on the app's own process.
   The apps ran from the packaged `.app` layout, so the app menu carries the product name.
 - `dmg`: the mounted DMG window from `dist/`.
-- All shots are from 2026-12-30, on the current pins, with the system appearance matching the theme
-  and every window at its size from [`design.md`](../design.md). The menu bar shows the wallpaper.
+- All shots are from 2026-12-30 (CPUI `charts`: 2026-12-31), on the current pins, with the system
+  appearance matching the theme and every window at its size from [`design.md`](../design.md). The
+  menu bar shows the wallpaper.
 - Rune `tray` and every `tray-only` shot are not taken. Differences in content that the shots show
   are listed in [KI-160](../../KNOWN_ISSUES.md).
 - `context` (CPUI): a window capture; `--state=context` sends the right click to row 4 itself.
