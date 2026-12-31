@@ -630,6 +630,9 @@ impl MainView {
                 view.endpoints.db = paths.into_iter().next();
                 view.banner = None;
                 view.start_load_limit(INITIAL_ROWS, window, cx);
+                view.metrics = None;
+                view.load_metrics(window, cx);
+                view.reload_charts_window(cx);
             })
             .ok();
         })
@@ -710,6 +713,22 @@ impl MainView {
                 }
             },
         );
+    }
+
+    /// Another database was chosen: an open Charts window reads it.
+    fn reload_charts_window(&self, cx: &mut Context<Self>) {
+        let id = self.shared.read(cx).charts_window;
+        let db = self.endpoints.db.clone();
+        if let Some(charts) = cx
+            .windows()
+            .into_iter()
+            .find(|w| Some(w.window_id()) == id)
+            .and_then(|w| w.downcast::<crate::charts::ChartsView>())
+        {
+            charts
+                .update(cx, |view, window, cx| view.set_db(db, window, cx))
+                .ok();
+        }
     }
 
     /// View > Charts (one instance): the live chart, the bar chart and the scatter plot.

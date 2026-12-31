@@ -392,6 +392,15 @@ impl ChartsView {
         Some(self.data.as_ref()?.scatter.points[hover.index].id)
     }
 
+    /// Reads another database.
+    pub fn set_db(&mut self, db: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.db = db;
+        self.data = None;
+        self.error = None;
+        self.hover = None;
+        self.load(window, cx);
+    }
+
     /// Reads the three tables on the background executor.
     pub fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.db.clone() else {
@@ -419,8 +428,9 @@ impl ChartsView {
                             scatter: Arc::new(scatter),
                         });
                         *view.bars.borrow_mut() = (categories, Some(Instant::now()));
-                        view.started = Some(Instant::now());
-                        if view.self_driven {
+                        // A reload keeps the frame loop of the first load.
+                        let first = view.started.replace(Instant::now()).is_none();
+                        if view.self_driven && first {
                             view.schedule_tick(window, cx);
                         }
                         if let Some(ready) = view.ready_tx.take() {
@@ -1018,10 +1028,10 @@ impl ChartsView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn database(name: &str) -> PathBuf {
+    pub(crate) fn database(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "gpui-bench-charts-{}-{name}.db",
             std::process::id()
