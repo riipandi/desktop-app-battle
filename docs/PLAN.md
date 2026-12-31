@@ -46,7 +46,7 @@ flowchart LR
 - Order decided by the user: full parity of the four apps first, `VERIFY.md` once for all four apps,
   then the full benchmark.
 - `VERIFY.md` is done as far as an agent can do it, with the demo clips; 13 rows need a person.
-  Before the full benchmark the scenarios must do the same work in every app (KI-167).
+- The scenarios do the same work in every app since 2026-12-31 (KI-167). Next is the full benchmark.
 
 ## How to resume
 

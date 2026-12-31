@@ -67,7 +67,7 @@ xychart-beta
 
 ## Corrections after this run
 
-Three measurement bugs inflated or deflated numbers above. The raw files stay as recorded; the full
+Measurement bugs inflated or deflated numbers above. The raw files stay as recorded; the full
 benchmark replaces them.
 
 - Rune (KI-133, fixed in `5e0d9d4`): a measurement hook from the editor scenarios woke the app after
@@ -82,6 +82,8 @@ benchmark replaces them.
 - Rune and CPUI (KI-166, found on 2026-12-30): Rune's `scroll` did not move the grid, and CPUI ran
   every scenario with an empty grid, so its `scroll` measured an empty page. Do not use these two
   `scroll` rows; GPUI's scrolled 10,000 rows as intended.
+- CPUI (KI-176, fixed in `0498f48`): frames were counted per draw, not per display refresh, so its
+  frame counts can be too high and its frame times too low.
 
 The "What stands out" points about Rune's idle CPU, its search time, CPUI's 0.3 ms route switch, and
 scrolling at 60 Hz are superseded by these corrections.

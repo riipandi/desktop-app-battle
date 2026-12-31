@@ -638,12 +638,12 @@ needs 19.8 s wall including the test build and runs in 0.47 s.
   startup `update` at the end of `resumed`, after `create()` has drawn and shown the first frame
   (`runner.rs:395-427`, `view.rs:419-427`), so this is "first frame presented". Quiet-machine
   runs gave 117 to 130 ms; runs under load gave 230 to 590 ms.
-- **Frame time**: interval between consecutive painted frames of the main window while a recording
-  runs. A heartbeat `custom_area` (96x8 px, always redrawn) gets an `App::paint` callback just
-  before presentation. **`paint` runs once per damaged rectangle**, so a frame calls it two or three
-  times (my first version counted 709 "frames" for 237 real ones). The fix: count one frame per
-  distinct `Ui::elapsed()` value, which is fixed for all passes and paints of a frame
-  (`context.rs:855-864`).
+- **Frame time**: interval between the display ticks that follow consecutive painted frames of the
+  main window while a recording runs; two draws before one tick are one frame (KI-176). A heartbeat
+  `custom_area` (96x8 px, always redrawn) gets an `App::paint` callback just before presentation.
+  **`paint` runs once per damaged rectangle**, so a frame calls it two or three times (my first
+  version counted 709 "frames" for 237 real ones). The fix: count one frame per distinct
+  `Ui::elapsed()` value, which is fixed for all passes and paints of a frame (`context.rs:855-864`).
 - **Dropped frame**: interval above 2x the nominal refresh interval of the main display, read from
   `CVDisplayLinkGetNominalOutputVideoRefreshPeriod` (60 Hz fallback). The JSON carries
   `refresh_hz` and, as an extra, `dropped_threshold_ms`.
@@ -730,8 +730,11 @@ display faster than that, so the mark was early.
   KI-140. Every scenario with a trigger-to-frame time says this in `notes`.
 - **Not changed**: `db-load.rows_visible_ms` is the first chunk of 200 rows (the query streams),
   so it is below `query_done_ms` by design. `db-search.key_to_visible_ms` is that too, and can be
-  under `key_to_done_ms_p50`. The frame intervals (`frame_ms_*`) are the interval between
-  paints, which a constant offset does not change.
+  under `key_to_done_ms_p50`.
+- **Missed here, fixed on 2026-12-31** (KI-176): the frame intervals were the time between paints,
+  so two draws before one tick counted as two frames; they are now the time between display ticks.
+  The marks of the terminal scenarios and of the chart hover were still paint times, so the
+  `term-*` values above and under "Terminal" and "Charts" are too low.
 
 Before and after, median of 3 runs (`scripts/bench-scenario.sh --runs=3 --warmup=1`, results in
 `results/tmp/cpui-check/`, not committed). Before is the quick benchmark
@@ -1618,10 +1621,9 @@ Charts (`charts_ui.rs`, data in `charts.rs`) shows a live line chart, a horizont
 seed database: `metrics`, `items`, `points`.
 
 - **Drawing**: each chart is a `ui.custom_area(tag, w, h)` painted by `App::paint` with `Frame`:
-  `stroke(&[Stroke::Line..], width, color, clip)` for lines, grid and scatter dots (a dot is a
-  0.01 px line with a 2 px pen and round ends; one `stroke` call per color, so where dots overlap
-  the last color covers the others; drawing in data order took the mean `chart-interact` frame from
-  49 to 88 ms, KI-160), `rect` and `rounded` for the bars and the plot
+  `stroke(&[Stroke::Line..], width, color, clip)` for lines and grid, `rect_clipped` for the scatter
+  dots (2 px squares in data order; strokes, a 0.01 px line with a 2 px pen per dot, were much
+  slower, KI-160), `rect` and `rounded` for the bars and the plot
   background, `text` for labels. Sparklines use `ui.canvas(w, h).paint(|p| p.line(..))` inside
   `cells.cell(..)` of the table. There is no gradient, no concave polygon and no pinch event
   (KI-102).
