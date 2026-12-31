@@ -23,6 +23,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::fonts::Fonts;
 use crate::format;
 use crate::theme::Theme;
+use crate::workload::PLOT_HEIGHT;
 
 pub const SERIES: usize = 4;
 /// How far the scatter plot zooms in.
@@ -861,8 +862,8 @@ impl Render for ChartsView {
         let scatter = div()
             .id("scatter")
             .relative()
-            .flex_1()
-            .min_h_0()
+            .when(self.show == Show::All, |plot| plot.flex_1().min_h_0())
+            .when(self.show != Show::All, |plot| plot.h(px(PLOT_HEIGHT)))
             .overflow_hidden()
             .cursor_crosshair()
             .child(self.scatter_chart(theme))
@@ -923,8 +924,11 @@ impl Render for ChartsView {
                 div()
                     .flex()
                     .gap(px(theme.spacing_sm))
-                    .when(self.show == Show::All, |chart| chart.h(px(190.0)))
-                    .when(self.show != Show::All, |chart| chart.flex_1().min_h_0())
+                    .h(px(if self.show == Show::All {
+                        190.0
+                    } else {
+                        PLOT_HEIGHT
+                    }))
                     .child(labels)
                     .child(div().flex_1().min_w_0().child(self.line_chart(theme))),
             );
@@ -949,7 +953,7 @@ impl Render for ChartsView {
                     self.view.get().zoom_factor()
                 ),
             )
-            .flex_1()
+            .when(self.show == Show::All, |card| card.flex_1())
             .min_w_0()
             .child(scatter)
             .child(
@@ -978,7 +982,7 @@ impl Render for ChartsView {
                         .child(scatter_card),
                 )
                 .into_any_element(),
-            Show::LiveOnly => root.child(top.flex_1().min_h_0()).into_any_element(),
+            Show::LiveOnly => root.child(top).into_any_element(),
             Show::ScatterOnly => root.child(scatter_card).into_any_element(),
         }
     }

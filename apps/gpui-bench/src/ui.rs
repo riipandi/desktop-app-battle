@@ -34,6 +34,7 @@ pub const ROW_HEIGHT: f32 = 28.0;
 pub const SCROLL_ROWS_PER_SECOND: f64 = 2_000.0;
 
 pub use crate::theme::Theme;
+use crate::workload::sweep;
 
 /// Fixed geometry of the main window controls. Fixed sizes keep the layout independent of
 /// the font in use, which lets the tests click at known positions.
@@ -358,7 +359,7 @@ pub struct MainView {
     pub(crate) dialog_task: Option<Task<()>>,
     /// Row and position of the last left press on a grid row (a drag out starts from it).
     pub(crate) drag_from: Option<(usize, Point<Pixels>)>,
-    /// The 5,000-node tree shown instead of the page (`layout-stress`).
+    /// The 5,000-node tree shown instead of the window's content (`layout-stress`).
     pub(crate) stress: Option<crate::layout_demo::Stress>,
     /// A panic on a background thread: shown as a banner (`crash.rs`).
     pub(crate) crash: Option<crate::crash::PanicReport>,
@@ -1080,7 +1081,8 @@ impl MainView {
         self.recorder.tick(now);
         if let Some(started) = self.scroll_started {
             let elapsed = now.duration_since(started).as_secs_f64();
-            let row = (elapsed * SCROLL_ROWS_PER_SECOND) as usize % self.rows.len().max(1);
+            let last = self.rows.len().saturating_sub(1) as f64;
+            let row = sweep(elapsed * SCROLL_ROWS_PER_SECOND, last) as usize;
             self.scroll.scroll_to_item(row, ScrollStrategy::Top);
         }
         if let Some((from, to, steps, step)) = self.window_resize
@@ -1105,18 +1107,18 @@ impl MainView {
                 .as_ref()
                 .and_then(|panel| panel.read(cx).current())
         {
-            let row = (now.duration_since(started).as_secs_f64() * SCROLL_ROWS_PER_SECOND) as usize;
-            editor.read(cx).scroll_to_line(row);
+            let editor = editor.read(cx);
+            let last = editor.line_count().saturating_sub(1) as f64;
+            let elapsed = now.duration_since(started).as_secs_f64();
+            editor.scroll_to_line(sweep(elapsed * SCROLL_ROWS_PER_SECOND, last) as usize);
         }
         if let Some(started) = self.images_scroll_started
             && let Some(images) = &self.images
         {
             let images = images.read(cx);
-            let rows = images.row_count().max(1);
-            let row = (now.duration_since(started).as_secs_f64() * crate::images::ROWS_PER_SECOND)
-                as usize
-                % rows;
-            images.scroll_to_row(row);
+            let last = images.row_count().saturating_sub(1) as f64;
+            let elapsed = now.duration_since(started).as_secs_f64();
+            images.scroll_to_row(sweep(elapsed * crate::images::ROWS_PER_SECOND, last) as usize);
         }
         // The document moves by the time since the previous frame, so a slow frame scrolls
         // further and the speed stays `PX_PER_SECOND`.
@@ -1880,17 +1882,26 @@ impl MainView {
             .into_any_element()
     }
 
-    fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
+        // The tree fills the window, as in every app.
+        if let Some(stress) = &self.stress {
+            return div()
+                .size_full()
+                .overflow_hidden()
+                .bg(theme.background)
+                .text_color(theme.text)
+                .font_family(cx.global::<Fonts>().sans.clone())
+                .child(stress.render(theme))
+                .into_any_element();
+        }
         let zoom = cx.global::<UiState>().zoom();
         let fonts = cx.global::<Fonts>().clone();
         let query = self.search.read(cx).content().trim().to_string();
 
         let titlebar = self.render_titlebar(theme, zoom, cx);
         let sidebar = self.render_sidebar(theme, window, cx);
-        let content = if let Some(stress) = &self.stress {
-            stress.render(theme)
-        } else if let Some(images) = &self.images {
+        let content = if let Some(images) = &self.images {
             images.clone().into_any_element()
         } else if let Some(charts) = &self.charts {
             charts.clone().into_any_element()
@@ -1954,6 +1965,7 @@ impl MainView {
                     .child(content),
             )
             .children(context_menu)
+            .into_any_element()
     }
 }
 

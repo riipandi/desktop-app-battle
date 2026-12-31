@@ -175,6 +175,7 @@ impl TerminalView {
     }
 
     /// Text on the screen as last read from the engine (tests and scenarios).
+    #[cfg(test)]
     pub fn screen_text(&self) -> String {
         self.grid
             .borrow()

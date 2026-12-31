@@ -43,6 +43,7 @@ mod transfer;
 mod tray;
 mod ui;
 mod webview;
+mod workload;
 
 #[cfg(test)]
 mod tests;
